@@ -113,5 +113,5 @@ Path filters keep heavy CI (`ci.yml`, CodeQL) off docs-only PRs. Label sync from
   is not committed; the existing runner stays, so the add-only check keeps working.
 - **ROADMAP.md vs board:** ROADMAP.md links milestones, never single issues; issues and the board are
   the source of truth for items. No sync check.
-- **Release PRs and required checks:** open. Recommended: a dedicated GitHub App token for
-  release-please so release PRs run CI; until it exists, release PRs need closing and reopening.
+- **Release PRs and required checks:** decided: a dedicated GitHub App token for release-please
+  (`actions/create-github-app-token`), so release PRs run CI.

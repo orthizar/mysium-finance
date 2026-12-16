@@ -31,8 +31,8 @@ discussing, share an anonymised `dump.ts` excerpt.
 2. Fork or branch, keep the PR to one concern, and fill in the PR template.
 3. The PR title is a Conventional Commit (`feat(core): ...`). PRs are **squash merged**, so
    the title becomes the changelog entry.
-4. Rulesets require CI to pass and a review from the code owner. Signed commits are
-   encouraged.
+4. Rulesets require CI to pass; no approval is required, and the code owner reviews
+   outside PRs. Signed commits are encouraged.
 5. Be kind: see the [Code of Conduct](CODE_OF_CONDUCT.md). Questions go to
    [Discussions](https://github.com/orthizar/mysium-finance/discussions), see
    [SUPPORT.md](SUPPORT.md).

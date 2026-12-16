@@ -32,9 +32,10 @@ Releases are automated, immutable and verifiable. Nobody tags by hand.
    `checksums.txt` (SHA-256 of the other assets). It attests the assets, then publishes the release and marks it latest. From that moment the
    release, its assets and its tag can no longer change.
 
-Everything runs in one workflow run with the default `GITHUB_TOKEN`; there are no release
-secrets. A tag created by `GITHUB_TOKEN` does not trigger other workflows, so the build is
-deliberately not a separate `on: push: tags` workflow.
+Everything runs in one workflow run. Only the release-please step uses a GitHub App token (so
+the release PR runs CI, see below); every other job uses `GITHUB_TOKEN`. The build is
+deliberately not a separate `on: push: tags` workflow, so it never depends on which token
+created the tag.
 
 ### If a release run fails
 
