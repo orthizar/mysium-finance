@@ -1,0 +1,19 @@
+{
+  "name": "Example Bank, account export",
+  "account": "CH00 0000 0000 0000 0000 0",
+  "delimiter": ";",
+  "skipLines": 0,
+  "header": true,
+  "columns": {
+    "date": "Booking date",
+    "valueDate": "Value date",
+    "text": ["Description", "Details"],
+    "debit": "Debit",
+    "credit": "Credit",
+    "balance": "Balance"
+  },
+  "dateFormat": "DD.MM.YYYY",
+  "number": { "thousands": "'", "decimal": "." },
+  "sign": "unsigned",
+  "order": "newest-first"
+}

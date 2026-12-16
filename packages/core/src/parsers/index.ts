@@ -8,6 +8,7 @@ import { parseKkInterest, parseTax } from "./tax";
 import { parserVersion } from "./version";
 
 export * from "./common";
+export * from "./csv";
 /** Derived from the parser sources, never bumped by hand (see version.ts). */
 export const PARSER_VERSION = parserVersion();
 
