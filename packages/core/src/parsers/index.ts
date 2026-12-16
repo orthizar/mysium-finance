@@ -3,6 +3,7 @@ import type { ParsedDoc } from "./common";
 import { parseCre } from "./cre";
 import { parseDep } from "./dep";
 import { parseKk } from "./kk";
+import { parseLohnausweis } from "./lohnausweis";
 import { parseRep } from "./rep";
 import { parseKkInterest, parseTax } from "./tax";
 import { parserVersion } from "./version";
@@ -11,7 +12,7 @@ export * from "./common";
 /** Derived from the parser sources, never bumped by hand (see version.ts). */
 export const PARSER_VERSION = parserVersion();
 
-export type DocKind = "rep" | "kk" | "dep" | "tax" | "kk_interest" | "cre" | "unknown";
+export type DocKind = "rep" | "kk" | "dep" | "tax" | "kk_interest" | "cre" | "lohnausweis" | "unknown";
 
 /** Classify by PostFinance's filename prefix; content fallback comes with the worker. */
 export function kindFromName(name: string): DocKind {
@@ -22,6 +23,7 @@ export function kindFromName(name: string): DocKind {
   if (n.startsWith("DEP_")) return "dep";
   if (n.startsWith("TAX_")) return "tax";
   if (n.startsWith("CRE_")) return "cre";
+  if (/^(lohnausweis|LOHN_)/i.test(n)) return "lohnausweis";
   return "unknown";
 }
 
@@ -32,6 +34,7 @@ export const parsers: Record<Exclude<DocKind, "unknown">, (pdf: PdfText) => Pars
   tax: parseTax,
   kk_interest: parseKkInterest,
   cre: parseCre,
+  lohnausweis: parseLohnausweis,
 };
 
 export const parse = (kind: DocKind, pdf: PdfText): ParsedDoc | undefined =>
