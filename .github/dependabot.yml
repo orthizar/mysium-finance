@@ -1,0 +1,89 @@
+# Dependabot version updates. Security updates are enabled in the repository settings and
+# are not delayed by cooldown (GitHub applies cooldown to version updates only).
+#
+# cooldown: a release must be this many days old before Dependabot proposes it, so a
+# hijacked or broken release is usually yanked before it reaches a PR.
+version: 2
+updates:
+  - package-ecosystem: bun
+    directory: "/" # bun.lock at the root covers every workspace package
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: chore
+      include: scope
+    labels: [dependencies, javascript]
+    groups:
+      bun-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+      include: scope
+    labels: [dependencies, github-actions]
+    groups:
+      actions-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # Dockerfile.server and Dockerfile.web (Dependabot matches any file name containing
+  # "dockerfile"). Keep the oven/bun digest in ci.yml in step by hand when this bumps it:
+  # Dependabot does not update `container:` images in workflows.
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+      include: scope
+    labels: [dependencies, docker]
+    groups:
+      docker-images:
+        update-types: [minor, patch]
+
+  # compose.yaml is the example deployment. Our own images move with releases, not here, and
+  # a Postgres major needs a dump and restore, so it is never proposed automatically.
+  - package-ecosystem: docker-compose
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Zurich
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: chore
+      include: scope
+    labels: [dependencies, docker]
+    ignore:
+      - dependency-name: "ghcr.io/orthizar/*"
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+    groups:
+      compose-images:
+        update-types: [minor, patch]
