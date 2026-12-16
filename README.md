@@ -26,6 +26,8 @@ Supported today: **PostFinance**. This covers account statements, Visa and prepa
 fund savings-plan documents, interest and fee closings, and payment confirmations. More banks
 are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+Where this is going: [ROADMAP.md](ROADMAP.md).
+
 ## Architecture
 
 Three containers and Postgres, all on [Bun](https://bun.sh):

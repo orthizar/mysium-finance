@@ -1,0 +1,40 @@
+name: RFC tracking
+description: Track a design note for a data-model, security, public-API or new-dependency change
+labels: [rfc, needs-rfc]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        See [docs/rfcs/README.md](https://github.com/orthizar/mysium-finance/blob/main/docs/rfcs/README.md).
+        The design itself goes in a pull request that adds `docs/rfcs/NNNN-title.md`.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What change needs a design note, in a few lines.
+    validations:
+      required: true
+  - type: dropdown
+    id: reason
+    attributes:
+      label: Why an RFC
+      options:
+        - Data model
+        - Security
+        - Public API or parser contract
+        - New dependency
+    validations:
+      required: true
+  - type: input
+    id: milestone
+    attributes:
+      label: Roadmap milestone
+      placeholder: "0.3 Foundations"
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I will write the RFC.
+        - label: The proposal contains no real financial documents or personal data.
+          required: true

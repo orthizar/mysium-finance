@@ -1,0 +1,104 @@
+name: pr-checks
+# Cheap repository rules that a ruleset cannot express. No checkout, no third-party actions:
+# everything is read through the GitHub API with a read-only token. Never pull_request_target.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+permissions: {}
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  pr-checks:
+    # The ruleset requires a check with exactly this name.
+    name: pr-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+      contents: read
+    steps:
+      - name: Check the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          # Synthetic IBANs that may appear in fixtures (spaces ignored):
+          #   CH9300762011623852957  the standard Swiss example IBAN
+          #   CH5604835012345678009  a published bank example IBAN
+          #   CH0000000000000000000  placeholder
+          IBAN_ALLOWLIST: CH9300762011623852957 CH5604835012345678009 CH0000000000000000000
+        run: |
+          set -euo pipefail
+          fail=0
+          err() { echo "::error::$1"; fail=1; }
+          has_label() { jq -e --arg l "$1" 'index($l) != null' <<<"$PR_LABELS" >/dev/null; }
+
+          # 1. Conventional Commit title (the squash commit and the changelog use it).
+          re='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .+'
+          if ! [[ "$PR_TITLE" =~ $re ]]; then
+            err "PR title must be a Conventional Commit, for example 'feat(core): add camt.053 import'."
+          fi
+
+          # 2. Linked issue, unless trivial or a bot.
+          bot_re='^(dependabot\[bot\]|.*release-please.*)$'
+          if ! has_label trivial && ! [[ "$PR_AUTHOR" =~ $bot_re ]]; then
+            if ! grep -Eiq '(close[sd]?|fix(e[sd])?|resolve[sd]?) +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' <<<"${PR_BODY:-}"; then
+              err "PR body must contain 'Closes #N' (or Fixes/Resolves), or the PR must carry the 'trivial' label."
+            fi
+          fi
+
+          gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" \
+            --jq '.[] | {filename, status, previous_filename: (.previous_filename // ""), patch: (.patch // "")}' \
+            | jq -s '.' > files.json
+
+          # 3. Applied migrations are never modified, renamed or deleted.
+          mig='packages/core/src/db/migrations/'
+          bad=$(jq -r --arg d "$mig" '.[]
+            | select(((.filename|startswith($d)) and .status != "added")
+                  or (.previous_filename|startswith($d)))
+            | .filename' files.json)
+          if [ -n "$bad" ]; then
+            err "Migrations are append-only. Do not modify, rename or delete: $(tr '\n' ' ' <<<"$bad")"
+          fi
+
+          # 4. Parser changes bump PARSER_VERSION.
+          par=$(jq -r '.[] | select(.filename|startswith("packages/core/src/parsers/"))
+            | select(.filename|endswith(".test.ts")|not) | .filename' files.json)
+          if [ -n "$par" ]; then
+            if ! jq -e '.[] | select(.filename=="packages/core/src/parsers/index.ts")
+                | .patch | split("\n") | any(.[]; test("^\\+.*PARSER_VERSION *="))' files.json >/dev/null; then
+              err "Parser files changed but PARSER_VERSION in packages/core/src/parsers/index.ts was not bumped."
+            fi
+          fi
+
+          # 5. needs-rfc requires a changed RFC or a link to one.
+          if has_label needs-rfc; then
+            rfc_re='^docs/rfcs/[0-9]{4}-.+\.md$'
+            changed=$(jq -r '.[] | select(.status != "removed") | .filename' files.json \
+              | grep -E "$rfc_re" | grep -v '^docs/rfcs/0000-' || true)
+            if [ -z "$changed" ] && ! grep -Eq 'docs/rfcs/[0-9]{4}-[a-z0-9-]+' <<<"${PR_BODY:-}"; then
+              err "Label needs-rfc: add or change a file docs/rfcs/NNNN-title.md, or link one in the PR body."
+            fi
+          fi
+
+          # 6. Fixtures hold no real-looking IBANs (best effort, human review remains).
+          allow=$(tr -d ' ' <<<"$IBAN_ALLOWLIST")
+          jq -r '.[] | select(.status != "removed")
+              | select(.filename|test("(^|/)(fixtures|testdata)/"))
+              | .filename as $f | .patch | split("\n")[] | select(startswith("+"))
+              | "\($f)\t\(.[1:])"' files.json \
+          | while IFS=$'\t' read -r f line; do
+              for m in $(tr -d ' ' <<<"$line" | grep -Eo 'CH[0-9]{2}[0-9A-Z]{17}' || true); do
+                case " $allow " in *" $m "*) ;; *) echo "::error file=$f::IBAN-like value $m is not on the synthetic allow-list"; echo x >> iban-hits ;; esac
+              done
+            done
+          if [ -s iban-hits ]; then
+            err "Fixtures must use synthetic data only. Allow-listed IBANs are listed in .github/workflows/pr-checks.yml."
+          fi
+
+          exit "$fail"

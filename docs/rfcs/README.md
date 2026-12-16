@@ -1,0 +1,39 @@
+# RFCs
+
+A short design note, written before the code, for changes that are hard to undo or that other
+people build on. It lets contributors and maintainers agree on the approach while it is still cheap to change.
+
+## When an RFC is required
+
+Open one before changes to:
+
+- the data model (tables, ownership, migrations strategy),
+- security (authentication, authorisation, row-level security, storage of originals),
+- a public API (HTTP endpoints, parser contract, inference adapter interface),
+- a new runtime dependency.
+
+Everything else needs only an issue. Label the issue or PR `needs-rfc`; the `pr-checks` workflow
+then requires a changed or linked file in this directory.
+
+## Process
+
+1. Open an issue with the **RFC** form, or find the existing roadmap issue.
+2. Copy [0000-template.md](0000-template.md) to `NNNN-short-title.md`. `NNNN` is the next free
+   number, zero-padded. Open a PR with the label `rfc`, status **Draft**.
+3. Discussion happens on the PR. Keep it to the point; record rejected options in the RFC.
+4. A maintainer merges it with status **Accepted** or **Rejected**. Merging records the decision,
+   it does not mean the code exists.
+5. Implementation PRs link the RFC. If the design changes, edit the RFC in the same PR.
+
+## Statuses
+
+| Status | Meaning |
+|---|---|
+| Draft | Under discussion |
+| Accepted | Decided; implement as written |
+| Rejected | Decided against; kept so the reasoning is not lost |
+| Superseded | Replaced by a later RFC, named in the header |
+
+## Index
+
+Files in this directory, in numeric order. Numbers are never reused.

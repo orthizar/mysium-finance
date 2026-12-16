@@ -25,7 +25,9 @@ discussing, share an anonymised `dump.ts` excerpt.
 
 ## Flow
 
-1. For anything larger than a small fix, open an issue or discussion first.
+1. For anything larger than a small fix, open an issue or discussion first. Changes to the data
+   model, security, a public API or a new dependency need an [RFC](docs/rfcs/README.md). See
+   the [ROADMAP](ROADMAP.md) for where the project is going.
 2. Fork or branch, keep the PR to one concern, and fill in the PR template.
 3. The PR title is a Conventional Commit (`feat(core): ...`). PRs are **squash merged**, so
    the title becomes the changelog entry.
