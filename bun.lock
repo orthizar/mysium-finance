@@ -7,7 +7,7 @@
     },
     "packages/core": {
       "name": "@finance/core",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "pdfjs-dist": "5.4.296",
         "postgres": "4.3.0",
@@ -19,10 +19,10 @@
     },
     "packages/server": {
       "name": "@finance/server",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@finance/core": "workspace:*",
-        "fflate": "0.8.2",
+        "fflate": "0.8.3",
         "hono": "5.0.2",
       },
       "devDependencies": {
@@ -32,7 +32,7 @@
     },
     "packages/web": {
       "name": "@finance/web",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "next": "16.5.1",
         "next-auth": "^5.0.0-beta.32",
@@ -249,7 +249,7 @@
 
     "enhanced-resolve": ["enhanced-resolve@5.27.3", "", { "dependencies": { "graceful-fs": "^4.2.4", "tapable": "^2.3.3" } }, "sha512-2NjfiEb9rnQdwYRribMsOKy+XV7pCs4tMw3Irqmdfw6re4dHxGdTkrbdXH54kdkOy2SOPN191ORPDpWN4K9zQQ=="],
 
-    "fflate": ["fflate@0.8.2", "", {}, "sha512-cPJU47OaAoCbg0pBvzsgpTPhmhqI5eJjh/JIu8tPj5q+T7iLvW/JAYUqmE7KOB4R1ZyEhzBaIQpQpardBF5z8A=="],
+    "fflate": ["fflate@0.8.3", "", {}, "sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA=="],
 
     "graceful-fs": ["graceful-fs@4.2.12", "", {}, "sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw=="],
 
