@@ -36,6 +36,17 @@ export interface CsvMapping {
    * `unsigned`: separate debit and credit columns, both positive.
    */
   sign: "signed" | "inverted" | "unsigned";
+  /**
+   * Independent anchors: the statement's own opening and/or closing balance,
+   * read from a cell outside the booking rows. `line` counts raw lines from
+   * the top (0-based) or, when negative, from the bottom (-1 is the last
+   * line). Lines read from the bottom are not bookings: set `footerLines`.
+   * At least one anchor is required, or a truncated file would still reconcile.
+   */
+  openingBalance?: { line: number; column: number };
+  closingBalance?: { line: number; column: number };
+  /** Trailing lines that are not bookings (totals, closing balance). */
+  footerLines?: number; // default 0
   /** Row order of the export; reconciliation walks it chronologically. */
   order: "oldest-first" | "newest-first";
 }
@@ -102,7 +113,9 @@ export function csvDate(s: string, format: string): string | undefined {
   if (!m) return undefined;
   const get = (t: string) => (parts.includes(t) ? m[parts.indexOf(t) + 1] : undefined);
   const yy = get("YY");
-  const y = get("YYYY") ?? (yy ? `20${yy}` : undefined);
+  // Sliding window: a two-digit year never lands in the future.
+  const thisYY = new Date().getUTCFullYear() % 100;
+  const y = get("YYYY") ?? (yy ? `${Number(yy) > thisYY ? 19 : 20}${yy}` : undefined);
   const mo = get("MM");
   const d = get("DD");
   if (!y || !mo || !d) return undefined;
@@ -122,6 +135,8 @@ export function validateMapping(m: CsvMapping): string | undefined {
   } else return "sign must be signed, inverted or unsigned";
   if (!/YY/.test(m.dateFormat) || !m.dateFormat.includes("MM") || !m.dateFormat.includes("DD")) return "dateFormat needs DD, MM and YYYY or YY";
   if (m.order !== "oldest-first" && m.order !== "newest-first") return "order must be oldest-first or newest-first";
+  if (!m.openingBalance && !m.closingBalance) return "openingBalance or closingBalance is required: an independent anchor";
+  if (m.closingBalance && m.closingBalance.line >= 0 && !m.footerLines) return "a closingBalance read from the top must be outside the rows; use a negative line and footerLines";
   if (!m.number || !m.number.decimal) return "number.decimal is required";
   return undefined;
 }
@@ -141,14 +156,25 @@ const fail = (name: string, account: string): ParsedStatement => ({
  * each row's balance must equal the previous balance plus its amount, and the
  * closing balance must follow from the opening balance and the bookings. An
  * unreadable row fails the statement; nothing is guessed. The opening balance
- * is the first row's balance before its amount, so the export's own balance
- * column is the reference total.
+ * is derived from the first row, so that check alone is circular: the
+ * statement's own opening and/or closing balance (mapping anchors) must match
+ * it, which catches a file with first or last rows cut off.
  */
 export function parseCsv(src: string, mapping: CsvMapping): ParsedStatement {
   const bad = validateMapping(mapping);
   if (bad) return fail(`valid mapping: ${bad}`, mapping.account);
 
-  const rows = parseCsvRows(src, mapping.delimiter ?? ",").slice(mapping.skipLines ?? 0);
+  const all = parseCsvRows(src, mapping.delimiter ?? ",");
+  const anchorCell = (a: { line: number; column: number } | undefined): string | undefined =>
+    a ? all[a.line < 0 ? all.length + a.line : a.line]?.[a.column] : undefined;
+  const anchor = (a: { line: number; column: number } | undefined) => {
+    const t = anchorCell(a);
+    return t === undefined ? undefined : csvRappen(t, mapping.number);
+  };
+  const expectedOpening = anchor(mapping.openingBalance);
+  const expectedClosing = anchor(mapping.closingBalance);
+  const footer = mapping.footerLines ?? 0;
+  const rows = all.slice(mapping.skipLines ?? 0, footer ? -footer : undefined);
   const head = mapping.header !== false ? rows.shift()?.map((h) => h.trim()) : undefined;
   const col = (c: string | number | undefined): number | undefined =>
     typeof c === "number" || c === undefined ? c : head?.indexOf(c);
@@ -206,6 +232,10 @@ export function parseCsv(src: string, mapping: CsvMapping): ParsedStatement {
   const opening = chrono.length ? chrono[0]!.balance - chrono[0]!.txn.amount : 0;
   const closing = chrono.at(-1)?.balance ?? 0;
   checks.push(check("opening + bookings = closing", closing, opening + chrono.reduce((a, r) => a + r.txn.amount, 0)));
+  // The balance column alone cannot detect cut-off rows: the opening is derived
+  // from the first row. The statement's own opening/closing must agree.
+  if (mapping.openingBalance) checks.push(check("opening balance matches the statement's", expectedOpening ?? Number.NaN, opening));
+  if (mapping.closingBalance) checks.push(check("closing balance matches the statement's", expectedClosing ?? Number.NaN, closing));
   const dates = chrono.map((r) => r.txn.date).sort();
   return {
     kind: "account",

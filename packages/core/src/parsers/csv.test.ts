@@ -3,7 +3,8 @@ import example from "../../mappings/example-bank.csv.json";
 import { csvDate, csvRappen, parseCsv, type CsvMapping } from "./csv";
 
 const mapping = example as CsvMapping;
-const csv = (rows: string[]) => ["Booking date;Value date;Description;Details;Debit;Credit;Balance", ...rows].join("\n");
+const csv = (rows: string[], opening = "1'012.30", closing = "3'454.50") =>
+  [`Opening balance;${opening}`, "Booking date;Value date;Description;Details;Debit;Credit;Balance", ...rows, `Closing balance;${closing}`].join("\n");
 
 // Synthetic data only. Newest first; opening balance 1'012.30 before the groceries.
 const good = csv([
@@ -32,6 +33,18 @@ test("a wrong balance fails the gate", () => {
   expect(s.reconciled).toBe(false);
 });
 
+test("a file with the first or last rows cut off fails the gate", () => {
+  const lines = good.split("\n");
+  const rows = lines.slice(2, 5);
+  expect(parseCsv(csv(rows.slice(1)), mapping).reconciled).toBe(false); // newest row cut
+  expect(parseCsv(csv(rows.slice(0, 2)), mapping).reconciled).toBe(false); // oldest row cut
+});
+
+test("a mapping without an opening or closing anchor does not reconcile", () => {
+  const { openingBalance: _o, closingBalance: _c, ...rest } = mapping;
+  expect(parseCsv(good, rest as CsvMapping).reconciled).toBe(false);
+});
+
 test("an unreadable row fails the gate", () => {
   expect(parseCsv(csv([`15.03.2025;;Salary;;;abc;3'500.00`]), mapping).reconciled).toBe(false);
 });
@@ -50,8 +63,10 @@ test("inverted sign, comma decimals, no header, oldest first", () => {
     number: { thousands: ".", decimal: "," },
     sign: "inverted",
     order: "oldest-first",
+    openingBalance: { line: 0, column: 1 },
+    skipLines: 1,
   };
-  const s = parseCsv(`2025-01-02,Coffee,"4,50","95,50"\n2025-01-03,Rent,"1.000,00","-904,50"`, m);
+  const s = parseCsv(`Opening,"100,00"\n2025-01-02,Coffee,"4,50","95,50"\n2025-01-03,Rent,"1.000,00","-904,50"`, m);
   expect(s.reconciled).toBe(true);
   expect(s.opening).toBe(10000);
   expect(s.txns.map((t) => t.amount)).toEqual([-450, -100000]);
@@ -65,6 +80,8 @@ test("an invalid mapping or a missing column does not parse", () => {
 test("helpers", () => {
   expect(csvDate("31.02.2025", "DD.MM.YYYY")).toBeUndefined();
   expect(csvDate("05.03.25", "DD.MM.YY")).toBe("2025-03-05");
+  expect(csvDate("05.03.99", "DD.MM.YY")).toBe("1999-03-05");
+  expect(csvDate("05.03.70", "DD.MM.YY")).toBe("1970-03-05");
   expect(csvRappen("1'234.5", { thousands: "'", decimal: "." })).toBeUndefined();
   expect(csvRappen("-1'234.50", { thousands: "'", decimal: "." })).toBe(-123450);
 });

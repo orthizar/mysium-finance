@@ -2,7 +2,10 @@
   "name": "Example Bank, account export",
   "account": "CH00 0000 0000 0000 0000 0",
   "delimiter": ";",
-  "skipLines": 0,
+  "skipLines": 1,
+  "footerLines": 1,
+  "openingBalance": { "line": 0, "column": 1 },
+  "closingBalance": { "line": -1, "column": 1 },
   "header": true,
   "columns": {
     "date": "Booking date",
