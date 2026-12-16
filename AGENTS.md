@@ -49,3 +49,18 @@ without checking them, so a passing run proves nothing about types.
 
 Conventional Commits (`feat(core): …`, `fix(web): …`). The subject says what; the body says
 why, and what was rejected. One concern per commit.
+
+## Working as an agent
+
+- **Never push to `main`.** Work on a branch and open a PR; humans merge (squash, CI required).
+- **Disclose.** Fill in the "AI assistance" section of the PR template: which agent, and that
+  a human reviewed it. Never hide agent authorship.
+- **Keep PRs small**: one concern, reviewable in minutes. Split unrelated changes.
+- **Say so when touching** `.github/`, Dockerfiles, `compose.yaml`, dependencies, secrets or
+  anything auth-related, in the PR description. These are owned by CODEOWNERS.
+- **Never create, print or commit secrets**, tokens or real data. Use `.env.example` for
+  new settings.
+- **Do not tag, release or bump versions.** release-please does that from Conventional
+  Commits; see [docs/releasing.md](docs/releasing.md).
+- **Vulnerabilities** go to a private advisory ([SECURITY.md](SECURITY.md)), not an issue or PR.
+- No DCO or CLA applies; contributions are AGPL-3.0-only.

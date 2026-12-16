@@ -1,0 +1,49 @@
+name: Parser request
+description: Support for a new bank or document type
+labels: [parser, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never attach a real statement, not even redacted screenshots or PDFs.** Describe the layout with synthetic values only (placeholders such as `MUSTER ANNA`, `Pizzeria Roma`, invented amounts). You may paste an anonymised excerpt of `bun scripts/dump.ts` output after replacing every name, IBAN, address and amount.
+  - type: input
+    id: bank
+    attributes:
+      label: Bank or issuer
+    validations:
+      required: true
+  - type: dropdown
+    id: doc
+    attributes:
+      label: Document type
+      options: [Account statement, Card bill, Savings or fund document, Interest / fee closing, Payment confirmation, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: layout
+    attributes:
+      label: Layout, with synthetic values
+      description: Columns, date format, how debit and credit are shown, page headers and footers.
+    validations:
+      required: true
+  - type: textarea
+    id: totals
+    attributes:
+      label: Totals the document prints
+      description: Which figures can gate the parse (opening and closing balance, section totals, page totals)?
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I can test a parser against my own statements locally and report reconciliation counts.
+        - label: I would like to write the parser (see CONTRIBUTING.md).
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I attached no real statement and no real personal data.
+          required: true

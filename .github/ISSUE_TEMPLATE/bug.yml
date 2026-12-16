@@ -1,0 +1,56 @@
+name: Bug report
+description: Something behaves wrongly or a statement does not parse
+labels: [bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never attach real statements, screenshots of real bookings, or logs containing names, IBANs or amounts.** Remove or replace personal data first.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Image tag (for example `0.1.1`) or commit SHA. Not `latest`.
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options: [Docker Compose (from this repo), Docker Compose (modified), Kubernetes, From source (bun), Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Parsing / reconciliation, Categorisation, Web UI, Sign-in (OIDC), Upload / share sheet, Worker / jobs, Database / migrations, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines only, with personal data removed.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I removed all personal and financial data from this report.
+          required: true
+        - label: This is not a security vulnerability (those go through a private advisory).
+          required: true

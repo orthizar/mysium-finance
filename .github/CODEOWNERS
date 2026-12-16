@@ -1,0 +1,6 @@
+* @orthizar
+/.github/ @orthizar
+Dockerfile* @orthizar
+**/Dockerfile* @orthizar
+compose.yaml @orthizar
+/SECURITY.md @orthizar
