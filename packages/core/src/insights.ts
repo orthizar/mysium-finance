@@ -62,11 +62,6 @@ function previous(month: string, n: number): string[] {
   return out;
 }
 
-function monthNumbers(month: string): string[] {
-  const [y, m] = month.split("-") as [string, string];
-  return [y, m, String(Number(m))];
-}
-
 /**
  * Facts for `month` from monthly category totals. Transfers and savings are left out of
  * spending, as in the spending view. Returns no facts when the month has no expenses.
@@ -95,7 +90,7 @@ export function computeAggregates(rows: MonthCategory[], month: string): Aggrega
   const have = baselineMonths.filter((m) => spend.has(m));
   const avg = (f: (m: string) => number) => (have.length ? Math.round(have.reduce((a, m) => a + f(m), 0) / have.length) : 0);
 
-  facts.push({ id: "spend.total", statement: `Spending in ${month} was CHF ${chf(spent)}.`, numbers: [chf(spent), ...monthNumbers(month)] });
+  facts.push({ id: "spend.total", statement: `Spending in ${month} was CHF ${chf(spent)}.`, numbers: [chf(spent)] });
 
   const base = avg(total);
   if (have.length && base > 0) {
@@ -152,9 +147,14 @@ export function citedNumbers(text: string): string[] {
   return (text.match(/\d[\d'’]*(?:\.\d+)?/g) ?? []).map((n) => n.replace(/['’]/g, ""));
 }
 
+/** Month tokens (`2026-04`) are context, not figures: they are ignored when checking. */
+const MONTH_TOKEN = /\b\d{4}-(?:0[1-9]|1[0-2])\b/g;
+
 /**
  * True when every number in `text` appears in the evidence. A whole-franc figure written
- * without decimals ("CHF 120") matches "120.00". With no evidence nothing is accepted.
+ * without decimals ("CHF 120") matches "120.00". Month tokens are ignored. With no evidence
+ * nothing is accepted. Pass only the facts the text references, so a number cannot be
+ * cited against the wrong fact.
  */
 export function citesOnlyEvidence(text: string, facts: Fact[]): boolean {
   const allowed = new Set<string>();
@@ -164,13 +164,24 @@ export function citesOnlyEvidence(text: string, facts: Fact[]): boolean {
       if (n.endsWith(".00")) allowed.add(n.slice(0, -3));
     }
   if (!allowed.size) return false;
-  return citedNumbers(text).every((n) => allowed.has(n));
+  return citedNumbers(text.replace(MONTH_TOKEN, " ")).every((n) => allowed.has(n));
 }
 
-/** Keeps the insights that cite only evidence and drops the rest. */
-export function acceptInsights(candidates: string[], facts: Fact[]): { kept: string[]; discarded: string[] } {
+export interface InsightCandidate {
+  text: string;
+  /** Ids of the facts the text is about; it may cite numbers from these facts only. */
+  factIds: string[];
+}
+
+/** Keeps the insights that cite only numbers of the facts they reference; drops the rest. */
+export function acceptInsights(candidates: InsightCandidate[], facts: Fact[]): { kept: string[]; discarded: string[] } {
+  const byId = new Map(facts.map((f) => [f.id, f]));
   const kept: string[] = [];
   const discarded: string[] = [];
-  for (const c of candidates) (citesOnlyEvidence(c, facts) ? kept : discarded).push(c);
+  for (const c of candidates) {
+    const refs = c.factIds.map((id) => byId.get(id));
+    const ok = refs.length > 0 && refs.every((f) => f !== undefined) && citesOnlyEvidence(c.text, refs as Fact[]);
+    (ok ? kept : discarded).push(c.text);
+  }
   return { kept, discarded };
 }

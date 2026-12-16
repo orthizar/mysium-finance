@@ -8,6 +8,15 @@ export function money(sql: Sql) {
   const app = new Hono<Env>();
   const recategorise = (owner: string) => jobs.enqueue(sql, "categorise", { owner });
 
+  /** The `net` CTE shared by /spending and /insights: reimbursement income rows are dropped and netted against their expenses. */
+  const netSpending = (owner: string, from: string, to: string) => sql`net as (
+    select t.id, t.booking_date, t.category_id, t.merchant,
+      t.amount + coalesce((select sum(i.amount) from reimbursements r join transactions i on i.id = r.income_id where r.expense_id = t.id), 0) as amount
+    from transactions t
+    where t.owner = ${owner} and t.id not in (select income_id from reimbursements where owner = ${owner})
+      and to_char(t.booking_date, 'YYYY-MM') between ${from} and ${to}
+  )`;
+
   app.get("/categories", (c) => c.json({ categories: CATEGORIES }));
 
   app.get("/review", async (c) => {
@@ -51,13 +60,7 @@ export function money(sql: Sql) {
     const to = c.req.query("to") ?? new Date().toISOString().slice(0, 7);
     const owner = c.get("owner");
     const rows = await sql`
-      with net as (
-        select t.id, t.booking_date, t.category_id, t.merchant,
-          t.amount + coalesce((select sum(i.amount) from reimbursements r join transactions i on i.id = r.income_id where r.expense_id = t.id), 0) as amount
-        from transactions t
-        where t.owner = ${owner} and t.id not in (select income_id from reimbursements where owner = ${owner})
-          and to_char(t.booking_date, 'YYYY-MM') between ${from} and ${to}
-      )
+      with ${netSpending(owner, from, to)}
       select to_char(date_trunc('month', booking_date), 'YYYY-MM') as month, coalesce(category_id, 'other.uncategorised') as category, sum(amount)::bigint as amount, count(*)::int as n
       from net group by 1, 2 order by 1, 2`;
     const merchants = await sql`
@@ -76,11 +79,9 @@ export function money(sql: Sql) {
     const [y, m] = month.split("-").map(Number) as [number, number];
     const from = new Date(Date.UTC(y, m - 4, 1)).toISOString().slice(0, 7);
     const rows = await sql`
+      with ${netSpending(owner, from, month)}
       select to_char(booking_date, 'YYYY-MM') as month, coalesce(category_id, 'other.uncategorised') as category, sum(amount)::bigint as amount
-      from transactions
-      where owner = ${owner} and id not in (select income_id from reimbursements where owner = ${owner})
-        and to_char(booking_date, 'YYYY-MM') between ${from} and ${month}
-      group by 1, 2`;
+      from net group by 1, 2`;
     return c.json(computeAggregates(rows.map((r) => ({ month: r.month, category: r.category, amount: Number(r.amount) })), month));
   });
 
