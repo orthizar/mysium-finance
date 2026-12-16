@@ -26,8 +26,12 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Slug of the release GitHub App (docs/releasing.md); empty on forks without it.
+          RELEASE_APP_SLUG: ${{ vars.RELEASE_APP_SLUG }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          # Synthetic IBANs that may appear in fixtures (spaces ignored):
+          # Synthetic IBANs that may appear in fixtures (space-separated, written without inner spaces):
           #   CH9300762011623852957  the standard Swiss example IBAN
           #   CH5604835012345678009  a published bank example IBAN
           #   CH0000000000000000000  placeholder
@@ -39,14 +43,17 @@ jobs:
           has_label() { jq -e --arg l "$1" 'index($l) != null' <<<"$PR_LABELS" >/dev/null; }
 
           # 1. Conventional Commit title (the squash commit and the changelog use it).
-          re='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .+'
+          re='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert|deps|security)(\([a-z0-9._/-]+\))?!?: .+'
           if ! [[ "$PR_TITLE" =~ $re ]]; then
             err "PR title must be a Conventional Commit, for example 'feat(core): add camt.053 import'."
           fi
 
-          # 2. Linked issue, unless trivial or a bot.
-          bot_re='^(dependabot\[bot\]|.*release-please.*)$'
-          if ! has_label trivial && ! [[ "$PR_AUTHOR" =~ $bot_re ]]; then
+          # 2. Linked issue, unless trivial or an exact bot login.
+          exempt=0
+          for bot in 'dependabot[bot]' 'github-actions[bot]' "${RELEASE_APP_SLUG:+${RELEASE_APP_SLUG}[bot]}"; do
+            [ -n "$bot" ] && [ "$PR_AUTHOR" = "$bot" ] && exempt=1
+          done
+          if ! has_label trivial && [ "$exempt" = 0 ]; then
             if ! grep -Eiq '(close[sd]?|fix(e[sd])?|resolve[sd]?) +([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' <<<"${PR_BODY:-}"; then
               err "PR body must contain 'Closes #N' (or Fixes/Resolves), or the PR must carry the 'trivial' label."
             fi
@@ -66,13 +73,26 @@ jobs:
             err "Migrations are append-only. Do not modify, rename or delete: $(tr '\n' ' ' <<<"$bad")"
           fi
 
-          # 4. Parser changes bump PARSER_VERSION.
-          par=$(jq -r '.[] | select(.filename|startswith("packages/core/src/parsers/"))
-            | select(.filename|endswith(".test.ts")|not) | .filename' files.json)
+          # 4. Parser changes bump PARSER_VERSION. Tests and fixtures do not count. A real bump
+          #    changes the value: removed and added `PARSER_VERSION = N` must differ (a moved
+          #    line keeps the value). If GitHub omits the patch, compare base and head contents.
+          idx='packages/core/src/parsers/index.ts'
+          par=$(jq -r '.[] | select(.status != "removed")
+            | select(.filename|startswith("packages/core/src/parsers/"))
+            | select(.filename|test("(\\.(test|spec)\\.[a-z]+$)|(^|/)(__tests__|__fixtures__|fixtures|testdata)/|\\.fixture\\.")|not)
+            | .filename' files.json)
           if [ -n "$par" ]; then
-            if ! jq -e '.[] | select(.filename=="packages/core/src/parsers/index.ts")
-                | .patch | split("\n") | any(.[]; test("^\\+.*PARSER_VERSION *="))' files.json >/dev/null; then
-              err "Parser files changed but PARSER_VERSION in packages/core/src/parsers/index.ts was not bumped."
+            pv_re='PARSER_VERSION *= *[0-9]+'
+            pv() { grep -E "$1.*$pv_re" | grep -Eo '[0-9]+ *[;,]? *$' | grep -Eo '[0-9]+' | sort -u | tr '\n' ' ' || true; }
+            patch=$(jq -r --arg f "$idx" '[.[] | select(.filename==$f)][0].patch // ""' files.json)
+            if [ -n "$patch" ]; then
+              removed=$(pv '^-' <<<"$patch"); added=$(pv '^\+' <<<"$patch")
+            else
+              removed=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$idx?ref=$BASE_SHA" 2>/dev/null | pv '' || true)
+              added=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$idx?ref=$HEAD_SHA" 2>/dev/null | pv '' || true)
+            fi
+            if [ -z "$added" ] || [ "$added" = "$removed" ]; then
+              err "Parser files changed but PARSER_VERSION in $idx was not bumped."
             fi
           fi
 
@@ -86,16 +106,33 @@ jobs:
             fi
           fi
 
-          # 6. Fixtures hold no real-looking IBANs (best effort, human review remains).
-          allow=$(tr -d ' ' <<<"$IBAN_ALLOWLIST")
+          # 6. Fixtures hold no valid, real-looking IBANs (best effort, human review remains).
+          #    Binary fixtures (PDFs) have no patch and are not scanned: rely on review.
+          #    Candidates are matched per added line, never joined across tokens, then must pass
+          #    the ISO 13616 mod-97 check, so only valid IBANs fail.
+          iban_ok() { # $1: IBAN without spaces
+            local s="${1:4}${1:0:4}" n="" c i r=0
+            for ((i = 0; i < ${#s}; i++)); do
+              c="${s:i:1}"
+              case "$c" in [A-Z]) n+=$(($(printf '%d' "'$c") - 55)) ;; *) n+="$c" ;; esac
+            done
+            for ((i = 0; i < ${#n}; i++)); do r=$(((r * 10 + ${n:i:1}) % 97)); done
+            [ "$r" = 1 ]
+          }
+          iban_re='\b[A-Z]{2}[0-9]{2}(( ?[A-Z0-9]{4}){2,7})( ?[A-Z0-9]{1,4})?\b'
+          allow=$(tr -s '[:space:]' ' ' <<<"$IBAN_ALLOWLIST")
+          : > iban-hits
           jq -r '.[] | select(.status != "removed")
               | select(.filename|test("(^|/)(fixtures|testdata)/"))
               | .filename as $f | .patch | split("\n")[] | select(startswith("+"))
               | "\($f)\t\(.[1:])"' files.json \
           | while IFS=$'\t' read -r f line; do
-              for m in $(tr -d ' ' <<<"$line" | grep -Eo 'CH[0-9]{2}[0-9A-Z]{17}' || true); do
-                case " $allow " in *" $m "*) ;; *) echo "::error file=$f::IBAN-like value $m is not on the synthetic allow-list"; echo x >> iban-hits ;; esac
-              done
+              while IFS= read -r m; do
+                [ -n "$m" ] || continue
+                m=${m// /}
+                iban_ok "$m" || continue
+                case " $allow " in *" $m "*) ;; *) echo "::error file=$f::IBAN $m is not on the synthetic allow-list"; echo x >> iban-hits ;; esac
+              done < <(grep -Eo "$iban_re" <<<"$line" || true)
             done
           if [ -s iban-hits ]; then
             err "Fixtures must use synthetic data only. Allow-listed IBANs are listed in .github/workflows/pr-checks.yml."

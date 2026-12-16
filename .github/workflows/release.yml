@@ -1,6 +1,6 @@
 # Releases are cut by release-please from Conventional Commits on main. See docs/releasing.md.
 #
-# Flow (one workflow run, so GITHUB_TOKEN suffices and no extra secret is needed):
+# Flow (one workflow run; release-please uses a GitHub App token, falling back to GITHUB_TOKEN):
 #   1. release-please opens or updates the release PR. When that PR is merged it creates the
 #      tag vX.Y.Z and a DRAFT GitHub Release (draft + force-tag-creation in the config).
 #   2. image: build and push BY DIGEST ONLY (no tag), smoke-test, SBOM, cosign-sign, attest.

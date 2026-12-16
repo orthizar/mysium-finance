@@ -83,7 +83,7 @@ Free, no Actions minutes:
 - Dependabot, secret scanning with push protection, private vulnerability reporting.
 
 One small workflow `pr-checks.yml` on `pull_request` events (never `pull_request_target`)
-(opened, edited, synchronize, labeled), `ubuntu-slim`-class runner if available, timeout 2 min,
+(opened, edited, synchronize, labeled), `ubuntu-latest` (the repository is public, so standard runners are free), timeout 3 min,
 concurrency cancel, no checkout unless needed:
 - PR title is a Conventional Commit (squash merge uses it; release-please reads it).
 - PR body links an issue (`Closes #N`) unless label `trivial`.
@@ -101,7 +101,6 @@ Path filters keep heavy CI (`ci.yml`, CodeQL) off docs-only PRs. Label sync from
 - Exact Project field options and view layout.
 - Issue texts for each roadmap item (seeded from the table above).
 - RFC template wording.
-- Which runner label is cheapest at implementation time.
 
 ## Calls made after the builder check (the agent's, correct if wrong)
 
