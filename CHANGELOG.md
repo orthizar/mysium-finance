@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/orthizar/mysium-finance/compare/v0.2.1...v0.2.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **release:** create the SBOM output directory before writing to it ([#41](https://github.com/orthizar/mysium-finance/issues/41)) ([b878e76](https://github.com/orthizar/mysium-finance/commit/b878e76f168779bfd4db4ac341fe00108c5818ec))
+
 ## [0.2.1](https://github.com/orthizar/mysium-finance/compare/v0.2.0...v0.2.1) (2026-12-16)
 
 
