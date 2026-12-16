@@ -3,8 +3,10 @@
 # Flow (one workflow run, so GITHUB_TOKEN suffices and no extra secret is needed):
 #   1. release-please opens or updates the release PR. When that PR is merged it creates the
 #      tag vX.Y.Z and a DRAFT GitHub Release (draft + force-tag-creation in the config).
-#   2. image: build, smoke-test, push by version, SBOM, cosign-sign, attest (per image).
-#   3. publish: attach SBOMs, image refs and checksums to the draft, attest them, then publish.
+#   2. image: build and push BY DIGEST ONLY (no tag), smoke-test, SBOM, cosign-sign, attest.
+#   3. publish: tag each verified digest as X.Y.Z (fails if the tag points elsewhere, so a
+#      re-run can never move a published version), attach SBOMs, image refs and checksums to
+#      the draft, attest them, then publish.
 #      With "immutable releases" on, the release, its assets and its tag are frozen from here.
 name: release
 on:
@@ -78,8 +80,8 @@ jobs:
         with:
           context: .
           file: Dockerfile.${{ matrix.image }}
-          push: true
-          tags: ${{ env.IMAGE }}:${{ steps.v.outputs.version }}
+          # Digest only: the version tag is added by the publish job after every check passed.
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.v.outputs.version }}
@@ -132,21 +134,18 @@ jobs:
           sbom-path: dist/mysium-finance-${{ matrix.image }}-${{ steps.v.outputs.version }}.spdx.json
           push-to-registry: true
           create-storage-record: false
-      # The deploy reads this exact line from the run summary: IMAGE:VERSION@DIGEST.
+      # IMAGE:VERSION@DIGEST; the publish job tags it and prints it to the run summary.
       - name: Record the image reference
         env:
           VERSION: ${{ steps.v.outputs.version }}
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          set -eu
-          echo "${IMAGE}:${VERSION}@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
-          echo "${IMAGE}:${VERSION}@${DIGEST}" > "dist/${COMPONENT}.ref"
+        run: echo "${IMAGE}:${VERSION}@${DIGEST}" > "dist/${COMPONENT}.ref"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.image }}
           path: dist/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30 # docs/releasing.md: a failed publish can be re-run within 30 days
 
   publish:
     name: publish release
@@ -154,6 +153,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # upload assets to the draft and publish it
+      packages: write # add the version tag to the verified image digests
       id-token: write # Sigstore certificate for the asset attestation
       attestations: write # provenance attestation of the release assets
     env:
@@ -165,6 +165,31 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Tags are added only now, after smoke test, signature and attestations. An existing tag
+      # must already point at the same digest (a re-run); anything else fails the release.
+      - name: Tag the verified digests
+        working-directory: dist
+        run: |
+          set -eu
+          for f in server.ref web.ref; do
+            ref=$(cat "$f")
+            digest=${ref#*@}
+            tagged=${ref%@*}
+            if err=$(docker buildx imagetools inspect "$tagged" --format '{{.Manifest.Digest}}' 2>&1); then
+              [ "$err" = "$digest" ] || { echo "::error::$tagged already exists as $err, not $digest"; exit 1; }
+              echo "$tagged already points at $digest"
+            elif grep -qi 'not found' <<< "$err"; then
+              docker buildx imagetools create --tag "$tagged" "${tagged%:*}@${digest}"
+            else
+              echo "::error::could not inspect $tagged: $err"; exit 1
+            fi
+            echo "$ref" >> "$GITHUB_STEP_SUMMARY" # the deploy reads IMAGE:VERSION@DIGEST here
+          done
       - name: Image list and checksums
         working-directory: dist
         run: |

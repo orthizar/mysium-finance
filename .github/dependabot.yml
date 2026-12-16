@@ -1,3 +1,5 @@
+# Commit types matter to release-please (docs/releasing.md): `deps` is releasable, so runtime
+# bumps (bun, base images) cut a patch release; `ci(deps)` and `chore(deps)` are not.
 # Dependabot version updates. Security updates are enabled in the repository settings and
 # are not delayed by cooldown (GitHub applies cooldown to version updates only).
 #
@@ -16,7 +18,8 @@ updates:
       semver-major-days: 14
     open-pull-requests-limit: 10
     commit-message:
-      prefix: chore
+      prefix: deps
+      prefix-development: chore
       include: scope
     labels: [dependencies, javascript]
     groups:
@@ -58,8 +61,7 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     commit-message:
-      prefix: chore
-      include: scope
+      prefix: deps
     labels: [dependencies, docker]
     groups:
       docker-images:
@@ -81,7 +83,7 @@ updates:
       include: scope
     labels: [dependencies, docker]
     ignore:
-      - dependency-name: "ghcr.io/orthizar/*"
+      - dependency-name: "orthizar/*" # Dependabot names omit the registry (ghcr.io/)
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
     groups:

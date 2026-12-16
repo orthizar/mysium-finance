@@ -17,17 +17,19 @@ Releases are automated, immutable and verifiable. Nobody tags by hand.
    `force-tag-creation` in [`release-please-config.json`](../release-please-config.json)).
 4. **`image` job** (server and web, in parallel), checked out at the release commit:
    - refuses to build unless all three `package.json` versions equal the tag;
-   - builds and pushes `ghcr.io/orthizar/mysium-finance-{server,web}:X.Y.Z` with BuildKit
-     provenance (`mode=max`) and OCI labels;
+   - builds and pushes `ghcr.io/orthizar/mysium-finance-{server,web}` by digest only, with
+     BuildKit provenance (`mode=max`) and OCI labels. No version tag exists yet;
    - smoke-tests the pushed digest (web serves `/signin`, server imports the parse job);
    - generates an SPDX JSON SBOM with Syft (`anchore/sbom-action`);
    - signs the digest with cosign, keyless (Sigstore, GitHub OIDC);
    - pushes a SLSA build-provenance attestation and an SBOM attestation (`actions/attest`)
      to the registry and to the repository's attestations;
-   - writes `IMAGE:VERSION@DIGEST` to the run summary (a downstream deploy reads this line).
-5. **`publish` job** uploads to the draft release: one SBOM per image, `images.txt` (the
-   image references with digests) and `checksums.txt` (SHA-256 of the other assets). It
-   attests the assets, then publishes the release and marks it latest. From that moment the
+   - records `IMAGE:VERSION@DIGEST` for the publish job.
+5. **`publish` job** adds the `X.Y.Z` tag to each verified digest (it fails if the tag already
+   points at another digest, so a re-run cannot move a version), writes `IMAGE:VERSION@DIGEST`
+   to the run summary (a downstream deploy reads this line). It uploads to the draft
+   release: one SBOM per image, `images.txt` (the image references with digests) and
+   `checksums.txt` (SHA-256 of the other assets). It attests the assets, then publishes the release and marks it latest. From that moment the
    release, its assets and its tag can no longer change.
 
 Everything runs in one workflow run with the default `GITHUB_TOKEN`; there are no release
@@ -70,7 +72,8 @@ cosign verify "$IMG" \
 # Release assets.
 gh release download vX.Y.Z --repo orthizar/mysium-finance --dir rel
 (cd rel && sha256sum -c checksums.txt)
-gh attestation verify rel/checksums.txt --repo orthizar/mysium-finance   # or any asset
+# checksums.txt lists the attested files; it is not itself a subject.
+gh attestation verify rel/images.txt --repo orthizar/mysium-finance   # or any listed asset
 gh release verify vX.Y.Z --repo orthizar/mysium-finance                  # immutable-release attestation
 gh release verify-asset vX.Y.Z rel/images.txt --repo orthizar/mysium-finance
 ```
