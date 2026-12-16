@@ -1,6 +1,10 @@
 name: pr-checks
 # Cheap repository rules that a ruleset cannot express. No checkout, no third-party actions:
 # everything is read through the GitHub API with a read-only token. Never pull_request_target.
+# Every event type is kept and the job never skips. A job skipped by `if:` reports success, and a
+# later skipped run on the same commit could replace an earlier failing result of this required
+# check (for example a label added after a failed run), letting a bad PR merge. The check takes
+# about 12 s, so correctness wins over the saving.
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]
