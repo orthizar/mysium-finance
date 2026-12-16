@@ -68,11 +68,11 @@ export function money(sql: Sql) {
     return c.json({ from, to, rows, merchants });
   });
 
-  /** What investments cost, per account and year. Reporting detail from fund documents; never added to bookings. */
+  /** What investments cost, per account and year. Reporting detail from fund documents; never added to bookings. Fees without a known account are reported as "unassigned". */
   app.get("/fees", async (c) => {
     const owner = c.get("owner");
     const rows = await sql`
-      select f.account_id, a.number as account, extract(year from f.fee_date)::int as year, f.kind,
+      select f.account_id, coalesce(a.number, 'unassigned') as account, extract(year from f.fee_date)::int as year, f.kind,
              sum(f.amount)::bigint as amount, count(*)::int as n
       from fees f left join accounts a on a.id = f.account_id
       where f.owner = ${owner}

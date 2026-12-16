@@ -35,9 +35,10 @@ export async function parseFile(sql: Sql, fileId: string) {
                    ${t.gross}, ${t.commission}, ${t.tax}, ${t.total}, ${t.box ? tx.json(t.box as never) : null}, ${key})
                  on conflict (owner, dedupe_key) do nothing`;
         // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
-        for (const f of feesOf(t)) {
+        // Only reconciled documents write fees; the file id in the key keeps two accounts' identical fees apart.
+        for (const f of r.reconciled ? feesOf(t) : []) {
           await tx`insert into fees (owner, file_id, account_id, kind, fee_date, isin, amount, dedupe_key)
-                   values (${file.owner}, ${fileId}, ${acct?.id ?? null}, ${f.kind}, ${f.date}, ${f.isin ?? null}, ${f.amount}, ${key + "|" + f.kind})
+                   values (${file.owner}, ${fileId}, ${acct?.id ?? null}, ${f.kind}, ${f.date}, ${f.isin ?? null}, ${f.amount}, ${fileId + "|" + key + "|" + f.kind})
                    on conflict (owner, dedupe_key) do nothing`;
         }
       }
