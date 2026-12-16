@@ -16,12 +16,94 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      pull-requests: read
     container: oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
+    env:
+      BUN_INSTALL_CACHE_DIR: ${{ github.workspace }}/.bun-cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: bun install --frozen-lockfile
-      - run: bun run test
-      - run: bun run typecheck
-      - run: cd packages/web && bun --bun ./node_modules/.bin/next build
+      # This job is a required status check, so it must report on every change. Instead of
+      # workflow-level path filters (which leave the check pending), decide here whether
+      # anything beyond docs and templates changed and skip the expensive steps if not.
+      # Unknown or truncated answers count as relevant.
+      - name: Detect relevant changes
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          cat > "$RUNNER_TEMP/changes.ts" <<'JS'
+            const { REPO, EVENT, PR_NUMBER, BEFORE, AFTER, GH_TOKEN } = process.env;
+            const ignored = /^(docs\/|\.github\/ISSUE_TEMPLATE\/|LICENSE$|ROADMAP\.md$)|\.md$/;
+            const api = async (path) => {
+              const r = await fetch(`https://api.github.com/repos/${REPO}/${path}`, {
+                headers: { authorization: `Bearer ${GH_TOKEN}`, accept: "application/vnd.github+json" },
+              });
+              if (!r.ok) throw new Error(`${path}: ${r.status}`);
+              return r.json();
+            };
+            const names = [];
+            let complete = true;
+            if (EVENT === "pull_request") {
+              for (let page = 1; page <= 30; page++) {
+                const files = await api(`pulls/${PR_NUMBER}/files?per_page=100&page=${page}`);
+                for (const f of files) names.push(f.filename, f.previous_filename ?? f.filename);
+                if (files.length < 100) break;
+                if (page === 30) complete = false;
+              }
+            } else if (/^0+$/.test(BEFORE)) {
+              complete = false;
+            } else {
+              const c = await api(`compare/${BEFORE}...${AFTER}`);
+              for (const f of c.files ?? []) names.push(f.filename, f.previous_filename ?? f.filename);
+              // The compare endpoint lists at most 300 files.
+              complete = (c.files ?? []).length < 300;
+            }
+            const relevant = !complete || names.length === 0 || names.some((n) => !ignored.test(n));
+            console.log(`${names.length} paths, complete=${complete}, relevant=${relevant}`);
+            await Bun.write(process.env.GITHUB_OUTPUT, `relevant=${relevant}\n`, { append: true });
+          JS
+          bun "$RUNNER_TEMP/changes.ts" || echo "relevant=true" >> "$GITHUB_OUTPUT"
+      - name: Restore bun cache
+        id: bun-cache
+        if: steps.changes.outputs.relevant == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .bun-cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - name: Restore Next.js cache
+        id: next-cache
+        if: steps.changes.outputs.relevant == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/web/.next/cache
+          key: next-${{ hashFiles('bun.lock') }}-${{ hashFiles('packages/web/**/*.ts', 'packages/web/**/*.tsx', 'packages/web/**/*.css', 'packages/web/next.config.*') }}
+          restore-keys: next-${{ hashFiles('bun.lock') }}-
+      - if: steps.changes.outputs.relevant == 'true'
+        run: bun install --frozen-lockfile
+      - if: steps.changes.outputs.relevant == 'true'
+        run: bun run test
+      - if: steps.changes.outputs.relevant == 'true'
+        run: bun run typecheck
+      - if: steps.changes.outputs.relevant == 'true'
+        run: cd packages/web && bun --bun ./node_modules/.bin/next build
+      # Caches are written by pushes to main only; pull requests just read them.
+      - name: Save bun cache
+        if: github.event_name == 'push' && steps.changes.outputs.relevant == 'true' && steps.bun-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .bun-cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - name: Save Next.js cache
+        if: github.event_name == 'push' && steps.changes.outputs.relevant == 'true' && steps.next-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/web/.next/cache
+          key: next-${{ hashFiles('bun.lock') }}-${{ hashFiles('packages/web/**/*.ts', 'packages/web/**/*.tsx', 'packages/web/**/*.css', 'packages/web/next.config.*') }}
