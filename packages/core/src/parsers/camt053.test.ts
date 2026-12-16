@@ -75,3 +75,28 @@ test("rejects non-camt input and DTDs", () => {
   expect(() => parseCamt053("<Document><Other/></Document>")).toThrow();
   expect(() => parseCamt053('<!DOCTYPE x [<!ENTITY a "b">]><Document/>')).toThrow();
 });
+
+test("camt.053.001.08 nests the status as Sts/Cd", () => {
+  const e = ntry("10.00", "CRDT", "2025-01-05", "Muster AG").replace("<Sts>BOOK</Sts>", "<Sts><Cd>BOOK</Cd></Sts>");
+  const s = stmt("CH9300762011623852957", bal("OPBD", "0.00", "CRDT", "2025-01-01"), bal("CLBD", "10.00", "CRDT", "2025-01-31"), [e]);
+  const [r] = parseCamt053(doc(s));
+  expect(r!.txns.length).toBe(1);
+  expect(r!.reconciled).toBe(true);
+});
+
+test("a statement declaring entries but parsing none fails", () => {
+  const e = ntry("10.00", "CRDT", "2025-01-05", "Muster AG", "", "PDNG");
+  const s = stmt("CH9300762011623852957", bal("OPBD", "0.00", "CRDT", "2025-01-01"), bal("CLBD", "0.00", "CRDT", "2025-01-31"), [e]).replace(
+    "<Id>S1</Id>",
+    "<Id>S1</Id><TxsSummry><TtlNtries><NbOfNtries>1</NbOfNtries></TtlNtries></TxsSummry>",
+  );
+  expect(parseCamt053(doc(s))[0]!.reconciled).toBe(false);
+});
+
+test("a reversed debit is a credit effect", () => {
+  const e = ntry("10.00", "DBIT", "2025-01-05", "Muster AG").replace("<Sts>", "<RvslInd>true</RvslInd><Sts>");
+  const s = stmt("CH9300762011623852957", bal("OPBD", "0.00", "CRDT", "2025-01-01"), bal("CLBD", "10.00", "CRDT", "2025-01-31"), [e]);
+  const [r] = parseCamt053(doc(s));
+  expect(r!.txns[0]!.amount).toBe(1000);
+  expect(r!.reconciled).toBe(true);
+});

@@ -45,8 +45,11 @@ function statement(st: XmlNode): ParsedStatement {
   let unreadable = 0;
   for (const e of all(st, "Ntry")) {
     // Pending or information entries do not move the booked closing balance.
-    if ((val(e, "Sts") ?? val(e, "Sts", "Cd") ?? "BOOK") !== "BOOK") continue;
-    const a = amount(e);
+    // 001.08 nests the code (`Sts/Cd`); older versions put it directly in `Sts`. Empty text is absent.
+    if ((val(e, "Sts", "Cd") || val(e, "Sts") || "BOOK") !== "BOOK") continue;
+    const a0 = amount(e);
+    // A reversal undoes the booking: a reversed debit is a credit effect and vice versa.
+    const a = a0 && (val(e, "RvslInd") === "true" ? { ...a0, value: -a0.value } : a0);
     const d = day(one(e, "BookgDt")) ?? day(one(e, "ValDt"));
     if (!a || !d) {
       unreadable++;
@@ -66,10 +69,14 @@ function statement(st: XmlNode): ParsedStatement {
     txns.push({ date: d, valueDate: day(one(e, "ValDt")), amount: a.value, currency: "CHF", text, details, boxes: [] });
   }
 
+  const nb = val(one(st, "TxsSummry", "TtlNtries"), "NbOfNtries");
+  const declared = nb !== undefined && /^\d+$/.test(nb) ? Number(nb) : undefined;
   const checks: Check[] = [
     check("account found", 1, account ? 1 : 0),
     check("opening and closing balance found", 1, opening && closing ? 1 : 0),
     check("every booked entry readable", 0, unreadable),
+    // The file's own entry count must be matched, and a non-empty statement must not parse to nothing.
+    ...(declared === undefined ? [] : [check("entry count matches file", declared, all(st, "Ntry").length), check("entries parsed", declared > 0 ? 1 : 0, txns.length > 0 || declared === 0 ? 1 : 0)]),
     // The model holds CHF only; a foreign-currency account must not be summed as francs.
     check("all amounts in CHF", 1, [opening?.ccy, closing?.ccy, ...ccys].every((c) => c === "CHF") ? 1 : 0),
   ];
