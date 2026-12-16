@@ -1,10 +1,11 @@
-import { counterparty, extractWords, parse, PARSER_VERSION, type Sql } from "@finance/core";
+import { counterparty, extractWords, parse, parseCamt053, PARSER_VERSION, type ParsedStatement, type Sql } from "@finance/core";
 import { pathOf } from "./store";
 
 /** Parse one stored file and replace its statement and bookings. Idempotent. */
 export async function parseFile(sql: Sql, fileId: string) {
   const [file] = await sql`select id, owner, sha256, kind, mime from files where id = ${fileId}`;
   if (!file) return;
+  if (file.kind === "camt053") return parseCamtFile(sql, file as FileRow);
   if (file.mime !== "application/pdf") return; // receipts arrive with the inference step
   const pdf = await extractWords(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()));
   const r = parse(file.kind, pdf);
@@ -46,11 +47,23 @@ export async function parseFile(sql: Sql, fileId: string) {
                      ${tx.json({ account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length })})`;
     // A booking confirmation duplicates a statement row; it is kept as evidence only.
     if (r.proof || !r.account) return;
-    const [acct] = await tx`
-      insert into accounts (owner, kind, number) values (${file.owner}, ${r.kind}, ${r.account})
+    await storeStatement(tx as unknown as Sql, file.owner, fileId, r);
+  });
+}
+
+interface FileRow {
+  id: string;
+  owner: string;
+  sha256: string;
+}
+
+/** Insert a statement with its bookings; shared by the PDF and XML parsers. */
+async function storeStatement(tx: Sql, owner: string, fileId: string, r: ParsedStatement) {
+  const [acct] = await tx`
+      insert into accounts (owner, kind, number) values (${owner}, ${r.kind}, ${r.account})
       on conflict (owner, number) do update set kind = excluded.kind returning id`;
     await tx`insert into statements (owner, account_id, file_id, period_start, period_end, opening, closing, reconciled)
-             values (${file.owner}, ${acct!.id}, ${fileId}, ${r.periodStart ?? null}, ${r.periodEnd ?? null}, ${r.opening}, ${r.closing}, ${r.reconciled})`;
+             values (${owner}, ${acct!.id}, ${fileId}, ${r.periodStart ?? null}, ${r.periodEnd ?? null}, ${r.opening}, ${r.closing}, ${r.reconciled})`;
     const seen = new Map<string, number>();
     for (const t of r.txns) {
       const base = [r.account, t.date, t.amount, t.text.toLowerCase().replace(/\s+/g, " ")].join("|");
@@ -58,10 +71,36 @@ export async function parseFile(sql: Sql, fileId: string) {
       seen.set(base, n);
       await tx`insert into transactions (owner, account_id, file_id, booking_date, value_date, purchase_date, amount, text, details,
                  counterparty, category_hint, fx, boxes, dedupe_key)
-               values (${file.owner}, ${acct!.id}, ${fileId}, ${t.date}, ${t.valueDate ?? null}, ${t.purchaseDate ?? null}, ${t.amount}, ${t.text},
+               values (${owner}, ${acct!.id}, ${fileId}, ${t.date}, ${t.valueDate ?? null}, ${t.purchaseDate ?? null}, ${t.amount}, ${t.text},
                  ${t.details}, ${counterparty(t.text, t.details)}, ${t.categoryHint ?? null}, ${t.foreign ? tx.json(t.foreign) : null},
                  ${tx.json(t.boxes as never)}, ${base + "|" + n})
                on conflict (owner, dedupe_key) do nothing`;
     }
+}
+
+/** camt.053: one file may hold several statements, each gated by its own balances. */
+async function parseCamtFile(sql: Sql, file: FileRow) {
+  const fileId = file.id;
+  let stmts: ParsedStatement[] = [];
+  let error: string | null = null;
+  try {
+    stmts = parseCamt053(await Bun.file(pathOf(file.sha256)).text());
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+  }
+  await sql.begin(async (tx) => {
+    await tx`update parses set current = false where file_id = ${fileId}`;
+    await tx`delete from transactions where file_id = ${fileId}`;
+    await tx`delete from statements where file_id = ${fileId}`;
+    const ok = !error && stmts.length > 0 && stmts.every((s) => s.reconciled);
+    const checks = stmts.flatMap((s, i) => s.checks.map((c) => ({ ...c, name: stmts.length > 1 ? `${s.account || `statement ${i + 1}`}: ${c.name}` : c.name })));
+    const first = stmts[0];
+    await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary, error)
+             values (${fileId}, 'camt053', ${PARSER_VERSION}, ${ok ? "ok" : error ? "failed" : "review"}, ${tx.json(checks as never)}, ${tx.json([])},
+                     ${tx.json({ account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length } as never)},
+                     ${error})`;
+    if (error) return;
+    // A statement that fails its own balances creates no bookings.
+    for (const s of stmts) if (s.reconciled && s.account) await storeStatement(tx as unknown as Sql, file.owner, fileId, s);
   });
 }

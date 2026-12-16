@@ -1,5 +1,6 @@
 import type { PdfText } from "../pdf";
 import type { ParsedDoc } from "./common";
+import { parseCamt053 } from "./camt053";
 import { parseCre } from "./cre";
 import { parseDep } from "./dep";
 import { parseKk } from "./kk";
@@ -8,10 +9,11 @@ import { parseKkInterest, parseTax } from "./tax";
 import { parserVersion } from "./version";
 
 export * from "./common";
+export { parseCamt053 };
 /** Derived from the parser sources, never bumped by hand (see version.ts). */
 export const PARSER_VERSION = parserVersion();
 
-export type DocKind = "rep" | "kk" | "dep" | "tax" | "kk_interest" | "cre" | "unknown";
+export type DocKind = "rep" | "kk" | "dep" | "tax" | "kk_interest" | "cre" | "camt053" | "unknown";
 
 /** Classify by PostFinance's filename prefix; content fallback comes with the worker. */
 export function kindFromName(name: string): DocKind {
@@ -25,7 +27,7 @@ export function kindFromName(name: string): DocKind {
   return "unknown";
 }
 
-export const parsers: Record<Exclude<DocKind, "unknown">, (pdf: PdfText) => ParsedDoc> = {
+export const parsers: Record<Exclude<DocKind, "unknown" | "camt053">, (pdf: PdfText) => ParsedDoc> = {
   rep: parseRep,
   kk: parseKk,
   dep: parseDep,
@@ -35,4 +37,4 @@ export const parsers: Record<Exclude<DocKind, "unknown">, (pdf: PdfText) => Pars
 };
 
 export const parse = (kind: DocKind, pdf: PdfText): ParsedDoc | undefined =>
-  kind === "unknown" ? undefined : parsers[kind](pdf);
+  kind === "unknown" || kind === "camt053" ? undefined : parsers[kind](pdf);
