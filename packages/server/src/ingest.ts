@@ -23,7 +23,7 @@ export async function ingest(sql: Sql, owner: string, name: string, bytes: Uint8
   if (!ACCEPT.test(name)) return [{ name, skipped: "not a PDF, camt.053 XML, image or ZIP" }];
   const ext = name.split(".").pop()!.toLowerCase();
   // XML is accepted only as ISO 20022 camt.053 (the namespace sits in the root element).
-  if (ext === "xml" && !/camt\.053/.test(new TextDecoder().decode(bytes.subarray(0, 4096)))) return [{ name, skipped: "XML, but not camt.053" }];
+  if (ext === "xml" && !isCamt053(bytes)) return [{ name, skipped: "XML, but not camt.053" }];
   const sha = await put(bytes);
   const [row] = await sql`
     insert into files (owner, sha256, name, mime, size, kind)
@@ -32,4 +32,15 @@ export async function ingest(sql: Sql, owner: string, name: string, bytes: Uint8
   if (!row) return [{ name, duplicate: true }];
   await jobs.enqueue(sql, "parse", { fileId: row.id });
   return [{ name, id: row.id as string }];
+}
+
+/** Decode the head of an XML file (UTF-8 or BOM-marked/BOM-less UTF-16) and look for the camt.053 namespace. */
+export function isCamt053(bytes: Uint8Array): boolean {
+  const head = bytes.subarray(0, 65536);
+  let enc = "utf-8";
+  if (head[0] === 0xff && head[1] === 0xfe) enc = "utf-16le";
+  else if (head[0] === 0xfe && head[1] === 0xff) enc = "utf-16be";
+  else if (head[0] === 0x3c && head[1] === 0x00) enc = "utf-16le";
+  else if (head[0] === 0x00 && head[1] === 0x3c) enc = "utf-16be";
+  return /camt\.053/.test(new TextDecoder(enc).decode(head));
 }
