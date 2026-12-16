@@ -37,14 +37,14 @@ export interface CsvMapping {
    */
   sign: "signed" | "inverted" | "unsigned";
   /**
-   * Independent anchors: the statement's own opening and/or closing balance,
+   * Independent anchors: the statement's own opening and closing balance,
    * read from a cell outside the booking rows. `line` counts raw lines from
    * the top (0-based) or, when negative, from the bottom (-1 is the last
    * line). Lines read from the bottom are not bookings: set `footerLines`.
-   * At least one anchor is required, or a truncated file would still reconcile.
+   * Both are required: with one anchor, a file cut at the other end would still reconcile.
    */
-  openingBalance?: { line: number; column: number };
-  closingBalance?: { line: number; column: number };
+  openingBalance: { line: number; column: number };
+  closingBalance: { line: number; column: number };
   /** Trailing lines that are not bookings (totals, closing balance). */
   footerLines?: number; // default 0
   /** Row order of the export; reconciliation walks it chronologically. */
@@ -135,7 +135,7 @@ export function validateMapping(m: CsvMapping): string | undefined {
   } else return "sign must be signed, inverted or unsigned";
   if (!/YY/.test(m.dateFormat) || !m.dateFormat.includes("MM") || !m.dateFormat.includes("DD")) return "dateFormat needs DD, MM and YYYY or YY";
   if (m.order !== "oldest-first" && m.order !== "newest-first") return "order must be oldest-first or newest-first";
-  if (!m.openingBalance && !m.closingBalance) return "openingBalance or closingBalance is required: an independent anchor";
+  if (!m.openingBalance || !m.closingBalance) return "openingBalance and closingBalance are both required: one anchor only catches truncation on its own side";
   if (m.closingBalance && m.closingBalance.line >= 0 && !m.footerLines) return "a closingBalance read from the top must be outside the rows; use a negative line and footerLines";
   if (!m.number || !m.number.decimal) return "number.decimal is required";
   return undefined;

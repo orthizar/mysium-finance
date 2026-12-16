@@ -40,9 +40,11 @@ test("a file with the first or last rows cut off fails the gate", () => {
   expect(parseCsv(csv(rows.slice(0, 2)), mapping).reconciled).toBe(false); // oldest row cut
 });
 
-test("a mapping without an opening or closing anchor does not reconcile", () => {
+test("a mapping without both anchors does not reconcile", () => {
   const { openingBalance: _o, closingBalance: _c, ...rest } = mapping;
   expect(parseCsv(good, rest as CsvMapping).reconciled).toBe(false);
+  expect(parseCsv(good, { ...rest, openingBalance: mapping.openingBalance } as CsvMapping).reconciled).toBe(false);
+  expect(parseCsv(good, { ...rest, closingBalance: mapping.closingBalance, footerLines: 1 } as CsvMapping).reconciled).toBe(false);
 });
 
 test("an unreadable row fails the gate", () => {
@@ -64,9 +66,11 @@ test("inverted sign, comma decimals, no header, oldest first", () => {
     sign: "inverted",
     order: "oldest-first",
     openingBalance: { line: 0, column: 1 },
+    closingBalance: { line: -1, column: 1 },
+    footerLines: 1,
     skipLines: 1,
   };
-  const s = parseCsv(`Opening,"100,00"\n2025-01-02,Coffee,"4,50","95,50"\n2025-01-03,Rent,"1.000,00","-904,50"`, m);
+  const s = parseCsv(`Opening,"100,00"\n2025-01-02,Coffee,"4,50","95,50"\n2025-01-03,Rent,"1.000,00","-904,50"\nClosing,"-904,50"`, m);
   expect(s.reconciled).toBe(true);
   expect(s.opening).toBe(10000);
   expect(s.txns.map((t) => t.amount)).toEqual([-450, -100000]);
