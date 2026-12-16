@@ -1,0 +1,26 @@
+name: dependency-review
+on:
+  pull_request:
+permissions: {}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  review:
+    name: dependency review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Fails on known vulnerabilities of high or critical severity in added or changed
+      # dependencies. No license policy: the action's license data is incomplete for many
+      # packages, and AGPL-3.0 accepts every common permissive and GPL-compatible licence,
+      # so a deny list would mostly produce false failures. Licence questions go to review.
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
