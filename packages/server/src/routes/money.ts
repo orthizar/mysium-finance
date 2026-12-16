@@ -1,4 +1,4 @@
-import { CATEGORIES, jobs, merchantKey, VALID, type Sql } from "@finance/core";
+import { CATEGORIES, computeAggregates, jobs, merchantKey, VALID, type Sql } from "@finance/core";
 import { Hono } from "hono";
 
 type Env = { Variables: { owner: string } };
@@ -66,6 +66,22 @@ export function money(sql: Sql) {
       where t.owner = ${owner} and k.kind = 'expense' and amount < 0 and to_char(booking_date, 'YYYY-MM') between ${from} and ${to}
       group by 1, 2 order by 3 desc limit 25`;
     return c.json({ from, to, rows, merchants });
+  });
+
+  /** Computed aggregates and fixed-text facts for one month: all an insight writer may see. */
+  app.get("/insights", async (c) => {
+    const month = c.req.query("month") ?? new Date().toISOString().slice(0, 7);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must be YYYY-MM" }, 400);
+    const owner = c.get("owner");
+    const [y, m] = month.split("-").map(Number) as [number, number];
+    const from = new Date(Date.UTC(y, m - 4, 1)).toISOString().slice(0, 7);
+    const rows = await sql`
+      select to_char(booking_date, 'YYYY-MM') as month, coalesce(category_id, 'other.uncategorised') as category, sum(amount)::bigint as amount
+      from transactions
+      where owner = ${owner} and id not in (select income_id from reimbursements where owner = ${owner})
+        and to_char(booking_date, 'YYYY-MM') between ${from} and ${month}
+      group by 1, 2`;
+    return c.json(computeAggregates(rows.map((r) => ({ month: r.month, category: r.category, amount: Number(r.amount) })), month));
   });
 
   app.get("/budgets", async (c) => c.json({ budgets: await sql`select category_id, monthly_limit from budgets where owner = ${c.get("owner")}` }));

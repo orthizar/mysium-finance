@@ -1,0 +1,176 @@
+/**
+ * Insights from computed aggregates only. Everything here is deterministic and pure:
+ * it turns monthly category totals into a small set of facts, and checks that any text
+ * written about them (by a model or otherwise) cites no number that is not in those facts.
+ * A model only ever sees `Aggregates`, never a booking, a merchant text or a counterparty.
+ * Amounts are integer Rappen; percentages are integers computed without floats.
+ */
+import { CATEGORIES } from "./categories";
+
+export interface MonthCategory {
+  /** `YYYY-MM` */
+  month: string;
+  category: string;
+  /** Signed Rappen: expenses negative, income positive. */
+  amount: number;
+}
+
+export interface Fact {
+  id: string;
+  /** A fixed English sentence built from the numbers below; safe to show without a model. */
+  statement: string;
+  /** Every number the statement and any insight about it may cite, already rendered. */
+  numbers: string[];
+}
+
+export interface Aggregates {
+  month: string;
+  /** Months in the comparison baseline (the up to three before `month`). */
+  baselineMonths: string[];
+  facts: Fact[];
+}
+
+const kindOf = new Map(CATEGORIES.map((c) => [c.id, c.kind]));
+const nameOf = new Map(CATEGORIES.map((c) => [c.id, c.name]));
+
+/** 123450 → "1234.50". Integer arithmetic only. */
+export function chf(rappen: number): string {
+  const neg = rappen < 0;
+  const a = Math.abs(Math.trunc(rappen));
+  return `${neg ? "-" : ""}${Math.floor(a / 100)}.${String(a % 100).padStart(2, "0")}`;
+}
+
+/** Whole-number percent of `part` in `whole`, rounded half up, integers only. */
+export function percent(part: number, whole: number): number {
+  if (whole <= 0) return 0;
+  return Math.floor((part * 200 + whole) / (whole * 2));
+}
+
+const isMonth = (s: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+
+function previous(month: string, n: number): string[] {
+  let [y, m] = month.split("-").map(Number) as [number, number];
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    m -= 1;
+    if (m === 0) {
+      m = 12;
+      y -= 1;
+    }
+    out.push(`${y}-${String(m).padStart(2, "0")}`);
+  }
+  return out;
+}
+
+function monthNumbers(month: string): string[] {
+  const [y, m] = month.split("-") as [string, string];
+  return [y, m, String(Number(m))];
+}
+
+/**
+ * Facts for `month` from monthly category totals. Transfers and savings are left out of
+ * spending, as in the spending view. Returns no facts when the month has no expenses.
+ */
+export function computeAggregates(rows: MonthCategory[], month: string): Aggregates {
+  if (!isMonth(month)) throw new Error(`bad month: ${month}`);
+  const baselineMonths = previous(month, 3);
+  const spend = new Map<string, Map<string, number>>(); // month → top-level category → spent
+  const income = new Map<string, number>();
+  for (const r of rows) {
+    if (!isMonth(r.month)) continue;
+    const kind = kindOf.get(r.category) ?? "expense";
+    if (kind === "income") income.set(r.month, (income.get(r.month) ?? 0) + r.amount);
+    else if (kind === "expense") {
+      const top = r.category.split(".")[0]!;
+      const m = spend.get(r.month) ?? new Map<string, number>();
+      m.set(top, (m.get(top) ?? 0) - r.amount);
+      spend.set(r.month, m);
+    }
+  }
+  const total = (m: string) => [...(spend.get(m)?.values() ?? [])].reduce((a, b) => a + b, 0);
+  const facts: Fact[] = [];
+  const spent = total(month);
+  if (spent <= 0) return { month, baselineMonths, facts };
+
+  const have = baselineMonths.filter((m) => spend.has(m));
+  const avg = (f: (m: string) => number) => (have.length ? Math.round(have.reduce((a, m) => a + f(m), 0) / have.length) : 0);
+
+  facts.push({ id: "spend.total", statement: `Spending in ${month} was CHF ${chf(spent)}.`, numbers: [chf(spent), ...monthNumbers(month)] });
+
+  const base = avg(total);
+  if (have.length && base > 0) {
+    const delta = spent - base;
+    const pct = percent(Math.abs(delta), base);
+    facts.push({
+      id: "spend.vs-baseline",
+      statement: `Spending was CHF ${chf(Math.abs(delta))} (${pct}%) ${delta >= 0 ? "above" : "below"} the average of the previous ${have.length} month(s), CHF ${chf(base)}.`,
+      numbers: [chf(Math.abs(delta)), String(pct), String(have.length), chf(base)],
+    });
+  }
+
+  const current = [...(spend.get(month) ?? [])];
+  current
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 3)
+    .forEach(([cat, v], i) => {
+      const share = percent(v, spent);
+      facts.push({ id: `category.top.${i + 1}`, statement: `${nameOf.get(cat) ?? cat} was CHF ${chf(v)}, ${share}% of spending.`, numbers: [chf(v), String(share), String(i + 1)] });
+    });
+
+  if (have.length) {
+    current
+      .map(([cat, v]) => ({ cat, v, b: avg((m) => spend.get(m)?.get(cat) ?? 0) }))
+      .filter((x) => x.b > 0 && Math.abs(x.v - x.b) >= 5000) // at least CHF 50 of movement
+      .sort((a, b) => Math.abs(b.v - b.b) - Math.abs(a.v - a.b) || a.cat.localeCompare(b.cat))
+      .slice(0, 2)
+      .forEach((x) => {
+        const d = x.v - x.b;
+        const pct = percent(Math.abs(d), x.b);
+        facts.push({
+          id: `category.change.${x.cat}`,
+          statement: `${nameOf.get(x.cat) ?? x.cat} was CHF ${chf(x.v)}, ${pct}% ${d > 0 ? "above" : "below"} its average of CHF ${chf(x.b)}.`,
+          numbers: [chf(x.v), String(pct), chf(x.b)],
+        });
+      });
+  }
+
+  const inc = income.get(month) ?? 0;
+  if (inc > 0) {
+    const kept = inc - spent;
+    facts.push({
+      id: "income.balance",
+      statement: `Income was CHF ${chf(inc)}; ${kept >= 0 ? "kept" : "overspent"} CHF ${chf(Math.abs(kept))}.`,
+      numbers: [chf(inc), chf(Math.abs(kept))],
+    });
+  }
+  return { month, baselineMonths, facts };
+}
+
+/** Numbers as written in prose: strips thousands apostrophes, keeps decimals. */
+export function citedNumbers(text: string): string[] {
+  return (text.match(/\d[\d'’]*(?:\.\d+)?/g) ?? []).map((n) => n.replace(/['’]/g, ""));
+}
+
+/**
+ * True when every number in `text` appears in the evidence. A whole-franc figure written
+ * without decimals ("CHF 120") matches "120.00". With no evidence nothing is accepted.
+ */
+export function citesOnlyEvidence(text: string, facts: Fact[]): boolean {
+  const allowed = new Set<string>();
+  for (const f of facts)
+    for (const n of f.numbers) {
+      allowed.add(n);
+      if (n.endsWith(".00")) allowed.add(n.slice(0, -3));
+    }
+  if (!allowed.size) return false;
+  return citedNumbers(text).every((n) => allowed.has(n));
+}
+
+/** Keeps the insights that cite only evidence and drops the rest. */
+export function acceptInsights(candidates: string[], facts: Fact[]): { kept: string[]; discarded: string[] } {
+  const kept: string[] = [];
+  const discarded: string[] = [];
+  for (const c of candidates) (citesOnlyEvidence(c, facts) ? kept : discarded).push(c);
+  return { kept, discarded };
+}
