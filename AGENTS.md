@@ -52,6 +52,9 @@ why, and what was rejected. One concern per commit.
 
 ## Working as an agent
 
+The full pipeline (independent review, parallel agents, token budget) is in
+[docs/agent-workflow.md](docs/agent-workflow.md).
+
 - **Never push to `main`.** Work on a branch and open a PR; humans merge (squash, CI required).
 - **Disclose.** Fill in the "AI assistance" section of the PR template: which agent, and that
   a human reviewed it. Never hide agent authorship.
