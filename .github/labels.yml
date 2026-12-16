@@ -12,3 +12,6 @@
 - {name: ai-assisted, color: fbca04, description: Change prepared with an AI agent}
 - {name: breaking, color: e99695, description: Breaking change}
 - {name: wontfix, color: ffffff, description: Will not be worked on}
+- {name: javascript, color: 168700, description: "Dependabot: JavaScript/Bun updates"}
+- {name: github-actions, color: 000000, description: "Dependabot: GitHub Actions updates"}
+- {name: docker, color: 21ceff, description: "Dependabot: container image updates"}
