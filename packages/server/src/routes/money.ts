@@ -68,6 +68,18 @@ export function money(sql: Sql) {
     return c.json({ from, to, rows, merchants });
   });
 
+  /** What investments cost, per account and year. Reporting detail from fund documents; never added to bookings. */
+  app.get("/fees", async (c) => {
+    const owner = c.get("owner");
+    const rows = await sql`
+      select f.account_id, a.number as account, extract(year from f.fee_date)::int as year, f.kind,
+             sum(f.amount)::bigint as amount, count(*)::int as n
+      from fees f left join accounts a on a.id = f.account_id
+      where f.owner = ${owner}
+      group by 1, 2, 3, 4 order by 3 desc, 2, 4`;
+    return c.json({ fees: rows });
+  });
+
   app.get("/budgets", async (c) => c.json({ budgets: await sql`select category_id, monthly_limit from budgets where owner = ${c.get("owner")}` }));
   app.put("/budgets/:category", async (c) => {
     const { limit } = await c.req.json<{ limit: number | null }>();
