@@ -34,7 +34,7 @@ user-submitted examples, never real data.
 
 | Milestone | Theme | Items |
 |---|---|---|
-| 0.3 Foundations | multi-user, contributor tooling | stable OIDC subject as user id (migrate `owner` username); households with shared and private accounts; Postgres RLS as second wall; Drizzle schema and queries; storage interface (local disk, S3-compatible); parser plug-in contract; PDF anonymiser and synthetic-document generator |
+| 0.3 Foundations | multi-user, contributor tooling | stable OIDC subject as user id (migrate `owner` username); households with shared and private accounts; Postgres RLS as second wall; Drizzle schema and queries; storage interface (local disk, S3-compatible); one generic document ingest (web upload and iOS share sheet; PDFs, photos, any document type, detected and routed to the matching parser, unknown ones held for review or later inference); parser plug-in contract; PDF anonymiser and synthetic-document generator |
 | 0.4 Any bank | no inference | ISO 20022 camt.053 import; CSV mappings per bank; further PDF parsers from contributions |
 | 0.5 Investments | no inference | prices (funds daily, crypto every 15 min); fee ledger; Revolut crypto |
 | 0.6 Swiss documents | no inference | eCH-0196 e-tax statement (barcode, all cantons); salary certificate (Lohnausweis form 11); Pillar 3a certificates; insurer benefit statements (Visana, SWICA, …: tiers payant/garant, deductible) |
@@ -82,7 +82,7 @@ Free, no Actions minutes:
 - Project built-in workflows: auto-add repo issues and PRs, set Status on open/close/merge.
 - Dependabot, secret scanning with push protection, private vulnerability reporting.
 
-One small workflow `pr-checks.yml` on `pull_request_target`-free `pull_request` events
+One small workflow `pr-checks.yml` on `pull_request` events (never `pull_request_target`)
 (opened, edited, synchronize, labeled), `ubuntu-slim`-class runner if available, timeout 2 min,
 concurrency cancel, no checkout unless needed:
 - PR title is a Conventional Commit (squash merge uses it; release-please reads it).
@@ -113,3 +113,5 @@ Path filters keep heavy CI (`ci.yml`, CodeQL) off docs-only PRs. Label sync from
   is not committed; the existing runner stays, so the add-only check keeps working.
 - **ROADMAP.md vs board:** ROADMAP.md links milestones, never single issues; issues and the board are
   the source of truth for items. No sync check.
+- **Release PRs and required checks:** open. Recommended: a dedicated GitHub App token for
+  release-please so release PRs run CI; until it exists, release PRs need closing and reopening.
