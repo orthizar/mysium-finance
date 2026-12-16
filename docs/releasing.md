@@ -100,13 +100,13 @@ Pin deployments by digest (`image: ghcr.io/...:X.Y.Z@sha256:...`), not by tag al
 - **`actions/attest`** instead of `actions/attest-build-provenance` and `actions/attest-sbom`:
   since v4 both are thin wrappers over `actions/attest`, and `attest-sbom` is deprecated.
   Storage records are off because they exist only for organisation-owned repositories.
-- **GITHUB_TOKEN, not a GitHub App.** No secret to manage or leak. The cost: a release PR
-  opened by `GITHUB_TOKEN` does not trigger `ci.yml`. If branch protection requires CI on
-  PRs, a maintainer closes and reopens the release PR (or pushes an empty commit to its
-  branch) to run the checks. If that becomes tedious, switch to an App token: create a
-  GitHub App with Contents and Pull requests read/write, store `RELEASE_APP_ID` (variable)
-  and `RELEASE_APP_PRIVATE_KEY` (secret), mint a token with `actions/create-github-app-token`
-  in the `release-please` job and pass it as `token`.
+- **A GitHub App token for release-please.** A release PR opened by `GITHUB_TOKEN` would not
+  trigger CI, and `main` requires CI. The `release-please` job mints a short-lived token from a
+  GitHub App installed only on this repository (Contents, Pull requests and Issues read/write),
+  configured as variable `RELEASE_APP_CLIENT_ID` and secret `RELEASE_APP_PRIVATE_KEY`. All other
+  jobs use `GITHUB_TOKEN`. Forks without the app fall back to `GITHUB_TOKEN`; there a maintainer
+  closes and reopens the release PR to run the checks. Rejected: a personal access token (tied
+  to one account, expires) and a ruleset bypass (release PRs would merge unchecked).
 
 ## Repository settings this relies on
 
