@@ -18,8 +18,6 @@ jobs:
       contents: read
       pull-requests: read
     container: oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
-    env:
-      BUN_INSTALL_CACHE_DIR: ${{ github.workspace }}/.bun-cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,42 +65,30 @@ jobs:
             }
             const relevant = !complete || names.length === 0 || names.some((n) => !ignored.test(n));
             console.log(`${names.length} paths, complete=${complete}, relevant=${relevant}`);
-            await Bun.write(process.env.GITHUB_OUTPUT, `relevant=${relevant}\n`, { append: true });
+            await (await import("node:fs/promises")).appendFile(process.env.GITHUB_OUTPUT, `relevant=${relevant}\n`);
           JS
           bun "$RUNNER_TEMP/changes.ts" || echo "relevant=true" >> "$GITHUB_OUTPUT"
-      - name: Restore bun cache
-        id: bun-cache
-        if: steps.changes.outputs.relevant == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .bun-cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
       - name: Restore Next.js cache
         id: next-cache
-        if: steps.changes.outputs.relevant == 'true'
+        continue-on-error: true
+        if: steps.changes.outputs.relevant != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/web/.next/cache
           key: next-${{ hashFiles('bun.lock') }}-${{ hashFiles('packages/web/**/*.ts', 'packages/web/**/*.tsx', 'packages/web/**/*.css', 'packages/web/next.config.*') }}
           restore-keys: next-${{ hashFiles('bun.lock') }}-
-      - if: steps.changes.outputs.relevant == 'true'
+      - if: steps.changes.outputs.relevant != 'false'
         run: bun install --frozen-lockfile
-      - if: steps.changes.outputs.relevant == 'true'
+      - if: steps.changes.outputs.relevant != 'false'
         run: bun run test
-      - if: steps.changes.outputs.relevant == 'true'
+      - if: steps.changes.outputs.relevant != 'false'
         run: bun run typecheck
-      - if: steps.changes.outputs.relevant == 'true'
+      - if: steps.changes.outputs.relevant != 'false'
         run: cd packages/web && bun --bun ./node_modules/.bin/next build
       # Caches are written by pushes to main only; pull requests just read them.
-      - name: Save bun cache
-        if: github.event_name == 'push' && steps.changes.outputs.relevant == 'true' && steps.bun-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .bun-cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - name: Save Next.js cache
-        if: github.event_name == 'push' && steps.changes.outputs.relevant == 'true' && steps.next-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && steps.changes.outputs.relevant != 'false' && steps.next-cache.outputs.cache-hit != 'true'
+        continue-on-error: true # a cache failure must never fail CI
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/web/.next/cache
