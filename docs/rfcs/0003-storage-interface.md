@@ -115,8 +115,15 @@ in `files.name` (it can contain personal data, e.g. statement numbers). S3 crede
 scoped to one bucket and prefix. Blob access always goes through a `files` row read under RLS
 (0001), so a guessed hash is not enough.
 
+## Decisions
+
+Accepted by the maintainer; each is reflected in the Design above.
+
+- **Dedupe is per household**, not global. Cross-household dedupe would leak that another
+  household holds the same file (an upload that reports "already stored" confirms it).
+- **No opt-in file encryption in 0.3.** Disk or bucket encryption covers it (see Encryption at
+  rest); the wrapping-driver option stays open and is revisited later.
+
 ## Open questions
 
-1. Is per-household dedupe (not global) acceptable for disk use in shared households?
-2. Should 0.3 ship envelope encryption anyway, opt-in, or wait for the hosted discussion?
-3. Hard-link migration on local disk, or a plain copy for simplicity?
+1. Hard-link migration on local disk, or a plain copy for simplicity?

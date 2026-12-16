@@ -27,9 +27,8 @@ baseline and are never regenerated.
 ### Packages
 
 `drizzle-orm` (runtime, in `@finance/core`) and `drizzle-kit` (dev only), pinned to exact
-versions like every other dependency. Target the v1 line if it is released at implementation
-time (one folder per migration with `migration.sql` + `snapshot.json`, no `_journal.json`);
-otherwise 0.x, and the rename script reads the 0.x layout instead.
+versions like every other dependency. Target the v1 line (one folder per migration with
+`migration.sql` + `snapshot.json`, no `_journal.json`), not 0.x.
 
 ### Client
 
@@ -105,7 +104,8 @@ outside `db/migrate.ts` by a grep in `pr-checks.yml` (no checkout of dependencie
 `scripts/db-generate.ts`: copy `db/schema.snapshot.json` into a temp `out` dir as the previous
 migration, run `drizzle-kit generate --name <name>` against it, move the new `migration.sql` to
 `migrations/<next NNN>_<name>.sql`, replace `schema.snapshot.json`, delete the temp dir. drizzle
--kit needs the last snapshot to diff, so that one file is committed; the per-migration folders
+-kit needs the last snapshot to diff, so that one file (drizzle-kit's latest
+`snapshot.json`, nothing else) is committed; the per-migration folders
 and any journal are not. Drizzle's own migrator is not used; `migrate()` and its
 `schema_migrations` table and lock stay.
 
@@ -140,9 +140,14 @@ No new network access; drizzle-kit runs only in development and CI.
    together with the 0001 column changes. Each step keeps the tests green.
 3. Remove the `owner` filters once all routes go through `withCtx`.
 
+## Decisions
+
+Accepted by the maintainer; each is reflected in the Design above.
+
+- **Commit drizzle-kit's latest `snapshot.json`**: one file, `db/schema.snapshot.json`, replaced
+  by every `db:generate`. No journal and no per-migration folders are committed.
+- **Drizzle v1**, not 0.x. The rename script reads the v1 layout only.
+
 ## Open questions
 
-1. Drizzle v1 or 0.x: decided by what is stable when 0.3 starts.
-2. Is committing one `schema.snapshot.json` acceptable, given the design asked for no journal?
-   Without a snapshot drizzle-kit cannot diff.
-3. Should `drizzle-kit check` run in the main CI on every core change, or only on `db/**`?
+1. Should `drizzle-kit check` run in the main CI on every core change, or only on `db/**`?

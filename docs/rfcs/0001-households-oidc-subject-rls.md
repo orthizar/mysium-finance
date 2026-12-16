@@ -78,10 +78,12 @@ create policy household on T for all to finance_app
 
 Tables without `private_to` use the first half only. An unset context matches no row: fail
 closed. `memberships`/`households` allow `select` where `user_id = app_user()` so a user can
-list their own households. The worker sets only the household (no user) and sees shared rows
-plus, through a second permissive policy `for all using (app_user() is null and
-current_setting('app.worker', true) = 'on')`, private rows of that household. `app.worker` is
-only set by the worker process.
+list their own households. The worker (a system role, see Decisions) sets only the household (no user) and sees shared
+rows plus, through a second permissive policy `for all using (household_id = app_household() and
+app_user() is null and current_setting('app.worker', true) = 'on')` (with the same `with check`),
+private rows of that one household. The household condition is part of the policy: without it
+the permissive policies would OR together and expose every household. `app.worker` is only set
+by the worker process.
 
 ### Roles
 
@@ -135,8 +137,9 @@ household; invitation links are out of scope for 0.3.
 2. `006_households_enforce.sql`: set `household_id not null`, swap unique keys, enable RLS and
    policies, create `finance_app` grants. `owner` columns stay, unused, for one release.
 3. First sign-in after upgrade: a user whose `preferred_username` equals an unclaimed row and
-   whose issuer equals `OIDC_ISSUER` claims it (binds `iss`/`sub`). Claiming happens once; an
-   unclaimed row older than the configured issuer cannot be claimed by another issuer.
+   whose issuer equals `OIDC_ISSUER` claims it (binds `iss`/`sub`). Claiming happens once, only
+   when the issuer matches, and the row is then no longer claimable; an unclaimed row cannot be
+   claimed by another issuer. No admin step is needed.
 4. A later release drops `owner` (`0NN_drop_owner.sql`).
 5. Operators create `finance_app` and switch `DATABASE_URL`; `compose.yaml` ships an init script
    for new installs, and the upgrade notes give the two SQL statements for existing ones.
@@ -157,9 +160,18 @@ RLS is the second wall; application filters stay. Tests run as `finance_app`: a 
 household must return 0 rows for every endpoint and table, and an unset context must return 0
 rows. Private accounts are hidden from other members, not from database administrators.
 
+## Decisions
+
+Accepted by the maintainer; each is reflected in the Design above.
+
+- **The worker sees private rows**, as a system role (`app.worker = 'on'`) that always acts for
+  exactly one household per transaction: `withCtx` takes the job's `household_id`, and the
+  policy above is scoped to it. Private data is therefore categorised by the normal worker job,
+  not a user-scoped one. The worker never sees two households in one transaction.
+- **Claiming a migrated user by username is accepted**, once, on the first sign-in after the
+  upgrade, and only when the token's issuer equals `OIDC_ISSUER`. Admins do not bind subjects
+  by hand.
+
 ## Open questions
 
-1. Should the worker see private rows (needed to categorise them), or should private data be
-   categorised in a user-scoped job?
-2. Unclaimed-user claim by username: acceptable, or require an admin to bind subjects by hand?
-3. One household per user in 0.3 UI, with the data model allowing many?
+1. One household per user in 0.3 UI, with the data model allowing many?

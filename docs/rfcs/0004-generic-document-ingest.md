@@ -49,7 +49,7 @@ Shortcut can ask for; it is a tie-breaker for detection, never a bypass of check
 | PDF | `%PDF-` | encrypted PDFs are stored and flagged `encrypted` for review |
 | JPEG, PNG, WebP, HEIC/HEIF | standard signatures, `ftyp heic/heix/mif1` | stored as uploaded, no transcoding |
 | ZIP | `PK\x03\x04` | expanded one level; nested ZIPs skipped |
-| XML, CSV | `<?xml` / text heuristics | stored in 0.3, parsers arrive in 0.4 (camt.053, CSV mappings) |
+| XML, CSV | `<?xml` / text heuristics | stored in 0.3 with `state = held` and a reason in the review inbox; parsers arrive in 0.4 (camt.053, CSV mappings) |
 
 Everything else: `skipped: "unsupported-type"`. `files.mime` is set from the sniffed type.
 
@@ -77,7 +77,7 @@ alter table files add column state text not null default 'queued'
 ```
 
 `files.kind` (the filename-derived type) is kept for one release, then dropped. `held` means
-"waiting for a capability" (inference in 0.7); `archived` means the user kept it as a document
+"waiting for a capability" (a parser in 0.4, inference in 0.7); `archived` means the user kept it as a document
 without bookings (an insurance policy, a contract).
 
 ### Detection and routing (in the `parse` job)
@@ -133,9 +133,15 @@ stored but never used as storage keys. Detection never calls a model unless one 
 → `review`, images → `unrecognised`) and `doc_type` from `kind`. Queue a reparse for image
 files so they show up in the inbox. Old Shortcut versions keep working unchanged.
 
+## Decisions
+
+Accepted by the maintainer; each is reflected in the Design above.
+
+- **XML and CSV are accepted before 0.4**: stored, `state = held`, listed in the review inbox
+  with the reason "no parser yet", and routed once a 0.4 parser claims them.
+
 ## Open questions
 
-1. Accept XML/CSV in 0.3 and store them, or reject until 0.4 parsers exist?
-2. Confidence threshold and margin (0.8 / 0.1): fixed, or per parser?
-3. Should the share endpoint accept a household choice for users in several households, or
+1. Confidence threshold and margin (0.8 / 0.1): fixed, or per parser?
+2. Should the share endpoint accept a household choice for users in several households, or
    always use the token's household?

@@ -62,7 +62,8 @@ Host rules, enforced in `parse-job.ts`, not trusted to parsers:
 - Evidence results never create bookings (unchanged rule).
 - `parses.parser` stores `id`, `parses.parser_version` the parser's own `version`; a parse is
   outdated when its parser's version moved. `pr-checks.yml` changes from "bump
-  `PARSER_VERSION`" to "bump `version` in every parser directory the PR touches".
+  `PARSER_VERSION`" to "bump `version` in every parser directory the PR touches" (see Decisions:
+  that change happens with the implementation, not now).
 
 ### Layout
 
@@ -144,9 +145,20 @@ Move the six parsers (no behaviour change; versions start at today's `PARSER_VER
 add `contract.ts`, `registry.ts`, host rules, then the anonymiser and generator. Existing
 parses are migrated by mapping `parses.parser` (`rep` → `postfinance.rep`) in a migration.
 
+## Decisions
+
+Accepted by the maintainer; each is reflected in the Design above.
+
+- **A per-parser `version` replaces the global `PARSER_VERSION`** entirely; there is no registry
+  version. When this is implemented, these must change in the same PR, and not before:
+  the "Bump `PARSER_VERSION`" rule in `AGENTS.md`, the same rule in `CONTRIBUTING.md`, and the
+  parser-version rule in `.github/workflows/pr-checks.yml` (to "bump `version` in every parser
+  directory the PR touches"). Until then the global rule stands.
+- **Contributed fixtures are licensed CC0-1.0**, as the code stays AGPL. `CONTRIBUTING.md` and
+  the PR template state that submitting a fixture dedicates it to the public domain under
+  CC0-1.0, and the fixtures directories carry that notice.
+
 ## Open questions
 
 1. Is a fixture as words JSON (not a PDF) enough, given pdf.js extraction changes are then
    tested only by `pdf.ts` unit tests?
-2. Per-parser versions: retire `PARSER_VERSION` entirely, or keep it as a registry version?
-3. Licence of contributed fixtures: AGPL like the code, or CC0?
