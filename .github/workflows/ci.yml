@@ -4,15 +4,23 @@ on:
   push:
     branches: [main]
 permissions: {}
+concurrency:
+  # One run per PR or branch; a new push to a PR cancels the stale run. Pushes to main are
+  # never cancelled, so every main commit gets a result.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
     name: test, typecheck, build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     container: oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: bun install --frozen-lockfile
       - run: bun run test
       - run: bun run typecheck
