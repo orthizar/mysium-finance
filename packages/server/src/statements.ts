@@ -9,14 +9,24 @@ export interface Period {
 export const overlaps = (a: Period, b: Period) =>
   (a.start ?? "") <= (b.end ?? "9999-12-31") && (b.start ?? "") <= (a.end ?? "9999-12-31");
 
+/** A stored statement's period and the kind of file it came from. */
+export interface Stored extends Period {
+  kind: string;
+}
+
 /**
  * Whether a statement may create bookings given the statements already stored for the same
- * owner and account. Another file (a camt.053 and the PDF of the same month, say) words its
- * booking texts differently, so the per-booking dedupe key cannot catch it: any overlap in
- * period keeps the new statement as evidence only, and the failed check sends it to review.
+ * owner and account. A camt.053 words its booking texts differently from the PDF of the same
+ * month, so the per-booking dedupe key cannot catch that pair: any overlap in period keeps the
+ * new statement as evidence only, and the failed check sends it to review.
+ *
+ * The check applies only where the dedupe key is blind. A camt.053 is checked against every
+ * stored statement; a PDF only against stored camt.053 statements. PDF against PDF is left to
+ * the dedupe key, as before, so PDF ingestion behaves as it did without camt.053.
  */
-export function coverage(s: Period, existing: Period[]): Check {
-  return check("period not already booked from another statement", 0, existing.filter((e) => overlaps(s, e)).length);
+export function coverage(s: Period & { kind: string }, existing: Stored[]): Check {
+  const relevant = existing.filter((e) => (s.kind === "camt053" || e.kind === "camt053") && overlaps(s, e));
+  return check("period not already booked from another statement", 0, relevant.length);
 }
 
 /** Check names of a file with several statements, made unique by position and period. */

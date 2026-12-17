@@ -1,5 +1,5 @@
 import { counterparty, extractWords, parse, parseCamt053, PARSER_VERSION, type Check, type ParsedStatement, type Sql } from "@finance/core";
-import { coverage, labelChecks } from "./statements";
+import { coverage, labelChecks, type Stored } from "./statements";
 import { pathOf } from "./store";
 
 /** Parse one stored file and replace its statement and bookings. Idempotent. */
@@ -45,8 +45,8 @@ export async function parseFile(sql: Sql, fileId: string) {
     }
     // A booking confirmation duplicates a statement row; it is kept as evidence only.
     const books = !r.proof && !!r.account;
-    // Only bank accounts arrive twice (PDF and camt.053); card bills have one source.
-    const cover = books && r.kind === "account" ? await coverageOf(tx as unknown as Sql, file.owner, r) : undefined;
+    // A bank account may arrive twice (PDF and camt.053); card bills have one source.
+    const cover = books && r.kind === "account" ? await coverageOf(tx as unknown as Sql, file.owner, r, file.kind) : undefined;
     const checks = cover ? [...r.checks, cover] : r.checks;
     await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary)
              values (${fileId}, ${file.kind}, ${PARSER_VERSION}, ${cover && !cover.ok ? "review" : status}, ${tx.json(checks as never)}, ${tx.json(pdf.pages)},
@@ -56,16 +56,18 @@ export async function parseFile(sql: Sql, fileId: string) {
 }
 
 /**
- * Whether the account already has a statement (from any file) overlapping this one's period.
+ * Whether the account already has a statement overlapping this one's period that the
+ * per-booking dedupe key cannot see (see `coverage`: a camt.053 against anything, a PDF against
+ * a camt.053).
  * The caller has deleted this file's own statements; the advisory lock serialises parses of
  * the same account so two files cannot both pass.
  */
-async function coverageOf(tx: Sql, owner: string, r: ParsedStatement): Promise<Check> {
+async function coverageOf(tx: Sql, owner: string, r: ParsedStatement, kind: string): Promise<Check> {
   await tx`select pg_advisory_xact_lock(hashtextextended(${`statement|${owner}|${r.account}`}, 0))`;
-  const rows = await tx`select s.period_start::text as start, s.period_end::text as "end"
-                        from statements s join accounts a on a.id = s.account_id
+  const rows = await tx`select s.period_start::text as start, s.period_end::text as "end", f.kind
+                        from statements s join accounts a on a.id = s.account_id join files f on f.id = s.file_id
                         where s.owner = ${owner} and a.number = ${r.account}`;
-  return coverage({ start: r.periodStart, end: r.periodEnd }, rows as unknown as { start: string | null; end: string | null }[]);
+  return coverage({ start: r.periodStart, end: r.periodEnd, kind }, rows as unknown as Stored[]);
 }
 
 interface FileRow {
@@ -77,22 +79,22 @@ interface FileRow {
 /** Insert a statement with its bookings; shared by the PDF and XML parsers. */
 async function storeStatement(tx: Sql, owner: string, fileId: string, r: ParsedStatement) {
   const [acct] = await tx`
-      insert into accounts (owner, kind, number) values (${owner}, ${r.kind}, ${r.account})
-      on conflict (owner, number) do update set kind = excluded.kind returning id`;
-    await tx`insert into statements (owner, account_id, file_id, period_start, period_end, opening, closing, reconciled)
-             values (${owner}, ${acct!.id}, ${fileId}, ${r.periodStart ?? null}, ${r.periodEnd ?? null}, ${r.opening}, ${r.closing}, ${r.reconciled})`;
-    const seen = new Map<string, number>();
-    for (const t of r.txns) {
-      const base = [r.account, t.date, t.amount, t.text.toLowerCase().replace(/\s+/g, " ")].join("|");
-      const n = (seen.get(base) ?? 0) + 1;
-      seen.set(base, n);
-      await tx`insert into transactions (owner, account_id, file_id, booking_date, value_date, purchase_date, amount, text, details,
-                 counterparty, category_hint, fx, boxes, dedupe_key)
-               values (${owner}, ${acct!.id}, ${fileId}, ${t.date}, ${t.valueDate ?? null}, ${t.purchaseDate ?? null}, ${t.amount}, ${t.text},
-                 ${t.details}, ${counterparty(t.text, t.details)}, ${t.categoryHint ?? null}, ${t.foreign ? tx.json(t.foreign) : null},
-                 ${tx.json(t.boxes as never)}, ${base + "|" + n})
-               on conflict (owner, dedupe_key) do nothing`;
-    }
+    insert into accounts (owner, kind, number) values (${owner}, ${r.kind}, ${r.account})
+    on conflict (owner, number) do update set kind = excluded.kind returning id`;
+  await tx`insert into statements (owner, account_id, file_id, period_start, period_end, opening, closing, reconciled)
+           values (${owner}, ${acct!.id}, ${fileId}, ${r.periodStart ?? null}, ${r.periodEnd ?? null}, ${r.opening}, ${r.closing}, ${r.reconciled})`;
+  const seen = new Map<string, number>();
+  for (const t of r.txns) {
+    const base = [r.account, t.date, t.amount, t.text.toLowerCase().replace(/\s+/g, " ")].join("|");
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    await tx`insert into transactions (owner, account_id, file_id, booking_date, value_date, purchase_date, amount, text, details,
+               counterparty, category_hint, fx, boxes, dedupe_key)
+             values (${owner}, ${acct!.id}, ${fileId}, ${t.date}, ${t.valueDate ?? null}, ${t.purchaseDate ?? null}, ${t.amount}, ${t.text},
+               ${t.details}, ${counterparty(t.text, t.details)}, ${t.categoryHint ?? null}, ${t.foreign ? tx.json(t.foreign) : null},
+               ${tx.json(t.boxes as never)}, ${base + "|" + n})
+             on conflict (owner, dedupe_key) do nothing`;
+  }
 }
 
 /** camt.053: one file may hold several statements, each gated by its own balances. */
@@ -112,7 +114,7 @@ async function parseCamtFile(sql: Sql, file: FileRow) {
     const perStmt: Check[][] = [];
     for (const s of stmts) {
       // A statement that fails its own balances, or whose period is already booked, creates no bookings.
-      const cover = s.account ? await coverageOf(tx as unknown as Sql, file.owner, s) : undefined;
+      const cover = s.account ? await coverageOf(tx as unknown as Sql, file.owner, s, "camt053") : undefined;
       perStmt.push(cover ? [...s.checks, cover] : s.checks);
       if (s.reconciled && cover?.ok) await storeStatement(tx as unknown as Sql, file.owner, fileId, s);
     }

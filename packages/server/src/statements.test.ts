@@ -17,16 +17,27 @@ test("a missing bound is open, so an undated statement is never booked twice", (
   expect(overlaps({ end: "2024-12-31" }, jan)).toBe(false);
 });
 
+const pdfJan = { ...jan, kind: "rep" };
+const camtJan = { ...jan, kind: "camt053" };
+
 test("a camt.053 for a month already booked from its PDF statement stays evidence", () => {
-  // The PDF of January is stored; the camt.053 of the same month must not book again.
-  const c = coverage(jan, [jan]);
+  const c = coverage({ ...jan, kind: "camt053" }, [pdfJan]);
   expect(c.ok).toBe(false);
   expect(c.actual).toBe(1);
   // A daily camt.053 inside the month is covered too.
-  expect(coverage({ start: "2025-01-15", end: "2025-01-15" }, [jan]).ok).toBe(false);
+  expect(coverage({ start: "2025-01-15", end: "2025-01-15", kind: "camt053" }, [pdfJan]).ok).toBe(false);
   // The next month books.
-  expect(coverage({ start: "2025-02-01", end: "2025-02-28" }, [jan, { start: "2024-12-01", end: "2024-12-31" }]).ok).toBe(true);
-  expect(coverage(jan, []).ok).toBe(true);
+  expect(coverage({ start: "2025-02-01", end: "2025-02-28", kind: "camt053" }, [pdfJan, { start: "2024-12-01", end: "2024-12-31", kind: "rep" }]).ok).toBe(true);
+  expect(coverage({ ...jan, kind: "camt053" }, []).ok).toBe(true);
+});
+
+test("a PDF statement for a month already booked from a camt.053 stays evidence", () => {
+  expect(coverage({ ...jan, kind: "rep" }, [camtJan]).ok).toBe(false);
+});
+
+test("PDF against PDF is left to the dedupe key, as before camt.053", () => {
+  // Overlapping PDF periods (a re-upload, an overlapping export) still ingest.
+  expect(coverage({ ...jan, kind: "rep" }, [pdfJan]).ok).toBe(true);
 });
 
 test("check names of several statements are unique, even for one IBAN and period", () => {
