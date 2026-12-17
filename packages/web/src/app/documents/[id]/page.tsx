@@ -40,15 +40,15 @@ export default async function Document({ params }: { params: Promise<{ id: strin
       {p?.error && <p className="rounded-lg bg-warning/15 p-3 text-sm">{p.error}</p>}
       {p && p.checks.length > 0 && (
         <ul className="grid gap-1 text-sm">
-          {p.checks.map((c) => (
-            <li key={c.name} className={c.ok ? "text-good" : "text-critical"}>
+          {p.checks.map((c, i) => (
+            <li key={`${i}-${c.name}`} className={c.ok ? "text-good" : "text-critical"}>
               {c.ok ? "✓" : "✗"} {c.name}
               {!c.ok && ` — expected ${money(c.expected)}, parsed ${money(c.actual)}`}
             </li>
           ))}
         </ul>
       )}
-      <Review fileId={d.file.id} pages={p?.pages ?? []} txns={d.transactions} pdf={d.file.mime === "application/pdf"} />
+      <Review fileId={d.file.id} pages={p?.pages ?? []} txns={d.transactions} mime={d.file.mime} />
     </div>
   );
 }
