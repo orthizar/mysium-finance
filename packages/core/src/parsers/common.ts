@@ -131,15 +131,35 @@ export interface ParsedEvidence {
 
 export type ParsedDoc = ParsedStatement | ParsedEvidence;
 
-/** "6 144.13" arrives as two words: the thousands gap is wider than a word gap. */
+/**
+ * "6 144.13" arrives as two words and "1 234 567.89" as three: the thousands gap is wider
+ * than a word gap. A middle group ("234") is joined only when the run ends in a group with
+ * decimals, so whole numbers that merely stand close together stay apart.
+ */
 export function joinThousands(line: Word[]): Word[] {
+  const near = (a: Word, b: Word) => b.x0 - a.x1 < 8;
+  const endsInDecimals = (i: number): boolean => {
+    for (let j = i; j + 1 < line.length && near(line[j]!, line[j + 1]!); j++) {
+      const next = line[j + 1]!.text;
+      if (/^\d{3}[.\s]/.test(next)) return true;
+      if (!/^\d{3}$/.test(next)) return false;
+    }
+    return false;
+  };
   const out: Word[] = [];
-  for (const w of line) {
+  let open = false; // the last word is a joined run that still lacks its decimals
+  line.forEach((w, i) => {
     const last = out.at(-1);
-    if (last && /^-?\d{1,3}$/.test(last.text) && /^\d{3}[.\s]/.test(w.text) && w.x0 - last.x1 < 8) {
+    const head = last && (open || /^-?\d{1,3}$/.test(last.text)) && near(last, w);
+    const middle = /^\d{3}$/.test(w.text) && endsInDecimals(i);
+    if (head && (middle || /^\d{3}[.\s]/.test(w.text))) {
       out[out.length - 1] = { ...last, text: last.text + w.text, x1: w.x1 };
-    } else out.push(w);
-  }
+      open = middle;
+    } else {
+      out.push(w);
+      open = false;
+    }
+  });
   return out;
 }
 

@@ -9,6 +9,15 @@ test("joinThousands joins a thousands gap, not a column gap", () => {
   expect(joinThousands([w("6", 300, 305), w("144.13", 340)]).map((x) => x.text)).toEqual(["6", "144.13"]);
 });
 
+test("joinThousands joins every group of an amount of a million or more", () => {
+  expect(joinThousands([w("1", 320, 325), w("000", 328, 340), w("000.00", 343)]).map((x) => x.text)).toEqual(["1000000.00"]);
+  expect(joinThousands([w("-1", 316, 325), w("234", 328, 340), w("567.89", 343)]).map((x) => x.text)).toEqual(["-1234567.89"]);
+  // Whole numbers side by side are not an amount: nothing ends in decimals.
+  expect(joinThousands([w("12", 320, 328), w("345", 331, 343)]).map((x) => x.text)).toEqual(["12", "345"]);
+  // A group after a column gap starts a new amount.
+  expect(joinThousands([w("1", 280, 285), w("000", 328, 340), w("000.00", 343)]).map((x) => x.text)).toEqual(["1", "000000.00"]);
+});
+
 test("decimal", () => {
   expect(decimal("0.542")).toBe(0.542);
   expect(decimal("9,5")).toBe(9.5);
