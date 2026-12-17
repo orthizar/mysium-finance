@@ -256,21 +256,35 @@ export function parseTsv(tsv: string): OcrPage {
  * `FINANCE_OCR=off` disables it; `FINANCE_OCR_LANGS` picks the languages.
  */
 export class TesseractEngine implements OcrEngine {
-  private ok?: Promise<boolean>;
+  private ok = false;
+  private probing?: Promise<boolean>;
   constructor(
     private langs = process.env.FINANCE_OCR_LANGS || "deu+fra+ita+eng",
     private enabled = (process.env.FINANCE_OCR ?? "auto") !== "off",
   ) {}
 
+  /**
+   * Only success is cached. A failed probe (binary missing, slow start, language data being
+   * installed) is retried on the next document instead of disabling OCR until a restart.
+   */
   available(): Promise<boolean> {
-    this.ok ??= (async () => {
-      if (!this.enabled || !(await have("tesseract")) || !(await have("pdftoppm"))) return false;
-      const { code, out } = await run(["tesseract", "--list-langs"], 10_000);
-      if (code !== 0) return false;
-      const have_ = new Set(out.split("\n").map((l) => l.trim()));
-      return this.langs.split("+").every((l) => have_.has(l));
-    })();
-    return this.ok;
+    if (this.ok) return Promise.resolve(true);
+    this.probing ??= this.probe()
+      .catch(() => false)
+      .then((ok) => {
+        this.probing = undefined;
+        this.ok = ok;
+        return ok;
+      });
+    return this.probing;
+  }
+
+  protected async probe(): Promise<boolean> {
+    if (!this.enabled || !(await have("tesseract")) || !(await have("pdftoppm"))) return false;
+    const { code, out } = await run(["tesseract", "--list-langs"], 10_000);
+    if (code !== 0) return false;
+    const have_ = new Set(out.split("\n").map((l) => l.trim()));
+    return this.langs.split("+").every((l) => have_.has(l));
   }
 
   async recognise(image: Uint8Array, ext: string, deadline: number): Promise<OcrPage> {

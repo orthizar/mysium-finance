@@ -333,6 +333,24 @@ describe("limits and failures", () => {
     }
   });
 
+  test("only a successful engine probe is cached", async () => {
+    class Probed extends TesseractEngine {
+      answers = [false, true];
+      probes = 0;
+      protected override async probe() {
+        this.probes++;
+        await Bun.sleep(5);
+        return this.answers.shift() ?? false;
+      }
+    }
+    const e = new Probed();
+    expect(await Promise.all([e.available(), e.available()])).toEqual([false, false]);
+    expect(e.probes).toBe(1); // concurrent callers share one probe
+    expect(await e.available()).toBe(true); // a failure is retried
+    expect(await e.available()).toBe(true);
+    expect(e.probes).toBe(2); // success is cached
+  });
+
   test("a hung subprocess is killed at the timeout", async () => {
     const t = Date.now();
     await expect(run(["sleep", "30"], 200)).rejects.toThrow("timed out");
