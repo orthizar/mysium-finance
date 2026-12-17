@@ -1,6 +1,6 @@
 # Roadmap and public planning: design
 
-Status: draft for approval · 2026-12-16
+Status: approved · 2026-12-16
 
 ## Intent
 

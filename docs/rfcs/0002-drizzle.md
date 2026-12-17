@@ -1,6 +1,6 @@
 # RFC 0002: Drizzle for schema and queries
 
-- Status: Draft
+- Status: Accepted (2026-12-17)
 - Milestone: 0.3 Foundations
 - Depends on: 0001 (the policies it declares). Lands in the same refactor, table by table.
 
@@ -111,7 +111,7 @@ and any journal are not. Drizzle's own migrator is not used; `migrate()` and its
 
 **Baseline.** `schema.ts` is first written to match 001–004 exactly. `db:generate --baseline`
 produces the initial snapshot and discards its SQL. A CI job, run only when `packages/core/src/
-db/**` changes, applies all migrations to a fresh Postgres service and runs `drizzle-kit check`
+db/**` changes (including the drizzle schema and `db/schema.snapshot.json`), applies all migrations to a fresh Postgres service and runs `drizzle-kit check`
 plus a `pull`-and-diff against `schema.ts`; any drift fails. Policies, functions and roles that
 drizzle-kit does not model (`app_household()`, security-definer functions) live in hand-written
 migrations.
@@ -146,8 +146,6 @@ Accepted by the maintainer; each is reflected in the Design above.
 
 - **Commit drizzle-kit's latest `snapshot.json`**: one file, `db/schema.snapshot.json`, replaced
   by every `db:generate`. No journal and no per-migration folders are committed.
+- **`drizzle-kit check` runs in CI only on changes under `db/**`** (and the drizzle schema and
+  snapshot files), not on every core change.
 - **Drizzle v1**, not 0.x. The rename script reads the v1 layout only.
-
-## Open questions
-
-1. Should `drizzle-kit check` run in the main CI on every core change, or only on `db/**`?

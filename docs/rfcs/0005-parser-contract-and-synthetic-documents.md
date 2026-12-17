@@ -1,6 +1,6 @@
 # RFC 0005: Parser plug-in contract and synthetic documents
 
-- Status: Draft
+- Status: Accepted (2026-12-17)
 - Milestone: 0.3 Foundations
 - Depends on: 0004 (routing by `detect`).
 
@@ -81,7 +81,8 @@ adds a content signal (the issuer's name and document title on page 1).
 
 ### Fixtures
 
-A fixture is the parser's input and output, not a PDF:
+A fixture is the parser's input and output, not a PDF (maintainers also keep one or two generated
+synthetic PDFs for end-to-end extraction tests of `pdf.ts`; see Decisions):
 
 - `*.words.json`: `PdfText` (as `scripts/dump.ts` prints) plus a header
   `{ "synthetic": true, "generator": "anonymise@1" | "hand", "parser": "postfinance.rep" }`.
@@ -157,8 +158,5 @@ Accepted by the maintainer; each is reflected in the Design above.
 - **Contributed fixtures are licensed CC0-1.0**, as the code stays AGPL. `CONTRIBUTING.md` and
   the PR template state that submitting a fixture dedicates it to the public domain under
   CC0-1.0, and the fixtures directories carry that notice.
-
-## Open questions
-
-1. Is a fixture as words JSON (not a PDF) enough, given pdf.js extraction changes are then
-   tested only by `pdf.ts` unit tests?
+- **Fixtures are words JSON**, not PDFs. Additionally maintainers keep one or two generated
+  synthetic PDFs for end-to-end extraction tests of `pdf.ts`, so pdf.js changes are still covered.

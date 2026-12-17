@@ -1,8 +1,8 @@
 # RFC 0001: Households, stable OIDC subject and row-level security
 
-- Status: Draft
+- Status: Accepted (2026-12-17)
 - Milestone: 0.3 Foundations
-- Depends on: none. 0002 (Drizzle) declares the policies below in TypeScript; 0003 uses `household_id` in storage keys.
+- Depends on: none. 0002 (Drizzle) declares the policies below in TypeScript.
 
 ## Summary
 
@@ -111,7 +111,8 @@ Parameterised `set_config(..., true)` only; never `SET` or string-built SQL (`sq
 so a pooled connection never carries a household into the next request.
 
 - **Web → backend.** The web app sends `x-finance-iss`, `x-finance-sub` and
-  `x-finance-household` (chosen in the UI, default the user's first). The backend middleware
+  `x-finance-household` (the user's single household in the 0.3 UI; the header stays so a later
+  household switcher needs no API change). The backend middleware
   resolves the user by `(iss, sub)`, checks the membership (a `security definer` function owned
   by `finance_owner`, since membership lookup happens before any context exists), then runs the
   handler inside `withCtx`.
@@ -127,7 +128,8 @@ so a pooled connection never carries a household into the next request.
 `auth.ts` stores `iss` and `sub` in the session; `preferred_username` stays for display and for
 `FINANCE_ALLOWED_USERS`, which also accepts `sub:<subject>` entries. First sign-in creates the
 user and a household named after them (admin). Admins add an existing user by username to their
-household; invitation links are out of scope for 0.3.
+household; invitation links are out of scope for 0.3. The 0.3 UI shows one household per user
+(no switcher), while the data model and RLS already allow a user to belong to many.
 
 ## Migration/rollout
 
@@ -171,7 +173,4 @@ Accepted by the maintainer; each is reflected in the Design above.
 - **Claiming a migrated user by username is accepted**, once, on the first sign-in after the
   upgrade, and only when the token's issuer equals `OIDC_ISSUER`. Admins do not bind subjects
   by hand.
-
-## Open questions
-
-1. One household per user in 0.3 UI, with the data model allowing many?
+- **One household per user in the 0.3 UI**; the data model (`memberships`) still allows many.

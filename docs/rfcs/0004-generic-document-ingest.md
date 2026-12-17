@@ -1,6 +1,6 @@
 # RFC 0004: One ingest path for every document
 
-- Status: Draft
+- Status: Accepted (2026-12-17)
 - Milestone: 0.3 Foundations
 - Depends on: 0001 (household context), 0003 (storage), 0005 (`detect` on parsers). Migration numbers are provisional.
 
@@ -86,7 +86,8 @@ without bookings (an insurance policy, a contract).
 2. Call `detect` on every registered parser (0005) with the name, mime, hint and words. Each
    returns `null` or `{ confidence: 0..1, reason }`; a filename convention is one signal among
    others, so `REP_*.pdf` still routes as today.
-3. Highest confidence ≥ 0.8 with no other parser within 0.1 wins → `parse` → checks →
+3. Highest confidence ≥ 0.8 with no other parser within 0.1 (global defaults; a parser may declare
+   its own later, when a real case needs it) wins → `parse` → checks →
    `state = parsed` (reconciled) or `review` (not reconciled, no bookings, as today).
 4. No winner → `state = unrecognised`; ambiguity → `review` with both candidates listed.
 5. Images and unrecognised documents get a `parses` row with status `review` and a reason, so
@@ -108,7 +109,8 @@ documents never create bookings (AGENTS.md rule), so re-uploads cannot double co
 
 ### iOS share sheet
 
-One Shortcut, "Share to Mysium", accepting PDFs, images and files from the share sheet and a
+The upload token is bound to one household at creation, and the endpoint always uses that
+household; there is no household parameter. One Shortcut, "Share to Mysium", accepting PDFs, images and files from the share sheet and a
 "Take photo" action for receipts. It posts every item to `POST /api/ingest` with the device
 token and an optional `hint` from a menu. No other endpoint is exposed.
 
@@ -139,9 +141,7 @@ Accepted by the maintainer; each is reflected in the Design above.
 
 - **XML and CSV are accepted before 0.4**: stored, `state = held`, listed in the review inbox
   with the reason "no parser yet", and routed once a 0.4 parser claims them.
-
-## Open questions
-
-1. Confidence threshold and margin (0.8 / 0.1): fixed, or per parser?
-2. Should the share endpoint accept a household choice for users in several households, or
-   always use the token's household?
+- **Confidence threshold 0.8 and margin 0.1 are fixed global defaults.** A parser may declare
+  its own later when a real case needs it.
+- **The share endpoint always uses the upload token's household** (tokens are bound to one
+  household at creation); there is no household parameter.
