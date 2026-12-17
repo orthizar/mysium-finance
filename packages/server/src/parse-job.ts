@@ -23,8 +23,18 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
   } catch (e) {
     ex = { pdf: { pages: [], words: [] }, ocr: false, note: `could not read the document: ${(e as Error).message}`.slice(0, 300) };
   }
-  const { pdf, ocr, note } = ex;
-  const r = pdf.words.length ? parse(file.kind, pdf) : undefined;
+  const { pdf, ocr } = ex;
+  let note = ex.note;
+  let r: ReturnType<typeof parseDoc>;
+  try {
+    r = pdf.words.length ? parse(file.kind, pdf) : undefined;
+  } catch (e) {
+    // Misread OCR text can break a parser in ways clean text never does. That is a review parse
+    // with a note, not a failed job that retries the same scan. A text PDF still fails loudly.
+    if (!ocr) throw e;
+    r = undefined;
+    note = `read by OCR; the parser could not make sense of it: ${(e as Error).message}`.slice(0, 300);
+  }
 
   await sql.begin(async (tx) => {
     await tx`update parses set current = false where file_id = ${fileId}`;

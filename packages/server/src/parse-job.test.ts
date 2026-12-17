@@ -60,3 +60,41 @@ test("an OCR'd photo of kind 'receipt' ends as a review parse", async () => {
   expect(p.params).toContain("read by OCR; no parser for this document type yet");
   expect(inserts(log, "transactions")).toHaveLength(0);
 });
+
+test("an OCR'd evidence document with trades and holdings never creates them", async () => {
+  const evidence = {
+    kind: "evidence",
+    doc: "trade",
+    reconciled: true,
+    checks: [],
+    fields: {},
+    boxes: [],
+    trades: [{ kind: "buy", date: "2026-01-05", isin: "XX0000000000", units: 1, total: -100, gross: -100, commission: 0, tax: 0 }],
+    holdings: [{ date: "2026-01-31", isin: "XX0000000000", name: "Muster Fonds", currency: "CHF", units: 1, price: 100, value: 100 }],
+  } as unknown as ParsedDoc;
+  const { sql, log } = fakeSql({ id: "f1", owner: "o1", sha256: "00", kind: "dep", mime: "image/png" });
+  await parseFile(sql, "f1", async () => ({ pdf: words, ocr: true }), () => evidence);
+  for (const table of ["accounts", "statements", "transactions", "trades", "holdings"]) expect(inserts(log, table)).toHaveLength(0);
+  expect(inserts(log, "parses")).toHaveLength(1);
+});
+
+test("a parser that throws on OCR text ends as a review parse, not a failed job", async () => {
+  const { sql, log } = fakeSql({ id: "f1", owner: "o1", sha256: "00", kind: "rep", mime: "image/jpeg" });
+  await parseFile(sql, "f1", async () => ({ pdf: words, ocr: true }), () => { throw new Error("no totals found"); });
+  const [p] = inserts(log, "parses");
+  expect(p.text).toContain("'review'");
+  expect(String(p.params.find((x) => typeof x === "string" && x.includes("no totals found")))).toContain("read by OCR");
+  for (const table of ["accounts", "statements", "transactions", "trades", "holdings"]) expect(inserts(log, table)).toHaveLength(0);
+});
+
+test("a parser that throws on a text PDF still fails the job", async () => {
+  const { sql } = fakeSql({ id: "f1", owner: "o1", sha256: "00", kind: "rep", mime: "application/pdf" });
+  await expect(parseFile(sql, "f1", async () => ({ pdf: words, ocr: false }), () => { throw new Error("boom"); })).rejects.toThrow("boom");
+});
+
+test("an extractor that throws ends as a review parse with nothing booked", async () => {
+  const { sql, log } = fakeSql({ id: "f1", owner: "o1", sha256: "00", kind: "rep", mime: "image/jpeg" });
+  await parseFile(sql, "f1", async () => { throw new Error("file missing"); }, () => statement);
+  expect(inserts(log, "parses")).toHaveLength(1);
+  for (const table of ["accounts", "statements", "transactions", "trades", "holdings"]) expect(inserts(log, table)).toHaveLength(0);
+});
