@@ -93,10 +93,76 @@ test("a statement declaring entries but parsing none fails", () => {
   expect(parseCamt053(doc(s))[0]!.reconciled).toBe(false);
 });
 
-test("a reversed debit is a credit effect", () => {
-  const e = ntry("10.00", "DBIT", "2025-01-05", "Muster AG").replace("<Sts>", "<RvslInd>true</RvslInd><Sts>");
+test("a reversal keeps the sign of its own CdtDbtInd and is marked as such", () => {
+  // A reversed debit is booked as CRDT: the indicator is already the reversal's direction.
+  const e = ntry("10.00", "CRDT", "2025-01-05", "Muster AG").replace("<Sts>", "<RvslInd>true</RvslInd><Sts>");
   const s = stmt("CH9300762011623852957", bal("OPBD", "0.00", "CRDT", "2025-01-01"), bal("CLBD", "10.00", "CRDT", "2025-01-31"), [e]);
   const [r] = parseCamt053(doc(s));
   expect(r!.txns[0]!.amount).toBe(1000);
+  expect(r!.txns[0]!.details).toContain("Reversal");
+  expect(r!.reconciled).toBe(true);
+  // The same entry as DBIT is money out, reversal or not; a closing of +10 then fails.
+  const [d] = parseCamt053(doc(s.replace("<CdtDbtInd>CRDT</CdtDbtInd><RvslInd>", "<CdtDbtInd>DBIT</CdtDbtInd><RvslInd>")));
+  expect(d!.txns[0]!.amount).toBe(-1000);
+  expect(d!.reconciled).toBe(false);
+});
+
+const summary = (inner: string) => (s: string) => s.replace("<Id>S1</Id>", `<Id>S1</Id><TxsSummry>${inner}</TxsSummry>`);
+
+test("the file's own summary totals gate the statement", () => {
+  // ok: credits 2000.00 (1), debits 42.75 + 2152.00 = 2194.75 (2), net -194.75.
+  const good = summary(
+    "<TtlNtries><NbOfNtries>3</NbOfNtries><Sum>4194.75</Sum><TtlNetNtry><Amt>194.75</Amt><CdtDbtInd>DBIT</CdtDbtInd></TtlNetNtry></TtlNtries>" +
+      "<TtlCdtNtries><NbOfNtries>1</NbOfNtries><Sum>2000</Sum></TtlCdtNtries><TtlDbtNtries><NbOfNtries>2</NbOfNtries><Sum>2194.75</Sum></TtlDbtNtries>",
+  );
+  const [r] = parseCamt053(doc(good(ok)));
+  expect(r!.reconciled).toBe(true);
+  expect(r!.checks.map((c) => c.name)).toEqual(
+    expect.arrayContaining(["sum of all entries matches file", "net of entries matches file", "credit sum matches file", "debit entry count matches file"]),
+  );
+  const cases = [
+    "<TtlNtries><Sum>4194.70</Sum></TtlNtries>",
+    "<TtlNtries><TtlNetNtry><Amt>194.75</Amt><CdtDbtInd>CRDT</CdtDbtInd></TtlNetNtry></TtlNtries>",
+    "<TtlNtries><TtlNetNtryAmt>194.70</TtlNetNtryAmt><CdtDbtInd>DBIT</CdtDbtInd></TtlNtries>",
+    "<TtlCdtNtries><NbOfNtries>2</NbOfNtries></TtlCdtNtries>",
+    "<TtlDbtNtries><Sum>2194.76</Sum></TtlDbtNtries>",
+    "<TtlDbtNtries><Sum>-1</Sum></TtlDbtNtries>",
+  ];
+  for (const c of cases) expect(parseCamt053(doc(summary(c)(ok)))[0]!.reconciled).toBe(false);
+});
+
+test("OPBD wins over PRCD whatever the order, and intermediate balances are ignored", () => {
+  const intm = (cd: string, amt: string) =>
+    bal(cd, amt, "CRDT", "2025-01-15").replace("</CdOrPrtry>", "</CdOrPrtry><SubTp><Cd>INTM</Cd></SubTp>");
+  const s = stmt(
+    "CH9300762011623852957",
+    bal("PRCD", "999.00", "CRDT", "2024-12-31") + intm("OPBD", "500.00") + bal("OPBD", "0.00", "CRDT", "2025-01-01"),
+    intm("CLBD", "1.00") + bal("CLBD", "10.00", "CRDT", "2025-01-31"),
+    [ntry("10.00", "CRDT", "2025-01-05", "Muster AG")],
+  );
+  const [r] = parseCamt053(doc(s));
+  expect([r!.opening, r!.closing]).toEqual([0, 1000]);
+  expect(r!.reconciled).toBe(true);
+  // Only intermediate balances: no opening or closing, so no bookings.
+  const only = stmt("CH9300762011623852957", intm("OPBD", "0.00"), intm("CLBD", "10.00"), [ntry("10.00", "CRDT", "2025-01-05", "Muster AG")]);
+  expect(parseCamt053(doc(only))[0]!.reconciled).toBe(false);
+});
+
+test("xmlRappen refuses amounts beyond exact integers and accepts trailing zeros", () => {
+  expect(xmlRappen("1.500")).toBe(150);
+  expect(xmlRappen("90071992547409.91")).toBe(9007199254740991);
+  expect(xmlRappen("90071992547409.92")).toBeUndefined();
+  expect(xmlRappen("99999999999999999")).toBeUndefined();
+});
+
+test("reads bytes in UTF-16 and in a declared ISO-8859-1", () => {
+  const xml = doc(ok).replace("Pizzeria Roma", "Café Zürich");
+  const le = new Uint8Array(2 + xml.length * 2);
+  le.set([0xff, 0xfe]);
+  for (let i = 0; i < xml.length; i++) le.set([xml.charCodeAt(i) & 0xff, xml.charCodeAt(i) >> 8], 2 + i * 2);
+  expect(parseCamt053(le)[0]!.txns[1]!.text).toBe("Café Zürich");
+  const latin = xml.replace('encoding="UTF-8"', 'encoding="ISO-8859-1"');
+  const [r] = parseCamt053(Uint8Array.from(latin, (c) => c.charCodeAt(0)));
+  expect(r!.txns[1]!.text).toBe("Café Zürich");
   expect(r!.reconciled).toBe(true);
 });
