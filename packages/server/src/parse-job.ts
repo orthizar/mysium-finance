@@ -1,16 +1,25 @@
-import { counterparty, extractDocument, parse, PARSER_VERSION, type Sql } from "@finance/core";
+import { counterparty, extractDocument, parse as parseDoc, PARSER_VERSION, type Extracted, type Sql } from "@finance/core";
 import { pathOf } from "./store";
 
-/** Parse one stored file and replace its statement and bookings. Idempotent. */
-export async function parseFile(sql: Sql, fileId: string) {
+/** Note on a parse of an OCR'd document that a parser read; it is never booked automatically. */
+export const OCR_NOT_BOOKED = "read by OCR; bookings from scans are not created automatically, check against the original";
+
+async function readAndExtract(file: { sha256: string; mime: string }): Promise<Extracted> {
+  return extractDocument(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()), file.mime);
+}
+
+/**
+ * Parse one stored file and replace its statement and bookings. Idempotent.
+ * `extract` and `parse` are replaceable for tests only.
+ */
+export async function parseFile(sql: Sql, fileId: string, extract = readAndExtract, parse = parseDoc) {
   const [file] = await sql`select id, owner, sha256, kind, mime from files where id = ${fileId}`;
   if (!file) return;
-  // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed;
-  // OCR misreads cannot create bookings because every parser is gated by the document's own totals.
+  // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed.
   // Any failure here (unreadable file, OCR crash or timeout) still ends as a 'review' parse with a note.
-  let ex: Awaited<ReturnType<typeof extractDocument>>;
+  let ex: Extracted;
   try {
-    ex = await extractDocument(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()), file.mime);
+    ex = await extract(file as unknown as { sha256: string; mime: string });
   } catch (e) {
     ex = { pdf: { pages: [], words: [] }, ocr: false, note: `could not read the document: ${(e as Error).message}`.slice(0, 300) };
   }
@@ -26,6 +35,17 @@ export async function parseFile(sql: Sql, fileId: string) {
     if (!r) {
       await tx`insert into parses (file_id, parser, parser_version, status, pages, error)
                values (${fileId}, ${file.kind}, ${PARSER_VERSION}, 'review', ${tx.json(pdf.pages)}, ${note ?? (ocr ? "read by OCR; no parser for this document type yet" : "no parser for this document type yet")})`;
+      return;
+    }
+    if (ocr) {
+      // OCR'd documents never create bookings, statements, trades or holdings, even when they
+      // reconcile. A scan or photo is often a copy of a PDF statement that is already imported,
+      // and a single misread character in a booking text changes its dedupe key, so the same
+      // money would be booked twice; a misread amount can also cancel out in the totals. The
+      // parse is kept, in review, so the user sees what was read and can upload the original.
+      await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary, error)
+               values (${fileId}, ${file.kind}, ${PARSER_VERSION}, 'review', ${tx.json(r.checks as never)}, ${tx.json(pdf.pages)},
+                       ${tx.json({ kind: r.kind, ocr: true, count: 0 } as never)}, ${OCR_NOT_BOOKED})`;
       return;
     }
     const status = r.reconciled ? "ok" : "review";

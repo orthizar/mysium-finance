@@ -30,9 +30,11 @@ a PDF that has one.
 - **Same output as the PDF extractor.** The engine returns words with boxes; they are scaled
   to PDF points (300 dpi assumed for photos) into the same `PdfText`, so parsers are untouched.
   Words below Tesseract confidence 30 are dropped, which makes totals fail rather than guess.
-- **Still gated by the document's own totals.** An OCR misread breaks reconciliation, the
-  document is marked *Needs review* and creates no bookings. Documents with no parser
-  (receipts, unknown scans) stay in review with the note "read by OCR".
+- **Never booked automatically.** A parsed OCR document is stored in *Needs review* with its
+  checks, but creates no accounts, statements, bookings, trades or holdings, even when it
+  reconciles. A scan is often a copy of a PDF statement already imported, and one misread
+  character in a booking text changes its dedupe key, so the money would be counted twice.
+  Documents with no parser (receipts, unknown scans) stay in review with the note "read by OCR".
 - **Optional and local.** The engine is the `tesseract` CLI plus poppler's `pdftoppm`
   (and `heif-convert` for HEIC), run as subprocesses; no document content leaves the machine.
   If they are missing, or `FINANCE_OCR=off`, scans get the review note "OCR engine not
