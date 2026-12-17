@@ -176,6 +176,32 @@ const DIRECTIONS: RegExp[] = [
 
 type Unit = "chf" | "percent" | "count" | "none";
 
+/** Longest text the gate looks at. Insight sentences are short; anything longer is refused, not scanned. */
+const MAX_TEXT = 2000;
+
+// Unit patterns are sticky and anchored at the number's end. Every quantifier is bounded (no
+// adjacent `\s*` groups, no `\s*$` scan from each start), so matching is linear in the text.
+const AFTER_PERCENT = /\s{0,3}%/y;
+const AFTER_MONTHS = /\s{0,3}-?\s{0,3}months?\b/iy;
+const AFTER_CURRENCY = /\s{0,3}(?:CHF|Fr\.?|francs?)\b/iy;
+
+function matchesAt(re: RegExp, s: string, at: number): boolean {
+  re.lastIndex = at;
+  return re.test(s);
+}
+
+/** True when the text just before `at` (ignoring spaces) is "CHF" or "Fr" / "Fr.". Walks back at most a few characters. */
+function endsWithCurrency(s: string, at: number): boolean {
+  let i = at;
+  let spaces = 0;
+  while (i > 0 && /\s/.test(s[i - 1]!)) {
+    i--;
+    if (++spaces > 3) return false;
+  }
+  const tail = s.slice(Math.max(0, i - 3), i).toLowerCase();
+  return tail === "chf" || tail.endsWith("fr") || tail.endsWith("fr.");
+}
+
 /**
  * True when every number in `text` appears in the evidence with the same unit and sign,
  * and the text uses no quantity or direction wording the facts do not state.
@@ -201,6 +227,7 @@ export function citesOnlyEvidence(text: string, facts: Fact[], months: string[] 
   }
   if (!chfs.size && !percents.size && !counts.size) return false;
 
+  if (text.length > MAX_TEXT) return false;
   if (QUANTITY_WORDS.test(text)) return false;
   const stated = facts.map((f) => f.statement).join(" ");
   for (const d of DIRECTIONS) if (d.test(text) && !d.test(stated)) return false;
@@ -211,12 +238,12 @@ export function citesOnlyEvidence(text: string, facts: Fact[], months: string[] 
   for (const m of rest.matchAll(/(?<![\w.])([-−])?\s?(\d[\d'’]*(?:\.\d+)?)/g)) {
     if (m[1]) return false;
     const n = m[2]!.replace(/['’]/g, "");
-    const after = rest.slice(m.index! + m[0].length);
-    const before = rest.slice(0, m.index!);
+    const start = m.index!;
+    const end = start + m[0].length;
     let unit: Unit = "none";
-    if (/^\s*%/.test(after)) unit = "percent";
-    else if (/^\s*-?\s*months?\b/i.test(after)) unit = "count";
-    else if (/^\s*(?:CHF|Fr\.?|francs?)\b/i.test(after) || /(?:CHF|Fr\.?)\s*$/i.test(before) || n.includes(".")) unit = "chf";
+    if (matchesAt(AFTER_PERCENT, rest, end)) unit = "percent";
+    else if (matchesAt(AFTER_MONTHS, rest, end)) unit = "count";
+    else if (matchesAt(AFTER_CURRENCY, rest, end) || endsWithCurrency(rest, start) || n.includes(".")) unit = "chf";
     const ok = unit === "chf" ? chfs.has(n) : unit === "percent" ? percents.has(n) : unit === "count" ? counts.has(n) : false;
     if (!ok) return false;
   }

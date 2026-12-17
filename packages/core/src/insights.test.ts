@@ -213,3 +213,26 @@ test("unknown categories are skipped, not counted as expenses", () => {
   );
   expect(a.facts.find((f) => f.id === "spend.total")!.numbers).toEqual(["100.00"]);
 });
+
+test("the evidence gate stays linear on adversarial text and keeps its unit rules", () => {
+  const spend = computeAggregates(rows, "2025-04").facts.filter((f) => f.id === "spend.total");
+  // Long runs of spaces, digits and unit-like fragments used to cost quadratic time.
+  const inputs = [
+    "1" + " ".repeat(1900),
+    ("12 " + " ".repeat(20)).repeat(80),
+    "CHF" + " ".repeat(1900) + "1",
+    ("1 months ").repeat(200),
+  ];
+  for (const text of inputs) {
+    const t0 = performance.now();
+    citesOnlyEvidence(text, spend, []);
+    expect(performance.now() - t0).toBeLessThan(100);
+  }
+  // Longer than the cap is refused without scanning.
+  expect(citesOnlyEvidence("Spending was CHF 2100.00. " + "x".repeat(2100), spend, [])).toBe(false);
+  // Normal unit forms still work.
+  expect(citesOnlyEvidence("Spending was CHF 2100.00.", spend, [])).toBe(true);
+  expect(citesOnlyEvidence("Spending was 2100.00 CHF.", spend, [])).toBe(true);
+  expect(citesOnlyEvidence("Spending was CHF   2100.00.", spend, [])).toBe(true);
+  expect(citesOnlyEvidence("Spending was CHF 2099.00.", spend, [])).toBe(false);
+});
