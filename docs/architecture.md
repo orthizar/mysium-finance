@@ -21,6 +21,28 @@ confirmations, fund trade confirmations, interest closings) are kept as **eviden
 never create bookings. Counting them would count the money twice. Fund data goes to `trades`
 and `holdings`.
 
+## Scans and photos (OCR)
+
+Photos (JPEG, PNG, HEIC, WebP) and image-only PDFs go through an optional OCR step in the
+`parse` job (`packages/core/src/ocr.ts`). It runs only when a PDF has no text layer, never for
+a PDF that has one.
+
+- **Same output as the PDF extractor.** The engine returns words with boxes; they are scaled
+  to PDF points (300 dpi assumed for photos) into the same `PdfText`, so parsers are untouched.
+  Words below Tesseract confidence 30 are dropped, which makes totals fail rather than guess.
+- **Still gated by the document's own totals.** An OCR misread breaks reconciliation, the
+  document is marked *Needs review* and creates no bookings. Documents with no parser
+  (receipts, unknown scans) stay in review with the note "read by OCR".
+- **Optional and local.** The engine is the `tesseract` CLI plus poppler's `pdftoppm`
+  (and `heif-convert` for HEIC), run as subprocesses; no document content leaves the machine.
+  If they are missing, or `FINANCE_OCR=off`, scans get the review note "OCR engine not
+  available". The Docker image installs them unless built with `--build-arg WITH_OCR=false`.
+  `FINANCE_OCR_LANGS` sets the languages (default `deu+fra+ita+eng`).
+- **Preprocessing not adopted.** Deskew and contrast (ImageMagick) were tried on synthetic
+  skewed pages and did not change Tesseract's result, which already handles small skew, so
+  they stay out until a real scan needs them.
+- Tests render synthetic pages with `pdftoppm`; the engine tests skip when Tesseract is absent.
+
 ## Categorising
 
 | Layer | Source | Confidence |

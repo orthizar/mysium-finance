@@ -1,13 +1,14 @@
-import { counterparty, extractWords, parse, PARSER_VERSION, type Sql } from "@finance/core";
+import { counterparty, extractDocument, parse, PARSER_VERSION, type Sql } from "@finance/core";
 import { pathOf } from "./store";
 
 /** Parse one stored file and replace its statement and bookings. Idempotent. */
 export async function parseFile(sql: Sql, fileId: string) {
   const [file] = await sql`select id, owner, sha256, kind, mime from files where id = ${fileId}`;
   if (!file) return;
-  if (file.mime !== "application/pdf") return; // receipts arrive with the inference step
-  const pdf = await extractWords(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()));
-  const r = parse(file.kind, pdf);
+  // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed;
+  // OCR misreads cannot create bookings because every parser is gated by the document's own totals.
+  const { pdf, ocr, note } = await extractDocument(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()), file.mime);
+  const r = pdf.words.length ? parse(file.kind, pdf) : undefined;
 
   await sql.begin(async (tx) => {
     await tx`update parses set current = false where file_id = ${fileId}`;
@@ -17,7 +18,7 @@ export async function parseFile(sql: Sql, fileId: string) {
     await tx`delete from holdings where file_id = ${fileId}`;
     if (!r) {
       await tx`insert into parses (file_id, parser, parser_version, status, pages, error)
-               values (${fileId}, ${file.kind}, ${PARSER_VERSION}, 'review', ${tx.json(pdf.pages)}, 'no parser for this document type yet')`;
+               values (${fileId}, ${file.kind}, ${PARSER_VERSION}, 'review', ${tx.json(pdf.pages)}, ${note ?? (ocr ? "read by OCR; no parser for this document type yet" : "no parser for this document type yet")})`;
       return;
     }
     const status = r.reconciled ? "ok" : "review";
