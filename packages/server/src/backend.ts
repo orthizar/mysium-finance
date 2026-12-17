@@ -4,6 +4,7 @@ import { seedCategories } from "./categorise-job";
 import { ingest } from "./ingest";
 import { money } from "./routes/money";
 import { ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
+import { rawHeaders } from "./raw";
 import { pathOf } from "./store";
 
 /**
@@ -68,9 +69,7 @@ app.get("/v1/files/:id", async (c) => {
 app.get("/v1/files/:id/raw", async (c) => {
   const [file] = await sql`select sha256, mime, name from files where id = ${c.req.param("id")} and owner = ${c.get("owner")}`;
   if (!file) return c.json({ error: "not found" }, 404);
-  return new Response(Bun.file(pathOf(file.sha256)), {
-    headers: { "content-type": file.mime, "cache-control": "private, max-age=31536000, immutable" },
-  });
+  return new Response(Bun.file(pathOf(file.sha256)), { headers: rawHeaders(file.mime, file.name) });
 });
 
 app.post("/v1/files/:id/reparse", async (c) => {
