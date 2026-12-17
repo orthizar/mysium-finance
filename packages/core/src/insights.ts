@@ -51,7 +51,14 @@ export function chf(rappen: number): string {
 /** Whole-number percent of `part` in `whole`, rounded half up, integers only. */
 export function percent(part: number, whole: number): number {
   if (whole <= 0) return 0;
-  return Math.floor((part * 200 + whole) / (whole * 2));
+  return divRound(part * 100, whole);
+}
+
+/** `a / b` rounded half up (toward +infinity on ties), for integer `a` and positive integer `b`, without float division. */
+export function divRound(a: number, b: number): number {
+  const n = 2 * a + b;
+  const d = 2 * b;
+  return (n - (((n % d) + d) % d)) / d;
 }
 
 const isMonth = (s: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
@@ -97,7 +104,7 @@ export function computeAggregates(rows: MonthCategory[], month: string): Aggrega
   if (spent <= 0) return { month, baselineMonths, facts };
 
   const have = baselineMonths.filter((m) => spend.has(m));
-  const avg = (f: (m: string) => number) => (have.length ? Math.round(have.reduce((a, m) => a + f(m), 0) / have.length) : 0);
+  const avg = (f: (m: string) => number) => (have.length ? divRound(have.reduce((a, m) => a + f(m), 0), have.length) : 0);
 
   facts.push({ id: "spend.total", statement: `Spending in ${month} was CHF ${chf(spent)}.`, numbers: [chf(spent)], percents: [], counts: [] });
 
@@ -127,7 +134,7 @@ export function computeAggregates(rows: MonthCategory[], month: string): Aggrega
   if (have.length) {
     current
       .map(([cat, v]) => ({ cat, v, b: avg((m) => spend.get(m)?.get(cat) ?? 0) }))
-      .filter((x) => x.b > 0 && Math.abs(x.v - x.b) >= 5000) // at least CHF 50 of movement
+      .filter((x) => x.b > 0 && x.v > 0 && Math.abs(x.v - x.b) >= 5000) // at least CHF 50 of movement
       .sort((a, b) => Math.abs(b.v - b.b) - Math.abs(a.v - a.b) || a.cat.localeCompare(b.cat))
       .slice(0, 2)
       .forEach((x) => {
@@ -173,6 +180,10 @@ const DIRECTIONS: RegExp[] = [
   /\b(?:kept|saved|saving|surplus)\b/i,
   /\b(?:overspent|deficit)\b/i,
 ];
+
+const NON_ASCII_NUMBER = /(?![0-9])\p{N}/u;
+/** A letter glued to a number ("120k", "3x") is a multiplier or suffix the facts do not state. */
+const GLUED_LETTER = /[A-Za-z]/y;
 
 type Unit = "chf" | "percent" | "count" | "none";
 
@@ -229,6 +240,8 @@ export function citesOnlyEvidence(text: string, facts: Fact[], months: string[] 
 
   if (text.length > MAX_TEXT) return false;
   if (QUANTITY_WORDS.test(text)) return false;
+  // Digits and number symbols outside ASCII (Arabic-Indic, fullwidth, fractions like ½) would slip past the number scan.
+  if (NON_ASCII_NUMBER.test(text)) return false;
   const stated = facts.map((f) => f.statement).join(" ");
   for (const d of DIRECTIONS) if (d.test(text) && !d.test(stated)) return false;
 
@@ -244,6 +257,7 @@ export function citesOnlyEvidence(text: string, facts: Fact[], months: string[] 
     if (matchesAt(AFTER_PERCENT, rest, end)) unit = "percent";
     else if (matchesAt(AFTER_MONTHS, rest, end)) unit = "count";
     else if (matchesAt(AFTER_CURRENCY, rest, end) || endsWithCurrency(rest, start) || n.includes(".")) unit = "chf";
+    if (unit !== "none" && !matchesAt(AFTER_CURRENCY, rest, end) && !matchesAt(AFTER_MONTHS, rest, end) && matchesAt(GLUED_LETTER, rest, end)) return false;
     const ok = unit === "chf" ? chfs.has(n) : unit === "percent" ? percents.has(n) : unit === "count" ? counts.has(n) : false;
     if (!ok) return false;
   }

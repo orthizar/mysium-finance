@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { acceptInsights, chf, citesOnlyEvidence, citedNumbers, computeAggregates, percent, type MonthCategory } from "./insights";
+import { acceptInsights, chf, divRound, citesOnlyEvidence, citedNumbers, computeAggregates, percent, type MonthCategory } from "./insights";
 
 const rows: MonthCategory[] = [
   { month: "2025-01", category: "food.groceries", amount: -40000 },
@@ -235,4 +235,75 @@ test("the evidence gate stays linear on adversarial text and keeps its unit rule
   expect(citesOnlyEvidence("Spending was 2100.00 CHF.", spend, [])).toBe(true);
   expect(citesOnlyEvidence("Spending was CHF   2100.00.", spend, [])).toBe(true);
   expect(citesOnlyEvidence("Spending was CHF 2099.00.", spend, [])).toBe(false);
+});
+
+test("integer rounding is half up and never divides floats", () => {
+  expect(divRound(5, 2)).toBe(3);
+  expect(divRound(4, 2)).toBe(2);
+  expect(divRound(-5, 2)).toBe(-2); // ties go toward +infinity
+  expect(divRound(7, 3)).toBe(2);
+  expect(divRound(1, 3)).toBe(0);
+  expect(percent(1, 6)).toBe(17); // 16.67
+  expect(percent(1, 8)).toBe(13); // 12.5 rounds up
+  expect(percent(5, 0)).toBe(0); // zero baseline: no division
+  expect(percent(5, -3)).toBe(0);
+});
+
+test("a baseline mean is rounded in integer Rappen", () => {
+  const a = computeAggregates(
+    [
+      { month: "2025-03", category: "food.groceries", amount: -10001 },
+      { month: "2025-02", category: "food.groceries", amount: -10000 },
+      { month: "2025-04", category: "food.groceries", amount: -20000 },
+    ],
+    "2025-04",
+  );
+  // mean of 10001 and 10000 is 10000.5, rounded half up to 10001
+  expect(a.facts.find((f) => f.id === "spend.vs-baseline")!.numbers).toEqual(["99.99", "100.01"]);
+});
+
+test("a zero baseline or a month with only income gives no comparison", () => {
+  const a = computeAggregates(
+    [
+      { month: "2025-03", category: "food.groceries", amount: 0 },
+      { month: "2025-04", category: "food.groceries", amount: -5000 },
+    ],
+    "2025-04",
+  );
+  expect(a.facts.map((f) => f.id)).toEqual(["spend.total", "category.top.1"]);
+  expect(computeAggregates([{ month: "2025-04", category: "income.salary", amount: 100000 }], "2025-04").facts).toEqual([]);
+});
+
+test("a category that nets to a refund is never reported with a negative amount", () => {
+  const a = computeAggregates(
+    [
+      { month: "2025-03", category: "food.groceries", amount: -50000 },
+      { month: "2025-04", category: "food.groceries", amount: 20000 },
+      { month: "2025-04", category: "housing.rent", amount: -100000 },
+    ],
+    "2025-04",
+  );
+  for (const f of a.facts) for (const n of f.numbers) expect(n.startsWith("-")).toBe(false);
+  expect(a.facts.some((f) => f.id === "category.change.food")).toBe(false);
+});
+
+test("number formats and symbols outside the evidence's own form are refused", () => {
+  const spend = computeAggregates(rows, "2025-04").facts.filter((f) => f.id === "spend.total"); // 2100.00
+  const ok = (t: string) => citesOnlyEvidence(t, spend, []);
+  expect(ok("Spending was CHF 2'100.00.")).toBe(true);
+  expect(ok("Spending was CHF 2100.")).toBe(true);
+  expect(ok("Spending was CHF 2 100.00.")).toBe(false); // split digit groups
+  expect(ok("Spending was CHF 2 100,00.")).toBe(false); // comma decimal
+  expect(ok("Spending was CHF 2,100.00.")).toBe(false);
+  expect(ok("Spending was 2100.00 francs.")).toBe(true);
+  expect(ok("Spending was CHF 2100k.")).toBe(false); // glued multiplier
+  expect(ok("Spending was CHF 2100.00k.")).toBe(false);
+  expect(ok("Spending was CHF ٢١٠٠.")).toBe(false); // Arabic-Indic digits
+  expect(ok("Spending was CHF ２１００.")).toBe(false); // fullwidth digits
+  expect(ok("Spending was CHF 2100 and about ½ of it.")).toBe(false);
+  expect(ok("Spending was CHF 2100 in 2025.")).toBe(false); // a year is a number, not a date token
+  expect(ok("Spending was CHF 2100 on the 3rd.")).toBe(false); // ordinal
+  expect(ok("Spending was CHF 2100, 20-30% more.")).toBe(false); // range
+  expect(ok("Spending was CHF 2100 (12.5%).")).toBe(false);
+  expect(ok("Spending was 2100.")).toBe(false); // a bare integer has no unit
 });
