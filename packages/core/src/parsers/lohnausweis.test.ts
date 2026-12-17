@@ -83,3 +83,57 @@ test("a figure that does not add up is not loosened", () => {
 test("filename detection matches Lohnausweis anywhere, case-insensitive", () => {
   for (const n of ["Lohnausweis_1.pdf", "2025 lohnausweis Muster.pdf", "x/LOHNAUSWEIS.PDF"]) expect(kindFromName(n)).toBe("lohnausweis");
 });
+
+test("a heading subtotal with sub-lines is not double counted", () => {
+  const mk = (sub: string) =>
+    parseLohnausweis(
+      placed([
+        [302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]],
+        [320, [[66, "2."], [76, "Nebeneinkünfte"], [520, "500.00"]]],
+        [334, [[66, "2.1"], [76, "Spesen"], [520, "300.00"]]],
+        [348, [[66, "2.2"], [76, "Naturalleistungen"], [520, sub]]],
+        [471, [[67, "8"], [74, "Bruttolohn"], [520, "1'500.00"]]],
+        [533, [[64, "11."], [77, "Nettolohn"], [520, "1'500.00"]]],
+      ]),
+    );
+  expect(mk("200.00").reconciled).toBe(true);
+  expect(mk("250.00").reconciled).toBe(false);
+});
+
+test("a bare heading figure without sub-lines still counts once", () => {
+  const r = parseLohnausweis(
+    placed([
+      [302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]],
+      [320, [[66, "2."], [76, "Nebeneinkünfte"], [520, "500.00"]]],
+      [471, [[67, "8"], [74, "Bruttolohn"], [520, "1'500.00"]]],
+      [533, [[64, "11."], [77, "Nettolohn"], [520, "1'500.00"]]],
+    ]),
+  );
+  expect(r.reconciled).toBe(true);
+});
+
+test("Ziffer 12 is read without gating", () => {
+  const r = parseLohnausweis(
+    placed([
+      [302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]],
+      [471, [[67, "8"], [74, "Bruttolohn"], [520, "1'000.00"]]],
+      [533, [[64, "11."], [77, "Nettolohn"], [520, "1'000.00"]]],
+      [550, [[64, "12."], [77, "Quellensteuer"], [520, "50.00"]]],
+    ]),
+  );
+  expect(r.reconciled).toBe(true);
+  expect(r.fields).toMatchObject({ withholdingTax: 5_000 });
+});
+
+test("a certificate spanning pages is read until Ziffer 8 and 11 are found", () => {
+  const w = (page: number, y1: number, ws: [number, string][]): Word[] =>
+    ws.map(([x0, t]) => ({ page, text: t, x0, x1: x0 + 20, y0: y1 - 8, y1 }));
+  const words = [
+    ...w(1, 302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]),
+    ...w(2, 100, [[67, "8"], [74, "Bruttolohn"], [520, "1'000.00"]]),
+    ...w(2, 120, [[64, "11."], [77, "Nettolohn"], [520, "1'000.00"]]),
+  ];
+  const pages = [{ width: 595, height: 842 }, { width: 595, height: 842 }];
+  expect(parseLohnausweis({ pages, words }).reconciled).toBe(true);
+  expect(parseLohnausweis({ pages, words: words.filter((x) => x.page === 1) }).reconciled).toBe(false);
+});

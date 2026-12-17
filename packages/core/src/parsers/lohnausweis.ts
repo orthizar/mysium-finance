@@ -24,18 +24,22 @@ function amount(s: string): number | undefined {
 const HEAD = /^(\d(?:\s?\d)?)\s*[.,]?(?:\s|[^\d\s.,]|$)/;
 const SUB = /(?<![\d.])(2\.[123]|10\.[12])(?![\d.])/g;
 /** Ziffern with exactly one figure; 1 to 7 are sums of their lines. */
-const SINGLE = new Set(["8", "9", "10.1", "10.2", "11"]);
+const SINGLE = new Set(["8", "9", "10.1", "10.2", "11", "12"]);
 const DATES = /(\d{2})\.?(\d{2})\.?(20\d{2})/g;
 
 export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   const ls = wordLines(pdf.words);
-  const page = Math.min(...pdf.words.map((w) => w.page));
+  const pages = [...new Set(pdf.words.map((w) => w.page))].sort((a, b) => a - b);
+  const page = pages[0]!;
   const width = pdf.pages[0]?.width ?? 595;
   const z: Record<string, { v: number; n: number; l: Word[] }> = {};
   let head = 0;
   let key = "";
+  const done = () => z["8"] && z["11"];
+  for (const pg of pages) {
+  if (pg !== page && done()) break;
   for (const l of ls) {
-    if (l[0]!.page !== page) continue;
+    if (l[0]!.page !== pg) continue;
     const left = l.filter((w) => w.x0 < width * 0.8);
     const start = text(left.filter((w) => w.x0 < 110));
     const sub = /^(2\.[123]|10\.[12])(?:\s|$)/.exec(start)?.[1];
@@ -49,17 +53,29 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
       const subs = [...text(left).matchAll(SUB)].map((m) => m[1]!).filter((k) => k.startsWith(`${head}.`));
       if (subs.length) key = subs.at(-1)!;
     }
-    if (!key || head > 11) continue;
+    if (!key || head > 12) continue;
     const right = l.filter((w) => w.x0 >= width * 0.8 && /^[\d\s'’.,-]+$/.test(w.text));
     const val = right.length ? amount(text(right)) : undefined;
     if (val === undefined) continue;
-    const k = key === "10" ? "10.1" : key === "2" ? "2.1" : key;
+    // A bare heading figure is held apart: it is a subtotal if sub-lines exist.
+    const k = key === "10" ? "10.h" : key === "2" ? "2.h" : key;
     const e = z[k];
     if (e) {
       e.v += val;
       e.n++;
       e.l.push(...right);
     } else z[k] = { v: val, n: 1, l: right };
+  }
+  }
+  // A bare heading figure (2 or 10) is the only figure only when no sub-lines exist;
+  // otherwise it is a subtotal that must agree with them.
+  const headingChecks = [];
+  for (const [h, subs] of [["2.h", ["2.1", "2.2", "2.3"]], ["10.h", ["10.1", "10.2"]]] as const) {
+    const hv = z[h];
+    if (!hv) continue;
+    const present = subs.filter((k) => z[k]);
+    if (!present.length) z[subs[0]] = hv;
+    else headingChecks.push(check(`Ziffer ${h.split(".")[0]} subtotal = its lines`, hv.v, sum(present.map((k) => z[k]!.v))));
   }
   // A single-figure Ziffer with several figures is ambiguous: treat as not found.
   const found = (k: string) => (z[k] && (!SINGLE.has(k) || z[k]!.n === 1) ? 1 : 0);
@@ -71,6 +87,7 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
     check("gross and net found", 1, found("8") && found("11") ? 1 : 0),
     check("Ziffer 1–7 = gross (8)", v("8"), gross),
     check("gross − deductions (9, 10) = net (11)", v("11"), v("8") - deductions),
+    ...headingChecks,
   ];
 
   // Year row "E 01.01.2025 31.12.2025": maybe letter-spaced or missing a dot.
