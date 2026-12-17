@@ -1,44 +1,98 @@
-import { wordLines, type PdfText } from "../pdf";
-import { box, check, evidence, isoDate, joinThousands, rappen, sum, text, type ParsedEvidence } from "./common";
+import { wordLines, type PdfText, type Word } from "../pdf";
+import { box, check, evidence, isoDate, rappen, sum, text, type ParsedEvidence } from "./common";
 
 /**
  * Swiss salary certificate (Lohnausweis, form 11). It summarises a year of
  * salary already paid into the account, so it is evidence, never bookings.
  * Gated by its own totals: Ziffer 8 (gross) = 1 + 2 + 3 + … + 7, and
  * Ziffer 11 (net) = 8 − 9 − 10.1 − 10.2. A mismatch goes to review.
+ *
+ * Layouts differ between issuers and some are OCR scans, so rows are keyed by
+ * the Ziffer heading at the start of a line and figures are read from the
+ * right-hand column only, as whole francs or with Rappen.
  */
+
+/** "4000", "4 0 0 0" (whole francs) or "4'000.50" to Rappen. */
+function amount(s: string): number | undefined {
+  const t = s.replace(/[\s'’]/g, "");
+  if (!/\d/.test(t)) return undefined;
+  if (/^-?\d+\.\d{2}$/.test(t)) return Math.abs(rappen(t)!);
+  if (/^-?\d+$/.test(t)) return Math.abs(Number(t)) * 100;
+  return undefined;
+}
+
+const HEAD = /^(\d(?:\s?\d)?)\s*[.,]?(?:\s|[^\d\s.,]|$)/;
+const SUB = /(?<![\d.])(2\.[123]|10\.[12])(?![\d.])/g;
+/** Ziffern with exactly one figure; 1 to 7 are sums of their lines. */
+const SINGLE = new Set(["8", "9", "10.1", "10.2", "11"]);
+const DATES = /(\d{2})\.?(\d{2})\.?(20\d{2})/g;
+
 export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   const ls = wordLines(pdf.words);
-  const z: Record<string, { v: number; l: ReturnType<typeof joinThousands> }> = {};
+  const page = Math.min(...pdf.words.map((w) => w.page));
+  const width = pdf.pages[0]?.width ?? 595;
+  const z: Record<string, { v: number; n: number; l: Word[] }> = {};
+  let head = 0;
+  let key = "";
   for (const l of ls) {
-    const t = text(l);
-    const m = /^(\d{1,2}(?:\.\d)?)\.?\s/.exec(t);
-    if (!m) continue;
-    const last = joinThousands(l).at(-1);
-    const r = last ? rappen(last.text) : undefined;
-    if (r !== undefined && l.length > 1 && !(m[1]! in z)) z[m[1]!] = { v: Math.abs(r), l };
+    if (l[0]!.page !== page) continue;
+    const left = l.filter((w) => w.x0 < width * 0.8);
+    const start = text(left.filter((w) => w.x0 < 110));
+    const sub = /^(2\.[123]|10\.[12])(?:\s|$)/.exec(start)?.[1];
+    const lead = sub ? ([, sub.split(".")[0]] as string[]) : HEAD.exec(start);
+    const n = lead ? Number(lead[1]!.replace(/\s/g, "")) : 0;
+    if (n >= 1 && n <= 15 && n >= head && (head > 0 || n <= 2)) {
+      head = n;
+      key = String(n);
+    }
+    if (head === 2 || head === 10) {
+      const subs = [...text(left).matchAll(SUB)].map((m) => m[1]!).filter((k) => k.startsWith(`${head}.`));
+      if (subs.length) key = subs.at(-1)!;
+    }
+    if (!key || head > 11) continue;
+    const right = l.filter((w) => w.x0 >= width * 0.8 && /^[\d\s'’.,-]+$/.test(w.text));
+    const val = right.length ? amount(text(right)) : undefined;
+    if (val === undefined) continue;
+    const k = key === "10" ? "10.1" : key === "2" ? "2.1" : key;
+    const e = z[k];
+    if (e) {
+      e.v += val;
+      e.n++;
+      e.l.push(...right);
+    } else z[k] = { v: val, n: 1, l: right };
   }
-  const v = (k: string) => z[k]?.v ?? 0;
-  const items = ["2.1", "2.2", "2.3"].filter((k) => k in z);
-  // Ziffer 2 is a heading over 2.1–2.3, but some issuers print a subtotal.
-  const benefits = "2" in z ? v("2") : sum(items.map(v));
+  // A single-figure Ziffer with several figures is ambiguous: treat as not found.
+  const found = (k: string) => (z[k] && (!SINGLE.has(k) || z[k]!.n === 1) ? 1 : 0);
+  const v = (k: string) => (found(k) ? z[k]!.v : 0);
+  const benefits = sum(["2.1", "2.2", "2.3"].map(v));
   const gross = v("1") + benefits + v("3") + v("4") + v("5") + v("6") + v("7");
   const deductions = v("9") + v("10.1") + v("10.2");
   const checks = [
-    check("gross and net found", 1, "8" in z && "11" in z ? 1 : 0),
+    check("gross and net found", 1, found("8") && found("11") ? 1 : 0),
     check("Ziffer 1–7 = gross (8)", v("8"), gross),
     check("gross − deductions (9, 10) = net (11)", v("11"), v("8") - deductions),
   ];
-  if ("2" in z && items.length) checks.push(check("Ziffer 2.1–2.3 = Ziffer 2", v("2"), sum(items.map(v))));
-  const t = ls.map(text);
-  const period = /(\d{2}\.\d{2}\.\d{4})\s*(?:bis|-|–)\s*(\d{2}\.\d{2}\.\d{4})/.exec(
-    t.find((s) => /\d{2}\.\d{2}\.\d{4}\s*(bis|-|–)/.test(s)) ?? "",
-  );
-  const end = isoDate(period?.[2] ?? "");
+
+  // Year row "E 01.01.2025 31.12.2025": maybe letter-spaced or missing a dot.
+  let dates: string[] = [];
+  for (const l of ls) {
+    if (l[0]!.page !== page || l[0]!.y1 > 130) continue;
+    const t = text(l).replace(/\s/g, "");
+    const i = t.search(/E\d{2}\.?\d{2}/);
+    if (i >= 0) dates = [...t.slice(i + 1).matchAll(DATES)].slice(0, 2).map((m) => `${m[1]}.${m[2]}.${m[3]}`);
+    if (dates.length === 2) break;
+  }
+  if (dates.length < 2) {
+    const m = /(\d{2}\.\d{2}\.\d{4})\s*(?:bis|-|–)\s*(\d{2}\.\d{2}\.\d{4})/.exec(
+      ls.map(text).find((s) => /\d{2}\.\d{2}\.\d{4}\s*(bis|-|–)/.test(s)) ?? "",
+    );
+    dates = m ? [m[1]!, m[2]!] : [];
+  }
+  const end = isoDate(dates[1] ?? "");
   return evidence("salary_certificate", checks, {
     date: end,
     fields: {
-      periodStart: isoDate(period?.[1] ?? "") ?? "",
+      periodStart: isoDate(dates[0] ?? "") ?? "",
       periodEnd: end ?? "",
       salary: v("1"),
       benefits,
@@ -54,6 +108,6 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
       net: v("11"),
       withholdingTax: v("12"),
     },
-    boxes: ["8", "11"].filter((k) => k in z).map((k) => ({ label: k === "8" ? "gross" : "net", box: box(z[k]!.l) })),
+    boxes: ["8", "11"].filter((k) => found(k)).map((k) => ({ label: k === "8" ? "gross" : "net", box: box(z[k]!.l) })),
   });
 }

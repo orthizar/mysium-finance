@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { PdfText, Word } from "../pdf";
 import { parseLohnausweis } from "./lohnausweis";
+import { kindFromName } from "./index";
 
 /** One line per row: label words at the left, the amount at the right. Synthetic. */
 function doc(rows: [string, string?][]): PdfText {
@@ -8,7 +9,7 @@ function doc(rows: [string, string?][]): PdfText {
   rows.forEach(([label, amt], i) => {
     const y1 = 50 + i * 14;
     label.split(" ").forEach((t, j) => words.push({ page: 1, text: t, x0: 40 + j * 30, x1: 66 + j * 30, y0: y1 - 8, y1 }));
-    if (amt) words.push({ page: 1, text: amt, x0: 450, x1: 500, y0: y1 - 8, y1 });
+    if (amt) words.push({ page: 1, text: amt, x0: 510, x1: 560, y0: y1 - 8, y1 });
   });
   return { pages: [{ width: 595, height: 842 }], words };
 }
@@ -38,4 +39,47 @@ test("a wrong net does not reconcile", () => {
 
 test("missing totals do not reconcile", () => {
   expect(parseLohnausweis(doc(rows().filter((r) => !r[0].startsWith("11.")))).reconciled).toBe(false);
+});
+
+/** Rows as [y, [x, text][]]: free placement, to mimic wrapped labels and scans. */
+function placed(rows: [number, [number, string][]][]): PdfText {
+  const words: Word[] = [];
+  for (const [y1, ws] of rows)
+    for (const [x0, t] of ws) words.push({ page: 1, text: t, x0, x1: x0 + 20, y0: y1 - 8, y1 });
+  return { pages: [{ width: 595, height: 842 }], words };
+}
+
+test("whole-franc, letter-spaced layout with figures on a later line and a misread heading", () => {
+  const r = parseLohnausweis(
+    placed([
+      [70, [[65, "8"], [80, "Rentenbescheinigung"]]], // OCR reads the "B" box as a digit
+      [114, [[64, "D"], [79, "2 0 2 5"], [112, "E"], [126, "0 1 . 0 1 2 0 2 5"], [190, "3 1 . 1 2 . 2 0 2 5"]]],
+      [302, [[66, "1 ."], [76, "L o h n"]]],
+      [320, [[76, "Salario / Rendita"], [540, "5 0 0 0"]]],
+      [382, [[66, "3,"], [76, "Unregelmässige Leistungen"]]],
+      [390, [[76, "Bonus"], [545, "1 0 0"]]],
+      [471, [[67, "8"], [74, "B r u t t o l o h n"], [541, "5 1 0 0"]]],
+      [488, [[66, "9. Beiträge AHV"], [477, "-"], [545, "3 0 0"]]],
+      [505, [[64, "10"], [77, "Berufliche Vorsorge"], [177, "10.1"], [477, "-"], [548, "2 0"]]],
+      [519, [[77, "Previdenza 10.2 Beiträge für den Einkauf"], [478, "-"], [548, "1 0"]]],
+      [533, [[64, "1 1 ."], [77, "N e t t o l o h n"], [541, "4 7 7 0"]]],
+    ]),
+  );
+  expect(r.reconciled).toBe(true);
+  expect(r.fields).toMatchObject({ gross: 510_000, net: 477_000, pensionBuyIn: 1_000, periodStart: "2025-01-01", periodEnd: "2025-12-31" });
+});
+
+test("a figure that does not add up is not loosened", () => {
+  const r = parseLohnausweis(
+    placed([
+      [302, [[66, "1."], [76, "Lohn"], [520, "4'000.00"]]],
+      [471, [[67, "8"], [74, "Bruttolohn"], [520, "4'001.00"]]],
+      [533, [[64, "11."], [77, "Nettolohn"], [520, "4'001.00"]]],
+    ]),
+  );
+  expect(r.reconciled).toBe(false);
+});
+
+test("filename detection matches Lohnausweis anywhere, case-insensitive", () => {
+  for (const n of ["Lohnausweis_1.pdf", "2025 lohnausweis Muster.pdf", "x/LOHNAUSWEIS.PDF"]) expect(kindFromName(n)).toBe("lohnausweis");
 });

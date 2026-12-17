@@ -23,7 +23,7 @@ export function kindFromName(name: string): DocKind {
   if (n.startsWith("DEP_")) return "dep";
   if (n.startsWith("TAX_")) return "tax";
   if (n.startsWith("CRE_")) return "cre";
-  if (/^(lohnausweis|LOHN_)/i.test(n)) return "lohnausweis";
+  if (/lohnausweis|^LOHN_/i.test(n)) return "lohnausweis";
   return "unknown";
 }
 
