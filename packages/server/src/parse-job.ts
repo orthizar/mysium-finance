@@ -1,4 +1,5 @@
-import { counterparty, extractWords, parse, parseCamt053, PARSER_VERSION, type ParsedStatement, type Sql } from "@finance/core";
+import { counterparty, extractWords, parse, parseCamt053, PARSER_VERSION, type Check, type ParsedStatement, type Sql } from "@finance/core";
+import { coverage, labelChecks } from "./statements";
 import { pathOf } from "./store";
 
 /** Parse one stored file and replace its statement and bookings. Idempotent. */
@@ -42,13 +43,28 @@ export async function parseFile(sql: Sql, fileId: string) {
       }
       return;
     }
-    await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary)
-             values (${fileId}, ${file.kind}, ${PARSER_VERSION}, ${status}, ${tx.json(r.checks as never)}, ${tx.json(pdf.pages)},
-                     ${tx.json({ account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length })})`;
     // A booking confirmation duplicates a statement row; it is kept as evidence only.
-    if (r.proof || !r.account) return;
-    await storeStatement(tx as unknown as Sql, file.owner, fileId, r);
+    const books = !r.proof && !!r.account;
+    const cover = books ? await coverageOf(tx as unknown as Sql, file.owner, r) : undefined;
+    const checks = cover ? [...r.checks, cover] : r.checks;
+    await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary)
+             values (${fileId}, ${file.kind}, ${PARSER_VERSION}, ${cover && !cover.ok ? "review" : status}, ${tx.json(checks as never)}, ${tx.json(pdf.pages)},
+                     ${tx.json({ account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length })})`;
+    if (books && cover!.ok) await storeStatement(tx as unknown as Sql, file.owner, fileId, r);
   });
+}
+
+/**
+ * Whether the account already has a statement (from any file) overlapping this one's period.
+ * The caller has deleted this file's own statements; the advisory lock serialises parses of
+ * the same account so two files cannot both pass.
+ */
+async function coverageOf(tx: Sql, owner: string, r: ParsedStatement): Promise<Check> {
+  await tx`select pg_advisory_xact_lock(hashtextextended(${`statement|${owner}|${r.account}`}, 0))`;
+  const rows = await tx`select s.period_start::text as start, s.period_end::text as "end"
+                        from statements s join accounts a on a.id = s.account_id
+                        where s.owner = ${owner} and a.number = ${r.account}`;
+  return coverage({ start: r.periodStart, end: r.periodEnd }, rows as unknown as { start: string | null; end: string | null }[]);
 }
 
 interface FileRow {
@@ -84,7 +100,7 @@ async function parseCamtFile(sql: Sql, file: FileRow) {
   let stmts: ParsedStatement[] = [];
   let error: string | null = null;
   try {
-    stmts = parseCamt053(await Bun.file(pathOf(file.sha256)).text());
+    stmts = parseCamt053(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()));
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
@@ -92,15 +108,19 @@ async function parseCamtFile(sql: Sql, file: FileRow) {
     await tx`update parses set current = false where file_id = ${fileId}`;
     await tx`delete from transactions where file_id = ${fileId}`;
     await tx`delete from statements where file_id = ${fileId}`;
-    const ok = !error && stmts.length > 0 && stmts.every((s) => s.reconciled);
-    const checks = stmts.flatMap((s, i) => s.checks.map((c) => ({ ...c, name: stmts.length > 1 ? `${s.account || `statement ${i + 1}`}: ${c.name}` : c.name })));
+    const perStmt: Check[][] = [];
+    for (const s of stmts) {
+      // A statement that fails its own balances, or whose period is already booked, creates no bookings.
+      const cover = s.account ? await coverageOf(tx as unknown as Sql, file.owner, s) : undefined;
+      perStmt.push(cover ? [...s.checks, cover] : s.checks);
+      if (s.reconciled && cover?.ok) await storeStatement(tx as unknown as Sql, file.owner, fileId, s);
+    }
+    const checks = labelChecks(stmts, perStmt);
+    const ok = !error && stmts.length > 0 && stmts.every((s) => s.reconciled) && checks.every((c) => c.ok);
     const first = stmts[0];
     await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary, error)
              values (${fileId}, 'camt053', ${PARSER_VERSION}, ${ok ? "ok" : error ? "failed" : "review"}, ${tx.json(checks as never)}, ${tx.json([])},
                      ${tx.json({ account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length } as never)},
                      ${error})`;
-    if (error) return;
-    // A statement that fails its own balances creates no bookings.
-    for (const s of stmts) if (s.reconciled && s.account) await storeStatement(tx as unknown as Sql, file.owner, fileId, s);
   });
 }
