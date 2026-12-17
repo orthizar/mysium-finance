@@ -10,6 +10,7 @@ import { parserVersion } from "./version";
 
 export * from "./common";
 export { parseCamt053 };
+export { decodeXml, MAX_XML_BYTES } from "./xml";
 /** Derived from the parser sources, never bumped by hand (see version.ts). */
 export const PARSER_VERSION = parserVersion();
 
