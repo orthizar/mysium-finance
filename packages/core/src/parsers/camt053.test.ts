@@ -67,6 +67,8 @@ test("pending entries are ignored; foreign currency and missing balances fail", 
   expect(parseCamt053(doc(pend))[0]!.reconciled).toBe(true);
   const eur = stmt("CH9300762011623852957", bal("OPBD", "10.00", "CRDT", "2025-01-01", "EUR"), bal("CLBD", "10.00", "CRDT", "2025-01-31", "EUR"), []);
   expect(parseCamt053(doc(eur))[0]!.reconciled).toBe(false);
+  // The failing check names the reason, since the review screen shows only check names.
+  expect(parseCamt053(doc(eur))[0]!.checks.find((c) => !c.ok)!.name).toMatch(/CHF.*not supported/);
   const none = stmt("CH9300762011623852957", "", "", []);
   expect(parseCamt053(doc(none))[0]!.reconciled).toBe(false);
 });
@@ -165,4 +167,29 @@ test("reads bytes in UTF-16 and in a declared ISO-8859-1", () => {
   const [r] = parseCamt053(Uint8Array.from(latin, (c) => c.charCodeAt(0)));
   expect(r!.txns[1]!.text).toBe("Café Zürich");
   expect(r!.reconciled).toBe(true);
+});
+
+test("a DTD cannot be smuggled in by case, a leading BOM or encoding", () => {
+  const dtd = '<!DOCTYPE d [<!ENTITY x "y">]>';
+  expect(() => parseCamt053(`<?xml version="1.0"?>${dtd}<Document/>`)).toThrow(/DTD/);
+  expect(() => parseCamt053(`<!doctype d><Document/>`)).toThrow(/DTD/);
+  expect(() => parseCamt053(`<Document>${"<!ENTITY a 'b'>"}</Document>`)).toThrow();
+  // Not recognised as markup at all: refused rather than skipped.
+  expect(() => parseCamt053(`<Document><! DOCTYPE d></Document>`)).toThrow();
+  expect(() => parseCamt053(new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(`${dtd}<Document/>`)]))).toThrow(/DTD/);
+});
+
+test("declared entities are never expanded", () => {
+  // Undeclared named entities stay literal text; only the five XML ones and character references decode.
+  const e = ntry("10.00", "CRDT", "2025-01-05", "Muster &lol; AG &#65;");
+  const [s] = parseCamt053(doc(stmt("CH9300762011623852957", bal("OPBD", "0.00", "CRDT", "2025-01-01"), bal("CLBD", "10.00", "CRDT", "2025-01-31"), [e])));
+  expect(s!.txns[0]!.text).toBe("Muster &lol; AG A");
+});
+
+test("an invalid character reference is a clean parse error", () => {
+  for (const ref of ["&#1114112;", "&#xFFFFFF;", "&#9999999;", "&#0;", "&#1;", "&#x8;", "&#xD800;", "&#xDFFF;", "&#xFFFE;"]) {
+    const e = () => parseCamt053(doc(stmt("CH9300762011623852957", bal("OPBD", "0.00", "CRDT", "2025-01-01"), bal("CLBD", "0.00", "CRDT", "2025-01-31"), [ntry("1.00", "CRDT", "2025-01-02", `Muster ${ref}`)])));
+    expect(e).toThrow(/Invalid XML character reference/);
+    expect(e).not.toThrow(RangeError);
+  }
 });

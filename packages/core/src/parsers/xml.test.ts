@@ -60,3 +60,12 @@ test("honours a declared ISO-8859-1 encoding", () => {
 test("rejects an unknown encoding", () => {
   expect(() => decodeXml(new TextEncoder().encode(`<?xml version="1.0" encoding="x-nonsense"?><a/>`))).toThrow(/encoding/);
 });
+
+test("character references: tab, newline, BMP and astral characters decode; the rest throw", () => {
+  expect(parseXml("<a>&#9;&#xA;&#x20AC;&#x1F600;</a>").text).toBe("\t\n\u20ac\u{1F600}");
+  expect(parseXml(`<a t="&#65;"/>`).attrs.t).toBe("A");
+  for (const bad of ["&#x110000;", "&#xFFFFFF;", "&#0;", "&#x1F;", "&#xD800;", "&#xFFFE;"]) {
+    expect(() => parseXml(`<a>${bad}</a>`)).toThrow(/character reference/);
+    expect(() => parseXml(`<a t="${bad}"/>`)).toThrow(/character reference/);
+  }
+});

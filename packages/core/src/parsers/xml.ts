@@ -11,12 +11,18 @@ export const MAX_XML_BYTES = 20 * 1024 * 1024;
 
 const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
+/** A numeric character reference, which must name a character XML 1.0 allows (not a control code, surrogate or out of range). */
+function charRef(ref: string, cp: number): string {
+  const ok = cp === 0x9 || cp === 0xa || cp === 0xd || (cp >= 0x20 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0x10ffff);
+  if (!ok) throw new Error(`Invalid XML character reference ${ref}`);
+  return String.fromCodePoint(cp);
+}
+
 const unescape = (s: string) =>
   s.indexOf("&") < 0
     ? s
     : s.replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|[a-z]{1,8});/g, (m, e: string) => {
-        if (e.startsWith("#x")) return String.fromCodePoint(parseInt(e.slice(2), 16));
-        if (e.startsWith("#")) return String.fromCodePoint(Number(e.slice(1)));
+        if (e.startsWith("#")) return charRef(m, e.startsWith("#x") ? parseInt(e.slice(2), 16) : Number(e.slice(1)));
         return ENT[e] ?? m;
       });
 

@@ -91,7 +91,7 @@ function statement(st: XmlNode): ParsedStatement {
     // The file's own entry count must be matched, and a non-empty statement must not parse to nothing.
     ...(declared === undefined ? [] : [check("entry count matches file", declared, all(st, "Ntry").length), check("entries parsed", declared > 0 ? 1 : 0, txns.length > 0 || declared === 0 ? 1 : 0)]),
     // The model holds CHF only; a foreign-currency account must not be summed as francs.
-    check("all amounts in CHF", 1, [opening?.ccy, closing?.ccy, ...ccys].every((c) => c === "CHF") ? 1 : 0),
+    check("account is in CHF (other currencies are not supported)", 1, [opening?.ccy, closing?.ccy, ...ccys].every((c) => c === "CHF") ? 1 : 0),
     ...summaryChecks(one(st, "TxsSummry"), raw),
   ];
   if (opening && closing) checks.push(check("opening + entries = closing", closing.value, opening.value + sum(txns.map((t) => t.amount))));
