@@ -38,8 +38,29 @@ Report only defects, each with a failing input. Skip style.
 - Double counting: does a confirming document add a booking instead of evidence?
 - `PARSER_VERSION` bumped; migration numbered correctly and append-only.
 - Fixtures contain no real names, IBANs or amounts.
+- The linked issue, its milestone and ROADMAP.md match what the PR does; every open gap has an issue.
 - Browser code never sees the backend token.
 - Tests exercise the failure path (non-reconciling input), not only the happy path.
+
+## Issues and the roadmap stay current
+
+The issues and [ROADMAP.md](../ROADMAP.md) are the shared memory of the project. Agents and
+humans keep them true as part of the work, not afterwards.
+
+- **Before work:** the change has an issue with a milestone and area label. Open one if it is
+  missing (a `trivial` PR is the only exception). Say in the issue which PR will close it.
+- **During work:** if the scope changes or a decision is made, comment on the issue. A PR that
+  covers only part of an issue says `Refs #N`, not `Fixes #N`, and the issue lists what remains.
+- **Every gap is an issue.** A "Known gaps" item in a PR body that will not be fixed in that PR
+  gets its own issue, linked from the PR. Gaps that need a real document, database or service
+  say so in the issue.
+- **After merge:** `Fixes #N` closes the issue and the project board follows. Check that nothing
+  merged left a stale issue, label or milestone behind.
+- **Roadmap:** edit ROADMAP.md in the same PR when a milestone's theme, a non-goal or the order
+  changes. Milestones are the schedule; do not duplicate item lists in the file.
+- **Reviewers** flag a PR whose issue or roadmap is out of date as a finding.
+
+Never put real data, names or credentials in an issue. They are public.
 
 ## Running agents in parallel
 
