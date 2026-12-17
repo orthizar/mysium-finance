@@ -1,0 +1,50 @@
+import { expect, test } from "bun:test";
+import type { PdfText, Word } from "../pdf";
+import { depotNumber, parseDep } from "./dep";
+
+// One synthetic line per entry: tokens are laid out left to right, 6 pt apart.
+function doc(lines: string[][]): PdfText {
+  const words: Word[] = [];
+  lines.forEach((tokens, i) => {
+    let x = 40;
+    for (const text of tokens) {
+      words.push({ page: 1, text, x0: x, x1: x + text.length * 4, y0: 100 + i * 20, y1: 108 + i * 20 });
+      x += text.length * 4 + 6;
+    }
+  });
+  return { pages: [{ width: 595, height: 842 }], words };
+}
+
+const feeDoc = (total: string, depot: string[] = ["Depot-Nr.:", "123.456.789"]) =>
+  doc([
+    ["Gebührenbelastung"],
+    ["Datum:", "31.03.2025"],
+    depot,
+    ["Depotgebühren"],
+    ["Januar", "1.56"],
+    ["Februar", "1.56"],
+    ["März", "1.56"],
+    ["Depotgebühren", "inkl.", "MWST", "4.68"],
+    ["Total", total],
+  ]);
+
+test("a custody fee document reconciles and carries its depot number", () => {
+  const r = parseDep(feeDoc("4.68"));
+  expect(r.reconciled).toBe(true);
+  expect(r.account).toBe("123.456.789");
+  expect(r.trades).toEqual([{ kind: "fee", date: "2025-03-31", gross: 468, commission: 0, tax: 0, total: -468 }]);
+});
+
+test("a custody fee whose Total disagrees does not reconcile", () => {
+  expect(parseDep(feeDoc("4.80")).reconciled).toBe(false);
+});
+
+test("a document without a depot line has no account", () => {
+  expect(parseDep(feeDoc("4.68", ["Kunde:", "MUSTER", "ANNA"])).account).toBeUndefined();
+});
+
+test("depotNumber needs a number after the label", () => {
+  expect(depotNumber(["Depot Nr 12 345"])).toBe("12345");
+  expect(depotNumber(["Depotnummer: 987.654"])).toBe("987.654");
+  expect(depotNumber(["Depotauszug per 31.03.2025", "Depotgebühren", "Depotgebühren inkl. MWST 4.68"])).toBeUndefined();
+});
