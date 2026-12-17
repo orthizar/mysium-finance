@@ -7,11 +7,13 @@ import {
   hasTextLayer,
   imageSize,
   MAX_IMAGE_PIXELS,
+  OCR_TIMEOUT_MS,
   parseTsv,
   refuseImage,
   run,
   sniffImage,
   TesseractEngine,
+  timeLeft,
   toPdfText,
   type OcrEngine,
   type OcrPage,
@@ -281,6 +283,38 @@ describe("limits and failures", () => {
     }
   });
 
+  test("a slow scan stops at the per-document deadline, between pages", async () => {
+    const deadlines: number[] = [];
+    const sizes: unknown[] = [];
+    const { e } = spy({
+      rasterisePage: async (_p, _n, size, deadline) => (sizes.push(size), deadlines.push(deadline), { bytes: new Uint8Array(1), ext: "png", dpi: 300 }),
+      recognise: async (_b, _x, deadline) => (deadlines.push(deadline), await Bun.sleep(60), page),
+    });
+    const t = Date.now();
+    const r = await extractDocument(blankPdf(10), "application/pdf", e, { budgetMs: 150 });
+    expect(r.note).toMatch(/OCR stopped at page \d+ of 10: over the time limit/);
+    expect(r.pdf.words).toHaveLength(0);
+    expect(sizes.length).toBeLessThan(10);
+    expect(Date.now() - t).toBeLessThan(1000);
+    // Every engine call got the same absolute deadline, so its subprocesses are killed by then too.
+    expect(new Set(deadlines).size).toBe(1);
+    expect(deadlines[0]).toBeLessThanOrEqual(t + 200);
+    // The page size comes from pdf.js, in points.
+    expect(sizes[0]).toEqual({ width: 595, height: 842 });
+    expect(deadlines).toHaveLength(2 * sizes.length);
+  });
+
+  test("a subprocess never gets more time than the deadline leaves", () => {
+    expect(timeLeft(Date.now() + 10 * 60_000)).toBe(OCR_TIMEOUT_MS);
+    expect(timeLeft(Date.now() + 5_000)).toBeLessThanOrEqual(5_000);
+    expect(() => timeLeft(Date.now() - 1)).toThrow("deadline");
+  });
+
+  test("a page without a usable size fails with a note instead of a guessed dpi", async () => {
+    const engine = new TesseractEngine("eng", true);
+    await expect(engine.rasterisePage(new Uint8Array(1), 1, { width: 0, height: Number.NaN }, Date.now() + 1000)).rejects.toThrow("no usable size");
+  });
+
   test("a hung subprocess is killed at the timeout", async () => {
     const t = Date.now();
     await expect(run(["sleep", "30"], 200)).rejects.toThrow("timed out");
@@ -289,12 +323,15 @@ describe("limits and failures", () => {
 });
 
 /** Two blank pages, no text layer. */
-function twoPagePdf(): Uint8Array {
+const twoPagePdf = () => blankPdf(2);
+
+/** `n` blank A4 pages, no text layer. */
+function blankPdf(n: number): Uint8Array {
+  const kids = Array.from({ length: n }, (_, i) => `${i + 3} 0 R`).join(" ");
   const objs = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
+    `<< /Type /Pages /Kids [${kids}] /Count ${n} >>`,
+    ...Array.from({ length: n }, () => "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>"),
   ];
   let out = "%PDF-1.4\n";
   const off: number[] = [];
@@ -303,8 +340,8 @@ function twoPagePdf(): Uint8Array {
     out += `${i + 1} 0 obj\n${o}\nendobj\n`;
   });
   const x = out.length;
-  out += `xref\n0 5\n0000000000 65535 f \n${off.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
-  out += `trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${off.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
   return new TextEncoder().encode(out);
 }
 

@@ -42,7 +42,9 @@ a PDF that has one.
   `FINANCE_OCR_LANGS` sets the languages (default `deu+fra+ita+eng`).
 - **Bounded.** Pages are rasterised and read one at a time, one subprocess at a time, with
   one Tesseract thread; the longest raster side is capped at 4000 px (a huge MediaBox is scaled
-  down); each subprocess is killed after 120 s. A scan over `FINANCE_OCR_MAX_PAGES` pages
+  down, using the page size pdf.js read); each subprocess is killed after 120 s, and all OCR of
+  one document stops after 8 minutes, inside the parse job's 10 minute lease, so another worker
+  never claims a file that is still being read. A scan over `FINANCE_OCR_MAX_PAGES` pages
   (default 20) is not read and goes to review with a note. Only PNG, JPEG, HEIC/HEIF and WebP
   reach the engine, and only when the file's magic bytes match its declared type and its header
   says at most 40 megapixels (read without decoding). Any other file, and any OCR failure, ends

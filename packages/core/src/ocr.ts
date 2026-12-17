@@ -28,23 +28,43 @@ export interface OcrPage {
   words: { text: string; x0: number; y0: number; x1: number; y1: number; conf: number }[];
 }
 
+/** A page's size in PDF points, as pdf.js reports it (rotation applied). */
+export interface PageSize {
+  width: number;
+  height: number;
+}
+
 export interface OcrEngine {
   /** False when the binary or the language data is missing; callers then skip OCR. */
   available(): Promise<boolean>;
-  /** Recognise one raster image (PNG, JPEG, ...). */
-  recognise(image: Uint8Array, ext: string): Promise<OcrPage>;
+  /** Recognise one raster image (PNG, JPEG, ...). It must give up by `deadline` (epoch ms). */
+  recognise(image: Uint8Array, ext: string, deadline: number): Promise<OcrPage>;
   /**
-   * Rasterise one page (1-based) of a PDF, at OCR_DPI or lower so the longest side stays within
-   * MAX_RASTER_PX. `dpi` is the resolution actually used. Pages are done one at a time so that
-   * only one PNG is in memory.
+   * Rasterise one page (1-based) of a PDF of the given size, at OCR_DPI or lower so the longest
+   * side stays within MAX_RASTER_PX. `dpi` is the resolution actually used. Pages are done one
+   * at a time so that only one PNG is in memory. It must give up by `deadline` (epoch ms).
    */
-  rasterisePage(pdf: Uint8Array, page: number): Promise<{ bytes: Uint8Array; ext: string; dpi: number }>;
+  rasterisePage(pdf: Uint8Array, page: number, size: PageSize, deadline: number): Promise<{ bytes: Uint8Array; ext: string; dpi: number }>;
 }
 
 /** Longest raster side in pixels: A4 at 300 dpi is 3508. A huge MediaBox is scaled down to this. */
 export const MAX_RASTER_PX = 4000;
 /** Per-subprocess wall-clock limit; a hung tesseract or pdftoppm is killed. */
 export const OCR_TIMEOUT_MS = 120_000;
+/**
+ * Wall-clock budget for all OCR of one document. The parse job's lease is 10 minutes
+ * (`jobs.ts`); past it another worker would claim the same file. 8 minutes leaves room for
+ * reading the file and writing the parse. Checked between pages, and every subprocess is also
+ * killed at the deadline, so 20 pages of slow subprocesses cannot outlive the lease.
+ */
+export const OCR_DEADLINE_MS = 8 * 60_000;
+
+/** Time left before `deadline` for one subprocess, at most OCR_TIMEOUT_MS; throws when none is left. */
+export function timeLeft(deadline: number): number {
+  const ms = Math.min(OCR_TIMEOUT_MS, deadline - Date.now());
+  if (ms <= 0) throw new Error("OCR deadline reached");
+  return ms;
+}
 /** Pages OCR'd per document before it goes to review instead. */
 export function maxOcrPages(): number {
   const n = Number(process.env.FINANCE_OCR_MAX_PAGES);
@@ -243,39 +263,39 @@ export class TesseractEngine implements OcrEngine {
     return this.ok;
   }
 
-  async recognise(image: Uint8Array, ext: string): Promise<OcrPage> {
+  async recognise(image: Uint8Array, ext: string, deadline: number): Promise<OcrPage> {
     return withTmp(async (dir) => {
       let file = join(dir, `in.${ext}`);
       await writeFile(file, image);
       if (/^(heic|heif)$/i.test(ext)) {
         if (!(await have("heif-convert"))) throw new Error("HEIC needs heif-convert (libheif) in the image");
         const png = join(dir, "heic.png");
-        const r = await run(["heif-convert", file, png]);
+        const r = await run(["heif-convert", file, png], timeLeft(deadline));
         if (r.code !== 0) throw new Error("heif-convert failed");
         file = png;
       }
-      const r = await run(["tesseract", file, "stdout", "-l", this.langs, "--psm", "3", "tsv"]);
+      const r = await run(["tesseract", file, "stdout", "-l", this.langs, "--psm", "3", "tsv"], timeLeft(deadline));
       if (r.code !== 0) throw new Error("tesseract failed");
       return parseTsv(r.out);
     });
   }
 
-  async rasterisePage(pdf: Uint8Array, page: number) {
+  async rasterisePage(pdf: Uint8Array, page: number, size: PageSize, deadline: number) {
+    // The page size comes from pdf.js, which already read the document; a page without a usable
+    // size fails (and the document goes to review) rather than being read at a guessed dpi.
+    const longest = Math.max(size.width, size.height);
+    if (!(longest > 0 && Number.isFinite(longest))) throw new Error(`page ${page} has no usable size`);
     return withTmp(async (dir) => {
       await writeFile(join(dir, "in.pdf"), pdf);
       const base = ["pdftoppm", "-f", String(page), "-l", String(page), "-png", "-singlefile"];
       const outFile = join(dir, "p");
       // Render at OCR_DPI; if that would exceed MAX_RASTER_PX on a side, scale the page down instead.
-      let dpi = OCR_DPI;
-      const info = await run(["pdfinfo", "-f", String(page), "-l", String(page), join(dir, "in.pdf")]);
-      const m = /Page\s+\d+\s+size:\s+([\d.]+) x ([\d.]+) pts/.exec(info.out);
-      const longest = m ? Math.max(Number(m[1]), Number(m[2])) : Infinity;
-      let cmd: string[];
-      if (!m || (longest * OCR_DPI) / PT > MAX_RASTER_PX) {
-        cmd = [...base, "-scale-to", String(MAX_RASTER_PX), join(dir, "in.pdf"), outFile];
-        dpi = m ? (MAX_RASTER_PX * PT) / longest : OCR_DPI;
-      } else cmd = [...base, "-r", String(OCR_DPI), join(dir, "in.pdf"), outFile];
-      const r = await run(cmd);
+      const capped = (longest * OCR_DPI) / PT > MAX_RASTER_PX;
+      const dpi = capped ? (MAX_RASTER_PX * PT) / longest : OCR_DPI;
+      const cmd = capped
+        ? [...base, "-scale-to", String(MAX_RASTER_PX), join(dir, "in.pdf"), outFile]
+        : [...base, "-r", String(OCR_DPI), join(dir, "in.pdf"), outFile];
+      const r = await run(cmd, timeLeft(deadline));
       if (r.code !== 0) throw new Error("pdftoppm failed: " + r.err.slice(0, 200));
       return { bytes: new Uint8Array(await Bun.file(outFile + ".png").arrayBuffer()), ext: "png", dpi };
     });
@@ -317,7 +337,13 @@ export interface Extracted {
  * It never throws for OCR reasons: an unsupported type, too many pages or an engine failure
  * gives an empty result with a note, which the caller stores as a review parse.
  */
-export async function extractDocument(bytes: Uint8Array, mime: string, engine: OcrEngine = defaultEngine): Promise<Extracted> {
+export async function extractDocument(
+  bytes: Uint8Array,
+  mime: string,
+  engine: OcrEngine = defaultEngine,
+  { budgetMs = OCR_DEADLINE_MS }: { budgetMs?: number } = {},
+): Promise<Extracted> {
+  const deadline = Date.now() + budgetMs;
   const empty: PdfText = { pages: [], words: [] };
   if (mime === "application/pdf") {
     const pdf = await extractWords(bytes.slice()); // pdf.js takes ownership of the buffer it is given
@@ -328,8 +354,10 @@ export async function extractDocument(bytes: Uint8Array, mime: string, engine: O
       if (!(await engine.available())) return { pdf, ocr: false, note: "scanned PDF without text; OCR engine not available" };
       const ocr: OcrPage[] = [];
       for (let n = 1; n <= pdf.pages.length; n++) {
-        const img = await engine.rasterisePage(bytes, n); // one page at a time
-        ocr.push({ ...(await engine.recognise(img.bytes, img.ext)), dpi: img.dpi });
+        if (Date.now() >= deadline)
+          return { pdf: { pages: pdf.pages, words: [] }, ocr: false, note: `OCR stopped at page ${n} of ${pdf.pages.length}: over the time limit per document` };
+        const img = await engine.rasterisePage(bytes, n, pdf.pages[n - 1]!, deadline); // one page at a time
+        ocr.push({ ...(await engine.recognise(img.bytes, img.ext, deadline)), dpi: img.dpi });
       }
       return { pdf: toPdfText(ocr), ocr: true };
     } catch (e) {
@@ -340,7 +368,7 @@ export async function extractDocument(bytes: Uint8Array, mime: string, engine: O
   if (refused) return { pdf: empty, ocr: false, note: refused };
   try {
     if (!(await engine.available())) return { pdf: empty, ocr: false, note: "image; OCR engine not available" };
-    return { pdf: toPdfText([await engine.recognise(bytes, IMAGE_TYPES[mime.toLowerCase()]!.ext)]), ocr: true };
+    return { pdf: toPdfText([await engine.recognise(bytes, IMAGE_TYPES[mime.toLowerCase()]!.ext, deadline)]), ocr: true };
   } catch (e) {
     return { pdf: empty, ocr: false, note: `OCR failed: ${(e as Error).message}`.slice(0, 300) };
   }
