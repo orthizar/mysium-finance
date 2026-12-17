@@ -233,3 +233,33 @@ test("a missing Ziffer 8 does not reconcile", () => {
   expect(r.reconciled).toBe(false);
   expect(mark(r)).toContain("gross and net found");
 });
+
+test("common real-world file names are detected, other kinds are not", () => {
+  for (const n of ["2025_Lohnausweis.pdf", "Lohnausweis_2025.pdf", "Lohnausweis-2025.pdf", "LOHNAUSWEIS 2025.PDF", "lohnausweis.pdf", "docs/2025_lohnausweis_muster.pdf"])
+    expect(kindFromName(n)).toBe("lohnausweis");
+  const others = [["REP_2025.pdf", "rep"], ["KK_Abrechnung_1.pdf", "kk"], ["DEP_1.pdf", "dep"], ["TAX_1.pdf", "tax"], ["CRE_1.pdf", "cre"], ["Lohnabrechnung_2025.pdf", "unknown"], ["Lohn.pdf", "unknown"]] as const;
+  for (const [n, k] of others) expect(kindFromName(n)).toBe(k);
+});
+
+test("Ziffer numbering with and without dots, apostrophes, signs and a zero line", () => {
+  const lines = (z: [string, string, string][]): PdfText =>
+    placed([P, ...z.map(([num, label, amt], i): [number, [number, string][]] => [100 + i * 14, [[66, num], [80, label], [520, amt]]])]);
+  const dotted = lines([["1.", "Lohn", "12'345.60"], ["3.", "Bonus", "0.00"], ["8.", "Bruttolohn", "12'345.60"], ["9.", "AHV", "-1'234.50"], ["11.", "Nettolohn", "11'111.10"]]);
+  const bare = lines([["1", "Lohn", "12'345.60"], ["3", "Bonus", "0.00"], ["8", "Bruttolohn", "12'345.60"], ["9", "AHV", "1'234.50"], ["11", "Nettolohn", "11'111.10"]]);
+  for (const d of [dotted, bare]) {
+    const r = parseLohnausweis(d);
+    expect(mark(r)).toEqual([]);
+    expect(r.reconciled).toBe(true);
+    expect(r.fields).toMatchObject({ salary: 1_234_560, irregular: 0, social: 123_450, net: 1_111_110, pension: 0 });
+  }
+});
+
+test("a certificate that does not reconcile is evidence for review and creates no bookings", () => {
+  const bad = parseLohnausweis(placed([P, L1, [471, [[67, "8"], [74, "Bruttolohn"], [520, "999.00"]]], N]));
+  expect(bad.reconciled).toBe(false);
+  expect(bad.kind).toBe("evidence");
+  expect(bad.txns).toEqual([]);
+  const good = parseLohnausweis(placed([P, L1, G, N]));
+  expect(good.reconciled).toBe(true);
+  expect(good.txns).toEqual([]);
+});
