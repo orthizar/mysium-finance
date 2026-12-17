@@ -1,10 +1,12 @@
 import { counterparty, extractWords, parse, PARSER_VERSION, type Sql } from "@finance/core";
+import { parseCsvFile } from "./csv-job";
 import { pathOf } from "./store";
 
 /** Parse one stored file and replace its statement and bookings. Idempotent. */
 export async function parseFile(sql: Sql, fileId: string) {
   const [file] = await sql`select id, owner, sha256, kind, mime from files where id = ${fileId}`;
   if (!file) return;
+  if (file.kind === "csv") return parseCsvFile(sql, file as { id: string; owner: string; sha256: string });
   if (file.mime !== "application/pdf") return; // receipts arrive with the inference step
   const pdf = await extractWords(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()));
   const r = parse(file.kind, pdf);

@@ -3,6 +3,10 @@ import { check, type Check, type ParsedStatement, type ParsedTxn } from "./commo
 /**
  * A bank's CSV export described as data. Plain JSON, so it can live in a file
  * next to the export and be reviewed without reading code.
+ *
+ * Exports without a running balance column are rejected on purpose: without it
+ * nothing independent gates the bookings. Request an export with balances, or
+ * use the bank's PDF statement or camt.053.
  */
 export interface CsvMapping {
   /** Mapping name, for example the bank and export type. */

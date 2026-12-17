@@ -49,7 +49,7 @@ export function Uploader() {
           ref={input}
           type="file"
           multiple
-          accept="application/pdf,application/zip,.zip,image/*"
+          accept="application/pdf,application/zip,.zip,.csv,text/csv,image/*"
           disabled={busy}
           onChange={(e) => send(e.target.files)}
           className="sr-only"
