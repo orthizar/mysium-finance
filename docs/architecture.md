@@ -47,8 +47,10 @@ a PDF that has one.
   never claims a file that is still being read. A scan over `FINANCE_OCR_MAX_PAGES` pages
   (default 20) is not read and goes to review with a note. Only PNG, JPEG, HEIC/HEIF and WebP
   reach the engine, and only when the file's magic bytes match its declared type and its header
-  says at most 40 megapixels (read without decoding). Any other file, and any OCR failure, ends
-  as a review parse with a note.
+  says at most 40 megapixels (read without decoding; for HEIF the size of the primary item,
+  which is what libheif decodes). A HEIC is decoded by `heif-convert` under a 1 GiB address-space
+  limit, and the decoded PNG is checked against the same 40 megapixels before Tesseract sees it.
+  Any other file, and any OCR failure, ends as a review parse with a note.
 - **Preprocessing not adopted.** Deskew and contrast (ImageMagick) were tried on synthetic
   skewed pages and did not change Tesseract's result, which already handles small skew, so
   they stay out until a real scan needs them.

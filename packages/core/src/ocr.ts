@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { extractWords, type PdfText, type Word } from "./pdf";
@@ -129,8 +129,7 @@ function* bmffBoxes(b: Uint8Array, start: number, end: number): Generator<{ type
 
 /**
  * Pixel size from the image header, without decoding it: PNG IHDR, JPEG SOFn, WebP VP8/VP8L/VP8X,
- * HEIF `ispe` properties (the largest one, which is the full image when it is tiled).
- * Undefined when the header cannot be read; such a file is not sent to OCR.
+ * HEIF: see heifSize. Undefined when the header cannot be read; such a file is not sent to OCR.
  */
 export function imageSize(b: Uint8Array, format: ImageFormat): { width: number; height: number } | undefined {
   const ok = (width: number, height: number) => (width > 0 && height > 0 ? { width, height } : undefined);
@@ -161,22 +160,60 @@ export function imageSize(b: Uint8Array, format: ImageFormat): { width: number; 
     if (chunk === "VP8X") return ok(u24le(b, 24) + 1, u24le(b, 27) + 1);
     return undefined;
   }
-  let best: { width: number; height: number } | undefined;
-  for (const meta of bmffBoxes(b, 0, b.length)) {
-    if (meta.type !== "meta") continue;
-    for (const iprp of bmffBoxes(b, meta.start + 4, meta.end)) { // meta is a full box: skip version and flags
-      if (iprp.type !== "iprp") continue;
-      for (const ipco of bmffBoxes(b, iprp.start, iprp.end)) {
-        if (ipco.type !== "ipco") continue;
-        for (const p of bmffBoxes(b, ipco.start, ipco.end)) {
-          if (p.type !== "ispe" || p.start + 12 > p.end) continue;
-          const s = ok(u32be(b, p.start + 4), u32be(b, p.start + 8));
-          if (s && (!best || s.width * s.height > best.width * best.height)) best = s;
-        }
+  return heifSize(b);
+}
+
+/**
+ * HEIF size: the `ispe` of the primary item (`pitm`, associated through `ipma`), which is what
+ * libheif decodes; a decoy `ispe` on another item cannot stand in for it. The largest `ispe` of
+ * any item is returned when it is bigger, so no item over the cap passes either. Undefined when
+ * there is no primary item or it has no `ispe`. A grid's output size lives in its item data,
+ * which this does not read; the PNG that heif-convert writes is checked again before Tesseract,
+ * and heif-convert runs under a memory limit.
+ */
+function heifSize(b: Uint8Array): { width: number; height: number } | undefined {
+  const meta = [...bmffBoxes(b, 0, b.length)].find((x) => x.type === "meta");
+  if (!meta) return undefined;
+  const children = [...bmffBoxes(b, meta.start + 4, meta.end)]; // meta is a full box: skip version and flags
+  const pitm = children.find((x) => x.type === "pitm");
+  const iprp = children.find((x) => x.type === "iprp");
+  if (!pitm || !iprp || pitm.start + 6 > pitm.end) return undefined;
+  const primary = b[pitm.start] === 0 ? u16be(b, pitm.start + 4) : u32be(b, pitm.start + 4);
+  const parts = [...bmffBoxes(b, iprp.start, iprp.end)];
+  const ipco = parts.find((x) => x.type === "ipco");
+  if (!ipco) return undefined;
+  // Properties are numbered from 1 in ipco order; keep the ispe ones by number.
+  const ispe = new Map<number, { width: number; height: number }>();
+  let n = 0;
+  for (const p of bmffBoxes(b, ipco.start, ipco.end)) {
+    n++;
+    if (p.type !== "ispe") continue;
+    if (p.start + 12 > p.end) return undefined;
+    ispe.set(n, { width: u32be(b, p.start + 4), height: u32be(b, p.start + 8) });
+  }
+  let own: { width: number; height: number } | undefined;
+  for (const ipma of parts.filter((x) => x.type === "ipma")) {
+    if (ipma.start + 8 > ipma.end) return undefined;
+    const version = b[ipma.start]!;
+    const wide = (b[ipma.start + 3]! & 1) === 1;
+    let i = ipma.start + 8;
+    for (let e = u32be(b, ipma.start + 4); e > 0; e--) {
+      if (i + (version < 1 ? 3 : 5) > ipma.end) return undefined;
+      const item = version < 1 ? u16be(b, i) : u32be(b, i);
+      i += version < 1 ? 2 : 4;
+      const count = b[i++]!;
+      for (let a = 0; a < count; a++) {
+        if (i + (wide ? 2 : 1) > ipma.end) return undefined;
+        const index = wide ? u16be(b, i) & 0x7fff : b[i]! & 0x7f;
+        i += wide ? 2 : 1;
+        if (item === primary && ispe.has(index)) own = ispe.get(index);
       }
     }
   }
-  return best;
+  if (!own || !(own.width > 0 && own.height > 0)) return undefined;
+  let largest = own;
+  for (const s of ispe.values()) if (s.width * s.height > largest.width * largest.height) largest = s;
+  return largest;
 }
 
 /** Why an image must not reach the engine, or undefined when it may. */
@@ -201,6 +238,20 @@ export function childEnv(env: Record<string, string | undefined> = process.env):
   const out: Record<string, string> = { PATH: env.PATH || "/usr/local/bin:/usr/bin:/bin", OMP_THREAD_LIMIT: "1" };
   if (env.TESSDATA_PREFIX) out.TESSDATA_PREFIX = env.TESSDATA_PREFIX;
   return out;
+}
+
+/** Address-space limit (KiB) for the HEIF decoder: a 40 MP decode needs a few hundred MB. */
+const DECODER_MEMORY_KIB = 1024 * 1024;
+
+/** Run `cmd` under an address-space limit (`ulimit -v`, enforced on Linux; ignored where unsupported). */
+const limited = (cmd: string[]) => ["sh", "-c", `ulimit -v ${DECODER_MEMORY_KIB} 2>/dev/null; exec "$@"`, "sh", ...cmd];
+
+/** Size of a PNG written by one of our subprocesses, from its IHDR. */
+async function pngSize(file: string): Promise<{ width: number; height: number }> {
+  const head = new Uint8Array(await Bun.file(file).slice(0, 32).arrayBuffer());
+  const size = sniffImage(head) === "png" ? imageSize(head, "png") : undefined;
+  if (!size) throw new Error("decoder wrote no readable PNG");
+  return size;
 }
 
 /** Run a subprocess; it is killed (SIGKILL) and the call rejects when it exceeds `timeoutMs`. */
@@ -294,8 +345,11 @@ export class TesseractEngine implements OcrEngine {
       if (/^(heic|heif)$/i.test(ext)) {
         if (!(await have("heif-convert"))) throw new Error("HEIC needs heif-convert (libheif) in the image");
         const png = join(dir, "heic.png");
-        const r = await run(["heif-convert", file, png], timeLeft(deadline));
+        const r = await run(limited(["heif-convert", file, png]), timeLeft(deadline));
         if (r.code !== 0) throw new Error("heif-convert failed");
+        // The header check before OCR read the primary item's ispe; check what was decoded, too.
+        const out = await pngSize(png);
+        if (out.width * out.height > MAX_IMAGE_PIXELS) throw new Error(`decoded HEIC is ${out.width} x ${out.height} pixels, over the limit`);
         file = png;
       }
       const r = await run(["tesseract", file, "stdout", "-l", this.langs, "--psm", "3", "tsv"], timeLeft(deadline));

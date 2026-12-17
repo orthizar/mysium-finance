@@ -40,10 +40,19 @@ const img = {
     }
     return new Uint8Array([...head, 0, 0, 0, 0, ...le24(w - 1), ...le24(h - 1), 0, 0]);
   },
-  /** ftyp, then meta > iprp > ipco with a 512x512 tile and the full-size grid, as iPhones write them. */
-  heic: (w: number, h: number) => {
+  /**
+   * ftyp, then meta with pitm (primary item 1) and iprp: ipco holds a 512x512 tile ispe (property 1)
+   * and the full-size ispe (property 2); ipma gives item 1 property 2 and tile item 2 property 1,
+   * as iPhones write them. `primaryProps` overrides what item 1 is associated with; `wide` uses
+   * 16-bit property indices (ipma flags bit 0).
+   */
+  heic: (w: number, h: number, o: { primaryProps?: number[]; pitm?: boolean; wide?: boolean } = {}) => {
     const ispe = (a: number, b: number) => box("ispe", [0, 0, 0, 0, ...be32(a), ...be32(b)]);
-    const meta = box("meta", [0, 0, 0, 0, ...box("hdlr", [0, 0, 0, 0]), ...box("iprp", box("ipco", [...ispe(512, 512), ...ispe(w, h)]))]);
+    const idx = (n: number) => (o.wide ? [0x80 | (n >> 8), n & 255] : [0x80 | n]);
+    const entry = (item: number, props: number[]) => [(item >> 8) & 255, item & 255, props.length, ...props.flatMap(idx)];
+    const ipma = box("ipma", [0, 0, 0, o.wide ? 1 : 0, ...be32(2), ...entry(1, o.primaryProps ?? [2]), ...entry(2, [1])]);
+    const pitm = o.pitm === false ? [] : box("pitm", [0, 0, 0, 0, 0, 1]);
+    const meta = box("meta", [0, 0, 0, 0, ...box("hdlr", [0, 0, 0, 0]), ...pitm, ...box("iprp", [...box("ipco", [...ispe(512, 512), ...ispe(w, h)]), ...ipma])]);
     return new Uint8Array([...box("ftyp", [...asc("heic"), 0, 0, 0, 0, ...asc("mif1"), ...asc("heic")]), ...meta, ...box("mdat", [1, 2, 3])]);
   },
 };
@@ -136,8 +145,18 @@ describe("image headers", () => {
     expect(imageSize(img.webp("VP8 ", 1024, 768), "webp")).toEqual({ width: 1024, height: 768 });
     expect(imageSize(img.webp("VP8L", 1024, 768), "webp")).toEqual({ width: 1024, height: 768 });
     expect(imageSize(img.webp("VP8X", 1024, 768), "webp")).toEqual({ width: 1024, height: 768 });
-    // The full-size grid, not the 512x512 tile.
+    // The primary item (the full-size grid), not the 512x512 tile; with 8 or 16 bit property indices.
     expect(imageSize(img.heic(4032, 3024), "heif")).toEqual({ width: 4032, height: 3024 });
+    expect(imageSize(img.heic(4032, 3024, { wide: true }), "heif")).toEqual({ width: 4032, height: 3024 });
+  });
+
+  test("a HEIF size comes from the primary item; without one it is unreadable", () => {
+    // Primary item associated only with the small tile ispe: the larger item is still counted.
+    expect(imageSize(img.heic(8064, 6048, { primaryProps: [1] }), "heif")).toEqual({ width: 8064, height: 6048 });
+    // No primary item, or a primary item without an ispe: refused, not sized from another item.
+    expect(imageSize(img.heic(100, 100, { pitm: false }), "heif")).toBeUndefined();
+    expect(imageSize(img.heic(100, 100, { primaryProps: [] }), "heif")).toBeUndefined();
+    expect(refuseImage(img.heic(100, 100, { primaryProps: [] }), "image/heic")).toContain("could not read");
   });
 });
 
@@ -361,13 +380,13 @@ describe("limits and failures", () => {
 /** Two blank pages, no text layer. */
 const twoPagePdf = () => blankPdf(2);
 
-/** `n` blank A4 pages, no text layer. */
-function blankPdf(n: number): Uint8Array {
+/** `n` blank pages (A4 unless `box` says otherwise), no text layer. */
+function blankPdf(n: number, box = "0 0 595 842"): Uint8Array {
   const kids = Array.from({ length: n }, (_, i) => `${i + 3} 0 R`).join(" ");
   const objs = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Kids [${kids}] /Count ${n} >>`,
-    ...Array.from({ length: n }, () => "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>"),
+    ...Array.from({ length: n }, () => `<< /Type /Page /Parent 2 0 R /MediaBox [${box}] >>`),
   ];
   let out = "%PDF-1.4\n";
   const off: number[] = [];
