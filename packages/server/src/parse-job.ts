@@ -45,12 +45,13 @@ export async function parseFile(sql: Sql, fileId: string) {
     }
     // A booking confirmation duplicates a statement row; it is kept as evidence only.
     const books = !r.proof && !!r.account;
-    const cover = books ? await coverageOf(tx as unknown as Sql, file.owner, r) : undefined;
+    // Only bank accounts arrive twice (PDF and camt.053); card bills have one source.
+    const cover = books && r.kind === "account" ? await coverageOf(tx as unknown as Sql, file.owner, r) : undefined;
     const checks = cover ? [...r.checks, cover] : r.checks;
     await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary)
              values (${fileId}, ${file.kind}, ${PARSER_VERSION}, ${cover && !cover.ok ? "review" : status}, ${tx.json(checks as never)}, ${tx.json(pdf.pages)},
                      ${tx.json({ account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length })})`;
-    if (books && cover!.ok) await storeStatement(tx as unknown as Sql, file.owner, fileId, r);
+    if (books && (cover?.ok ?? true)) await storeStatement(tx as unknown as Sql, file.owner, fileId, r);
   });
 }
 
