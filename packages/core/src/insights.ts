@@ -19,13 +19,21 @@ export interface Fact {
   id: string;
   /** A fixed English sentence built from the numbers below; safe to show without a model. */
   statement: string;
-  /** Every number the statement and any insight about it may cite, already rendered. */
+  /** CHF amounts the statement and any insight about it may cite, already rendered ("1234.50"). Never signed. */
   numbers: string[];
+  /** Whole percents it may cite, written with a trailing `%` in text. */
+  percents: string[];
+  /** Month counts it may cite, written as "3 months" in text. */
+  counts: string[];
 }
 
 export interface Aggregates {
   month: string;
-  /** Months in the comparison baseline (the up to three before `month`). */
+  /**
+   * The up to three calendar months before `month`. The baseline is the mean of those that
+   * have any spending, so a month with no bookings is left out rather than counted as zero.
+   * (The spending page uses the median of six months; this one is deliberately simpler.)
+   */
   baselineMonths: string[];
   facts: Fact[];
 }
@@ -73,7 +81,8 @@ export function computeAggregates(rows: MonthCategory[], month: string): Aggrega
   const income = new Map<string, number>();
   for (const r of rows) {
     if (!isMonth(r.month)) continue;
-    const kind = kindOf.get(r.category) ?? "expense";
+    const kind = kindOf.get(r.category);
+    if (!kind) continue; // unknown category ids are skipped, as the spending page does
     if (kind === "income") income.set(r.month, (income.get(r.month) ?? 0) + r.amount);
     else if (kind === "expense") {
       const top = r.category.split(".")[0]!;
@@ -90,7 +99,7 @@ export function computeAggregates(rows: MonthCategory[], month: string): Aggrega
   const have = baselineMonths.filter((m) => spend.has(m));
   const avg = (f: (m: string) => number) => (have.length ? Math.round(have.reduce((a, m) => a + f(m), 0) / have.length) : 0);
 
-  facts.push({ id: "spend.total", statement: `Spending in ${month} was CHF ${chf(spent)}.`, numbers: [chf(spent)] });
+  facts.push({ id: "spend.total", statement: `Spending in ${month} was CHF ${chf(spent)}.`, numbers: [chf(spent)], percents: [], counts: [] });
 
   const base = avg(total);
   if (have.length && base > 0) {
@@ -98,8 +107,10 @@ export function computeAggregates(rows: MonthCategory[], month: string): Aggrega
     const pct = percent(Math.abs(delta), base);
     facts.push({
       id: "spend.vs-baseline",
-      statement: `Spending was CHF ${chf(Math.abs(delta))} (${pct}%) ${delta >= 0 ? "above" : "below"} the average of the previous ${have.length} month(s), CHF ${chf(base)}.`,
-      numbers: [chf(Math.abs(delta)), String(pct), String(have.length), chf(base)],
+      statement: `Spending was CHF ${chf(Math.abs(delta))} (${pct}%) ${delta >= 0 ? "above" : "below"} the mean of the previous ${have.length} month(s) with spending, CHF ${chf(base)}.`,
+      numbers: [chf(Math.abs(delta)), chf(base)],
+      percents: [String(pct)],
+      counts: [String(have.length)],
     });
   }
 
@@ -110,7 +121,7 @@ export function computeAggregates(rows: MonthCategory[], month: string): Aggrega
     .slice(0, 3)
     .forEach(([cat, v], i) => {
       const share = percent(v, spent);
-      facts.push({ id: `category.top.${i + 1}`, statement: `${nameOf.get(cat) ?? cat} was CHF ${chf(v)}, ${share}% of spending.`, numbers: [chf(v), String(share), String(i + 1)] });
+      facts.push({ id: `category.top.${i + 1}`, statement: `${nameOf.get(cat) ?? cat} was CHF ${chf(v)}, ${share}% of spending.`, numbers: [chf(v)], percents: [String(share)], counts: [] });
     });
 
   if (have.length) {
@@ -124,8 +135,10 @@ export function computeAggregates(rows: MonthCategory[], month: string): Aggrega
         const pct = percent(Math.abs(d), x.b);
         facts.push({
           id: `category.change.${x.cat}`,
-          statement: `${nameOf.get(x.cat) ?? x.cat} was CHF ${chf(x.v)}, ${pct}% ${d > 0 ? "above" : "below"} its average of CHF ${chf(x.b)}.`,
-          numbers: [chf(x.v), String(pct), chf(x.b)],
+          statement: `${nameOf.get(x.cat) ?? x.cat} was CHF ${chf(x.v)}, ${pct}% ${d > 0 ? "above" : "below"} its mean of CHF ${chf(x.b)}.`,
+          numbers: [chf(x.v), chf(x.b)],
+          percents: [String(pct)],
+          counts: [],
         });
       });
   }
@@ -137,6 +150,8 @@ export function computeAggregates(rows: MonthCategory[], month: string): Aggrega
       id: "income.balance",
       statement: `Income was CHF ${chf(inc)}; ${kept >= 0 ? "kept" : "overspent"} CHF ${chf(Math.abs(kept))}.`,
       numbers: [chf(inc), chf(Math.abs(kept))],
+      percents: [],
+      counts: [],
     });
   }
   return { month, baselineMonths, facts };
@@ -147,24 +162,65 @@ export function citedNumbers(text: string): string[] {
   return (text.match(/\d[\d'’]*(?:\.\d+)?/g) ?? []).map((n) => n.replace(/['’]/g, ""));
 }
 
-/** Month tokens (`2026-04`) are context, not figures: they are ignored when checking. */
-const MONTH_TOKEN = /\b\d{4}-(?:0[1-9]|1[0-2])\b/g;
+/** Wording that carries a quantity or a comparison the numbers do not state: never accepted. */
+const QUANTITY_WORDS =
+  /\b(?:doubl\w*|twice|thrice|tripl\w*|half|halv\w*|quarter\w*|third|thirds|\w+fold|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|hundred|thousand|million)\b/i;
+
+/** Direction words by meaning. A word is accepted only when a referenced fact's statement says the same. */
+const DIRECTIONS: RegExp[] = [
+  /\b(?:above|over|more|higher|increas\w*|rose|risen|up|exceed\w*)\b/i,
+  /\b(?:below|under|less|lower|decreas\w*|fell|fallen|down|reduc\w*)\b/i,
+  /\b(?:kept|saved|saving|surplus)\b/i,
+  /\b(?:overspent|deficit)\b/i,
+];
+
+type Unit = "chf" | "percent" | "count" | "none";
 
 /**
- * True when every number in `text` appears in the evidence. A whole-franc figure written
- * without decimals ("CHF 120") matches "120.00". Month tokens are ignored. With no evidence
- * nothing is accepted. Pass only the facts the text references, so a number cannot be
- * cited against the wrong fact.
+ * True when every number in `text` appears in the evidence with the same unit and sign,
+ * and the text uses no quantity or direction wording the facts do not state.
+ * - A CHF amount is "CHF 120", "120 CHF" or has decimals; a whole-franc figure matches "120.00".
+ * - A percent needs `%`; a count needs "month(s)". A bare integer has no unit and is refused.
+ * - A signed number is refused (the facts carry magnitudes only). "1,234.50" is refused too.
+ * - Only the tokens of `months` (the aggregate's own month and baseline) are ignored; any other
+ *   date-like digits are checked as numbers.
+ * With no evidence nothing is accepted. Pass only the facts the text references, so a number
+ * cannot be cited against the wrong fact.
  */
-export function citesOnlyEvidence(text: string, facts: Fact[]): boolean {
-  const allowed = new Set<string>();
-  for (const f of facts)
+export function citesOnlyEvidence(text: string, facts: Fact[], months: string[] = []): boolean {
+  const chfs = new Set<string>();
+  const percents = new Set<string>();
+  const counts = new Set<string>();
+  for (const f of facts) {
     for (const n of f.numbers) {
-      allowed.add(n);
-      if (n.endsWith(".00")) allowed.add(n.slice(0, -3));
+      chfs.add(n);
+      if (n.endsWith(".00")) chfs.add(n.slice(0, -3));
     }
-  if (!allowed.size) return false;
-  return citedNumbers(text.replace(MONTH_TOKEN, " ")).every((n) => allowed.has(n));
+    for (const n of f.percents) percents.add(n);
+    for (const n of f.counts) counts.add(n);
+  }
+  if (!chfs.size && !percents.size && !counts.size) return false;
+
+  if (QUANTITY_WORDS.test(text)) return false;
+  const stated = facts.map((f) => f.statement).join(" ");
+  for (const d of DIRECTIONS) if (d.test(text) && !d.test(stated)) return false;
+
+  let rest = text;
+  for (const m of months.filter(isMonth)) rest = rest.replace(new RegExp(`(?<![\\w.-])${m}(?![\\w.-])`, "g"), " ");
+
+  for (const m of rest.matchAll(/(?<![\w.])([-−])?\s?(\d[\d'’]*(?:\.\d+)?)/g)) {
+    if (m[1]) return false;
+    const n = m[2]!.replace(/['’]/g, "");
+    const after = rest.slice(m.index! + m[0].length);
+    const before = rest.slice(0, m.index!);
+    let unit: Unit = "none";
+    if (/^\s*%/.test(after)) unit = "percent";
+    else if (/^\s*-?\s*months?\b/i.test(after)) unit = "count";
+    else if (/^\s*(?:CHF|Fr\.?|francs?)\b/i.test(after) || /(?:CHF|Fr\.?)\s*$/i.test(before) || n.includes(".")) unit = "chf";
+    const ok = unit === "chf" ? chfs.has(n) : unit === "percent" ? percents.has(n) : unit === "count" ? counts.has(n) : false;
+    if (!ok) return false;
+  }
+  return true;
 }
 
 export interface InsightCandidate {
@@ -173,14 +229,16 @@ export interface InsightCandidate {
   factIds: string[];
 }
 
-/** Keeps the insights that cite only numbers of the facts they reference; drops the rest. */
-export function acceptInsights(candidates: InsightCandidate[], facts: Fact[]): { kept: string[]; discarded: string[] } {
+/** Keeps the insights that cite only numbers of the facts they reference; drops the rest. `a.month` and its baseline months may appear as dates. */
+export function acceptInsights(candidates: InsightCandidate[], a: Aggregates): { kept: string[]; discarded: string[] } {
+  const facts = a.facts;
+  const months = [a.month, ...a.baselineMonths];
   const byId = new Map(facts.map((f) => [f.id, f]));
   const kept: string[] = [];
   const discarded: string[] = [];
   for (const c of candidates) {
     const refs = c.factIds.map((id) => byId.get(id));
-    const ok = refs.length > 0 && refs.every((f) => f !== undefined) && citesOnlyEvidence(c.text, refs as Fact[]);
+    const ok = refs.length > 0 && refs.every((f) => f !== undefined) && citesOnlyEvidence(c.text, refs as Fact[], months);
     (ok ? kept : discarded).push(c.text);
   }
   return { kept, discarded };

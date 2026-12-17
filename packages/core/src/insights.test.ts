@@ -35,7 +35,7 @@ test("empty month yields no facts", () => {
 });
 
 test("insights citing numbers outside the evidence are discarded", () => {
-  const { facts } = computeAggregates(rows, "2025-04");
+  const agg = computeAggregates(rows, "2025-04");
   const t = (text: string, ...factIds: string[]) => ({ text, factIds });
   const r = acceptInsights(
     [
@@ -45,16 +45,16 @@ test("insights citing numbers outside the evidence are discarded", () => {
       t("Spending rose 77%.", "spend.total"),
       t("Looks fine.", "spend.total"),
     ],
-    facts,
+    agg,
   );
   expect(r.kept).toEqual(["Spending was CHF 2'100 this month.", "Spending was CHF 2100.00, mostly Housing.", "Looks fine."]);
   expect(r.discarded.length).toBe(2);
-  expect(acceptInsights([t("Looks fine.", "spend.total")], []).kept).toEqual([]);
+  expect(acceptInsights([t("Looks fine.", "spend.total")], { ...agg, facts: [] }).kept).toEqual([]);
   expect(citedNumbers("CHF 1’234.50 and 3")).toEqual(["1234.50", "3"]);
 });
 
 test("a number cited against the wrong fact is discarded", () => {
-  const { facts } = computeAggregates(rows, "2025-04");
+  const agg = computeAggregates(rows, "2025-04");
   // 5000.00 is the income fact's number, not the spending total's.
   const r = acceptInsights(
     [
@@ -64,17 +64,152 @@ test("a number cited against the wrong fact is discarded", () => {
       { text: "Spending was CHF 2100.00.", factIds: [] },
       { text: "Spending was CHF 2100.00.", factIds: ["nope"] },
     ],
-    facts,
+    agg,
   );
   expect(r.kept).toEqual(["Income was CHF 5000.00.", "Spending was CHF 2100.00 against CHF 5000.00 income."]);
   expect(r.discarded.length).toBe(3);
 });
 
-test("month and year digits are not evidence", () => {
-  const { facts } = computeAggregates(rows, "2025-04");
-  const spend = facts.filter((f) => f.id === "spend.total");
+test("only the aggregate's own months are ignored as dates", () => {
+  const spend = computeAggregates(rows, "2025-04").facts.filter((f) => f.id === "spend.total");
+  const months = ["2025-04", "2025-03", "2025-02", "2025-01"];
   expect(spend[0]!.numbers).toEqual(["2100.00"]);
-  expect(citesOnlyEvidence("Spending in 2025-04 was CHF 2100.00.", spend)).toBe(true);
-  expect(citesOnlyEvidence("Spending in 2025 was CHF 2100.00.", spend)).toBe(false);
-  expect(citesOnlyEvidence("Spending was CHF 2100.00 in month 4.", spend)).toBe(false);
+  expect(citesOnlyEvidence("Spending in 2025-04 was CHF 2100.00.", spend, months)).toBe(true);
+  expect(citesOnlyEvidence("Spending in 2025-04 was CHF 2100.00.", spend)).toBe(false); // no months passed
+  expect(citesOnlyEvidence("Spending in 2024-04 was CHF 2100.00.", spend, months)).toBe(false);
+  expect(citesOnlyEvidence("Spending in 2025 was CHF 2100.00.", spend, months)).toBe(false);
+  expect(citesOnlyEvidence("Spending was CHF 2100.00 in month 4.", spend, months)).toBe(false);
+  expect(citesOnlyEvidence("Spending was CHF 9999-12.", spend, months)).toBe(false);
+  expect(citesOnlyEvidence("Spending was CHF 2100.00 in 9999-12.", spend, months)).toBe(false);
+});
+
+test("quantity words and wording the facts do not state are refused", () => {
+  const agg = computeAggregates(rows, "2025-04");
+  const ok = (text: string, id: string) => acceptInsights([{ text, factIds: [id] }], agg).kept.length === 1;
+  for (const w of ["Spending doubled.", "Rent tripled.", "You saved half your income.", "Spending was twice as high.", "A quarter of it was food.", "Spending grew tenfold."])
+    expect(ok(w, "spend.total")).toBe(false);
+  expect(ok("You saved half your income.", "income.balance")).toBe(false);
+  // direction must agree with the fact: income.balance says "kept", not "overspent"
+  expect(ok("Income was CHF 5000.00; kept CHF 2900.00.", "income.balance")).toBe(true);
+  expect(ok("Income was CHF 5000.00; overspent CHF 2900.00.", "income.balance")).toBe(false);
+  // spend.vs-baseline says "above"
+  const vs = acceptInsights([{ text: "Spending was CHF 2100.00, below the mean.", factIds: ["spend.total"] }], agg);
+  expect(vs.kept).toEqual([]);
+  const food = agg.facts.find((f) => f.id === "category.change.food")!;
+  expect(food.statement).toContain("above");
+  expect(ok("Food was CHF 600.00, 50% above its mean of CHF 400.00.", "category.change.food")).toBe(true);
+  expect(ok("Food was CHF 600.00, 50% below its mean of CHF 400.00.", "category.change.food")).toBe(false);
+  expect(ok("Food was CHF 600.00, 50% more than usual.", "category.change.food")).toBe(true);
+  expect(ok("Food was CHF 600.00, 50% less than usual.", "category.change.food")).toBe(false);
+});
+
+test("units, signs and ranks: only the evidence's own unit and sign pass", () => {
+  const agg = computeAggregates(rows, "2025-04");
+  const ok = (text: string, id: string) => acceptInsights([{ text, factIds: [id] }], agg).kept.length === 1;
+  const top = agg.facts.find((f) => f.id === "category.top.1")!;
+  expect(top.numbers).toEqual(["1500.00"]);
+  expect(top.percents).toEqual(["71"]);
+  expect(ok("Housing was CHF 1500, 71% of spending.", "category.top.1")).toBe(true);
+  expect(ok("Housing was CHF 1500, 71 of spending.", "category.top.1")).toBe(false); // percent without %
+  expect(ok("Housing was CHF 71.", "category.top.1")).toBe(false); // percent used as francs
+  expect(ok("Housing was 71% and CHF 1500, number 1.", "category.top.1")).toBe(false); // rank is not evidence
+  expect(ok("Housing was 1 CHF 1500.", "category.top.1")).toBe(false);
+  expect(ok("Food was 1 CHF 200.", "spend.total")).toBe(false);
+  expect(ok("Spending was CHF 2100, -71%.", "category.top.1")).toBe(false);
+  expect(ok("Spending was CHF -2100.00.", "spend.total")).toBe(false);
+  expect(ok("Spending was −2100.00.", "spend.total")).toBe(false);
+  // counts need "month(s)"
+  expect(agg.facts.find((f) => f.id === "spend.vs-baseline")!.counts).toEqual(["3"]);
+  expect(ok("Spending was CHF 1100.00 above the mean of the previous 3 months.", "spend.vs-baseline")).toBe(false); // wrong amount
+  expect(ok("Spending was 3 above the mean.", "spend.vs-baseline")).toBe(false);
+});
+
+test("comma thousands are discarded, apostrophes are accepted", () => {
+  const agg = computeAggregates([{ month: "2025-04", category: "housing.rent", amount: -123450 }], "2025-04");
+  const ok = (text: string) => acceptInsights([{ text, factIds: ["spend.total"] }], agg).kept.length === 1;
+  expect(ok("Spending was CHF 1'234.50.")).toBe(true);
+  expect(ok("Spending was CHF 1234.50.")).toBe(true);
+  expect(ok("Spending was CHF 1,234.50.")).toBe(false);
+});
+
+test("baseline and January rollover", () => {
+  const a = computeAggregates([{ month: "2025-01", category: "food.groceries", amount: -10000 }], "2025-01");
+  expect(a.baselineMonths).toEqual(["2024-12", "2024-11", "2024-10"]);
+  expect(computeAggregates([], "2025-03").baselineMonths).toEqual(["2025-02", "2025-01", "2024-12"]);
+  const b = computeAggregates(
+    [
+      { month: "2024-12", category: "food.groceries", amount: -20000 },
+      { month: "2024-10", category: "food.groceries", amount: -30000 },
+      { month: "2025-01", category: "food.groceries", amount: -10000 },
+    ],
+    "2025-01",
+  );
+  const vs = b.facts.find((f) => f.id === "spend.vs-baseline")!;
+  expect(vs.counts).toEqual(["2"]); // November had no bookings: left out, not counted as zero
+  expect(vs.numbers).toEqual(["150.00", "250.00"]);
+  expect(vs.statement).toContain("below the mean of the previous 2 month(s) with spending");
+});
+
+test("spending below the baseline", () => {
+  const a = computeAggregates(
+    [
+      { month: "2025-03", category: "food.groceries", amount: -50000 },
+      { month: "2025-04", category: "food.groceries", amount: -30000 },
+    ],
+    "2025-04",
+  );
+  const vs = a.facts.find((f) => f.id === "spend.vs-baseline")!;
+  expect(vs.statement).toBe("Spending was CHF 200.00 (40%) below the mean of the previous 1 month(s) with spending, CHF 500.00.");
+  expect(a.facts.find((f) => f.id === "category.change.food")!.statement).toContain("40% below");
+});
+
+test("income.balance overspent branch", () => {
+  const a = computeAggregates(
+    [
+      { month: "2025-04", category: "income.salary", amount: 300000 },
+      { month: "2025-04", category: "housing.rent", amount: -350000 },
+    ],
+    "2025-04",
+  );
+  const f = a.facts.find((x) => x.id === "income.balance")!;
+  expect(f.statement).toBe("Income was CHF 3000.00; overspent CHF 500.00.");
+  expect(f.numbers).toEqual(["3000.00", "500.00"]);
+});
+
+test("category mover threshold is CHF 50", () => {
+  const at = (delta: number) =>
+    computeAggregates(
+      [
+        { month: "2025-03", category: "food.groceries", amount: -20000 },
+        { month: "2025-04", category: "food.groceries", amount: -(20000 + delta) },
+      ],
+      "2025-04",
+    ).facts.some((f) => f.id === "category.change.food");
+  expect(at(4999)).toBe(false);
+  expect(at(5000)).toBe(true);
+});
+
+test("a refund-only baseline month counts as a month and lowers the mean", () => {
+  const a = computeAggregates(
+    [
+      { month: "2025-03", category: "food.groceries", amount: 5000 }, // net refund
+      { month: "2025-02", category: "food.groceries", amount: -45000 },
+      { month: "2025-04", category: "food.groceries", amount: -30000 },
+    ],
+    "2025-04",
+  );
+  const vs = a.facts.find((f) => f.id === "spend.vs-baseline")!;
+  expect(vs.counts).toEqual(["2"]);
+  expect(vs.numbers).toEqual(["100.00", "200.00"]); // (-50 + 450) / 2 = 200 mean; 300 spent is 100 above
+});
+
+test("unknown categories are skipped, not counted as expenses", () => {
+  const a = computeAggregates(
+    [
+      { month: "2025-04", category: "made.up", amount: -99900 },
+      { month: "2025-04", category: "food.groceries", amount: -10000 },
+    ],
+    "2025-04",
+  );
+  expect(a.facts.find((f) => f.id === "spend.total")!.numbers).toEqual(["100.00"]);
 });
