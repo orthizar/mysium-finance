@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  childEnv,
   extractDocument,
   hasTextLayer,
   imageSize,
@@ -313,6 +314,23 @@ describe("limits and failures", () => {
   test("a page without a usable size fails with a note instead of a guessed dpi", async () => {
     const engine = new TesseractEngine("eng", true);
     await expect(engine.rasterisePage(new Uint8Array(1), 1, { width: 0, height: Number.NaN }, Date.now() + 1000)).rejects.toThrow("no usable size");
+  });
+
+  test("a subprocess does not inherit the worker's secrets", async () => {
+    const before = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = "postgres://finance:synthetic@db/finance";
+    process.env.FINANCE_INTERNAL_TOKEN = "synthetic-token";
+    try {
+      const { out } = await run(["env"]);
+      expect(out).not.toContain("DATABASE_URL");
+      expect(out).not.toContain("synthetic");
+      expect(out).toContain("OMP_THREAD_LIMIT=1");
+      expect(Object.keys(childEnv({ PATH: "/bin", DATABASE_URL: "x", HOME: "/root", TESSDATA_PREFIX: "/t" })).sort()).toEqual(["OMP_THREAD_LIMIT", "PATH", "TESSDATA_PREFIX"]);
+    } finally {
+      if (before === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = before;
+      delete process.env.FINANCE_INTERNAL_TOKEN;
+    }
   });
 
   test("a hung subprocess is killed at the timeout", async () => {

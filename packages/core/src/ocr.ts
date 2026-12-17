@@ -192,10 +192,20 @@ export function refuseImage(bytes: Uint8Array, mime: string): string | undefined
   return undefined;
 }
 
+/**
+ * The environment of an OCR subprocess. It is built from scratch, never copied from the worker,
+ * so DATABASE_URL, tokens and other secrets do not reach a decoder that parses untrusted files.
+ * OMP_THREAD_LIMIT=1: Tesseract uses one thread per process, so a scan cannot saturate the host.
+ */
+export function childEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
+  const out: Record<string, string> = { PATH: env.PATH || "/usr/local/bin:/usr/bin:/bin", OMP_THREAD_LIMIT: "1" };
+  if (env.TESSDATA_PREFIX) out.TESSDATA_PREFIX = env.TESSDATA_PREFIX;
+  return out;
+}
+
 /** Run a subprocess; it is killed (SIGKILL) and the call rejects when it exceeds `timeoutMs`. */
 export async function run(cmd: string[], timeoutMs = OCR_TIMEOUT_MS): Promise<{ code: number; out: string; err: string }> {
-  // OMP_THREAD_LIMIT=1: Tesseract uses one thread per process, so a scan cannot saturate the host.
-  const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { ...process.env, OMP_THREAD_LIMIT: "1" } });
+  const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: childEnv() });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
