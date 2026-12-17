@@ -7,10 +7,22 @@ import { check, type Check, type ParsedStatement, type ParsedTxn } from "./commo
 export interface CsvMapping {
   /** Mapping name, for example the bank and export type. */
   name: string;
-  /** Account label stored on the statement. */
+  /**
+   * Account label stored on the statement. One mapping serves one account:
+   * the label comes from the mapping, not from the file. Set `accountAnchor`
+   * so the file itself confirms it (an export of another account then fails).
+   */
   account: string;
+  /** Cell outside the booking rows holding the account label (compared without whitespace). */
+  accountAnchor?: { line: number; column: number };
+  /** Currency of the export. Only CHF until multi-currency exists. Default "CHF". */
+  currency?: "CHF";
   delimiter?: string; // default ","
-  /** Lines to skip before the header row. */
+  /**
+   * Records to skip before the header row. A record is one CSV record: a
+   * quoted field holding a newline stays one record, a blank line counts as
+   * one record. Trailing blank lines at the end of the file are ignored.
+   */
   skipLines?: number; // default 0
   /** Columns by header name (header: true) or zero-based index (header: false). */
   header?: boolean; // default true
@@ -38,9 +50,11 @@ export interface CsvMapping {
   sign: "signed" | "inverted" | "unsigned";
   /**
    * Independent anchors: the statement's own opening and closing balance,
-   * read from a cell outside the booking rows. `line` counts raw lines from
-   * the top (0-based) or, when negative, from the bottom (-1 is the last
-   * line). Lines read from the bottom are not bookings: set `footerLines`.
+   * read from a cell outside the booking rows. `line` counts CSV records
+   * (see `skipLines`) from the top (0-based) or, when negative, from the bottom
+   * (-1 is the last record). An anchor must lie in the skipped records
+   * (0 <= line < skipLines) or in the footer (line < 0 and -line <= footerLines);
+   * an anchor on a booking row would let a cut-off file reconcile.
    * Both are required: with one anchor, a file cut at the other end would still reconcile.
    */
   openingBalance: { line: number; column: number };
@@ -51,7 +65,11 @@ export interface CsvMapping {
   order: "oldest-first" | "newest-first";
 }
 
-/** RFC 4180 CSV: quoted fields, doubled quotes, newlines inside quotes. */
+/**
+ * RFC 4180 CSV: quoted fields, doubled quotes, newlines inside quotes. One entry
+ * per record, blank lines included (so record numbers match the file), except
+ * that trailing blank records are dropped.
+ */
 export function parseCsvRows(src: string, delimiter = ","): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -61,7 +79,7 @@ export function parseCsvRows(src: string, delimiter = ","): string[][] {
   const endRow = () => {
     row.push(field);
     field = "";
-    if (row.some((f) => f.trim() !== "")) rows.push(row);
+    rows.push(row);
     row = [];
   };
   for (let i = 0; i < s.length; i++) {
@@ -82,8 +100,11 @@ export function parseCsvRows(src: string, delimiter = ","): string[][] {
     } else field += c;
   }
   endRow();
+  while (rows.length && isBlank(rows.at(-1)!)) rows.pop();
   return rows;
 }
+
+const isBlank = (r: string[]) => r.every((f) => f.trim() === "");
 
 /** An amount with exactly two decimals in the mapping's number format, as Rappen. */
 export function csvRappen(s: string, fmt: CsvMapping["number"]): number | undefined {
@@ -124,26 +145,50 @@ export function csvDate(s: string, format: string): string | undefined {
   return !Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === iso ? iso : undefined;
 }
 
-export function validateMapping(m: CsvMapping): string | undefined {
+const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
+const isCol = (v: unknown) => (typeof v === "string" && v !== "") || (isInt(v) && v >= 0);
+const isCell = (v: unknown) => {
+  const a = v as { line?: unknown; column?: unknown } | null;
+  return !!a && typeof a === "object" && isInt(a.line) && isInt(a.column) && a.column >= 0;
+};
+
+/** Runtime check of a mapping, which usually comes from a JSON file. Returns the first problem. */
+export function validateMapping(input: unknown): string | undefined {
+  const m = input as Partial<CsvMapping> | null;
+  if (!m || typeof m !== "object") return "mapping must be an object";
+  if (typeof m.name !== "string" || typeof m.account !== "string") return "name and account must be strings";
   const c = m.columns;
-  if (!c || c.date === undefined || c.balance === undefined) return "date and balance columns are required";
-  if (!c.text?.length) return "at least one text column is required";
+  if (!c || typeof c !== "object") return "columns are required";
+  if (!isCol(c.date) || !isCol(c.balance)) return "date and balance columns are required (header name or non-negative index)";
+  if (!Array.isArray(c.text) || !c.text.length || !c.text.every(isCol)) return "text must be a non-empty array of header names or indexes";
+  for (const k of ["valueDate", "amount", "debit", "credit"] as const) if (c[k] !== undefined && !isCol(c[k])) return `${k} must be a header name or non-negative index`;
   if (m.sign === "unsigned") {
     if (c.debit === undefined || c.credit === undefined) return "unsigned needs debit and credit columns";
   } else if (m.sign === "signed" || m.sign === "inverted") {
     if (c.amount === undefined) return "signed and inverted need an amount column";
   } else return "sign must be signed, inverted or unsigned";
-  if (!/YY/.test(m.dateFormat) || !m.dateFormat.includes("MM") || !m.dateFormat.includes("DD")) return "dateFormat needs DD, MM and YYYY or YY";
+  if (typeof m.dateFormat !== "string" || !/YY/.test(m.dateFormat) || !m.dateFormat.includes("MM") || !m.dateFormat.includes("DD")) return "dateFormat needs DD, MM and YYYY or YY";
   if (m.order !== "oldest-first" && m.order !== "newest-first") return "order must be oldest-first or newest-first";
-  if (!m.openingBalance || !m.closingBalance) return "openingBalance and closingBalance are both required: one anchor only catches truncation on its own side";
-  if (m.closingBalance && m.closingBalance.line >= 0 && !m.footerLines) return "a closingBalance read from the top must be outside the rows; use a negative line and footerLines";
-  if (!m.number || !m.number.decimal) return "number.decimal is required";
+  if (m.delimiter !== undefined && (typeof m.delimiter !== "string" || m.delimiter.length !== 1 || /["\r\n]/.test(m.delimiter))) return "delimiter must be one character, not a quote or a line break";
+  if (m.header !== undefined && typeof m.header !== "boolean") return "header must be a boolean";
+  for (const k of ["skipLines", "footerLines"] as const) if (m[k] !== undefined && !(isInt(m[k]) && m[k]! >= 0)) return `${k} must be a non-negative integer`;
+  const n = m.number;
+  if (!n || typeof n !== "object" || typeof n.decimal !== "string" || n.decimal.length !== 1) return "number.decimal must be one character";
+  if (n.thousands !== undefined && typeof n.thousands !== "string") return "number.thousands must be a string";
+  if (m.currency !== undefined && m.currency !== "CHF") return "only CHF is supported until multi-currency exists";
+  if (!isCell(m.openingBalance) || !isCell(m.closingBalance)) return "openingBalance and closingBalance are both required ({line, column} integers): one anchor only catches truncation on its own side";
+  if (m.accountAnchor !== undefined && !isCell(m.accountAnchor)) return "accountAnchor must be {line, column} integers";
+  const skip = m.skipLines ?? 0;
+  const footer = m.footerLines ?? 0;
+  const outside = (a: { line: number }) => (a.line >= 0 ? a.line < skip : -a.line <= footer);
+  for (const [k, a] of [["openingBalance", m.openingBalance], ["closingBalance", m.closingBalance], ["accountAnchor", m.accountAnchor]] as const)
+    if (a && !outside(a)) return `${k} must lie outside the booking rows: 0 <= line < skipLines, or a negative line within footerLines`;
   return undefined;
 }
 
-const fail = (name: string, account: string): ParsedStatement => ({
+const fail = (name: string, account: unknown): ParsedStatement => ({
   kind: "account",
-  account,
+  account: typeof account === "string" ? account : "",
   opening: 0,
   closing: 0,
   txns: [],
@@ -157,17 +202,27 @@ const fail = (name: string, account: string): ParsedStatement => ({
  * closing balance must follow from the opening balance and the bookings. An
  * unreadable row fails the statement; nothing is guessed. The opening balance
  * is derived from the first row, so that check alone is circular: the
- * statement's own opening and/or closing balance (mapping anchors) must match
- * it, which catches a file with first or last rows cut off.
+ * statement's own opening and closing balance (mapping anchors, outside the
+ * booking rows) must match it, which catches a file with first or last rows
+ * cut off. Any exception while parsing fails the gate instead of escaping.
  */
 export function parseCsv(src: string, mapping: CsvMapping): ParsedStatement {
+  try {
+    return parseCsvUnsafe(src, mapping);
+  } catch (e) {
+    return fail(`parsed without error: ${e instanceof Error ? e.message : String(e)}`, mapping?.account);
+  }
+}
+
+function parseCsvUnsafe(src: string, mapping: CsvMapping): ParsedStatement {
   const bad = validateMapping(mapping);
-  if (bad) return fail(`valid mapping: ${bad}`, mapping.account);
+  if (bad) return fail(`valid mapping: ${bad}`, mapping?.account);
+  const currency = "CHF" as const; // validateMapping rejects anything else
 
   const all = parseCsvRows(src, mapping.delimiter ?? ",");
-  const anchorCell = (a: { line: number; column: number } | undefined): string | undefined =>
-    a ? all[a.line < 0 ? all.length + a.line : a.line]?.[a.column] : undefined;
-  const anchor = (a: { line: number; column: number } | undefined) => {
+  const anchorCell = (a: { line: number; column: number }): string | undefined =>
+    all[a.line < 0 ? all.length + a.line : a.line]?.[a.column];
+  const anchor = (a: { line: number; column: number }) => {
     const t = anchorCell(a);
     return t === undefined ? undefined : csvRappen(t, mapping.number);
   };
@@ -198,6 +253,7 @@ export function parseCsv(src: string, mapping: CsvMapping): ParsedStatement {
   const parsed: Row[] = [];
   let unreadable = 0;
   for (const r of rows) {
+    if (isBlank(r)) continue; // a blank line between bookings is not a booking
     const date = csvDate(cell(r, idx.date), mapping.dateFormat);
     const vd = cell(r, idx.valueDate);
     const valueDate = vd ? csvDate(vd, mapping.dateFormat) : undefined;
@@ -206,11 +262,14 @@ export function parseCsv(src: string, mapping: CsvMapping): ParsedStatement {
     if (mapping.sign === "unsigned") {
       const d = cell(r, idx.debit);
       const k = cell(r, idx.credit);
-      // Exactly one of the two columns holds the amount.
-      if (!!d !== !!k) {
-        const v = money(d || k);
-        if (v !== undefined && v >= 0) amount = d ? -v : v;
-      }
+      const dv = d ? money(d) : undefined;
+      const kv = k ? money(k) : undefined;
+      // Exactly one of the two columns holds the amount; a 0.00 in the other counts as empty.
+      if (d && k) {
+        if (dv !== undefined && kv !== undefined && dv >= 0 && kv >= 0 && (dv === 0 || kv === 0)) amount = kv - dv;
+      } else if (d) {
+        if (dv !== undefined && dv >= 0) amount = -dv;
+      } else if (kv !== undefined && kv >= 0) amount = kv;
     } else {
       const a = money(cell(r, idx.amount));
       if (a !== undefined) amount = mapping.sign === "inverted" ? -a : a;
@@ -220,22 +279,29 @@ export function parseCsv(src: string, mapping: CsvMapping): ParsedStatement {
       continue;
     }
     const text = idx.text.map((i) => cell(r, i)).filter(Boolean).join(" ").replace(/\s+/g, " ");
-    parsed.push({ txn: { date, ...(valueDate ? { valueDate } : {}), amount, currency: "CHF", text, details: [], boxes: [] }, balance });
+    parsed.push({ txn: { date, ...(valueDate ? { valueDate } : {}), amount, currency, text, details: [], boxes: [] }, balance });
   }
 
   const chrono = mapping.order === "newest-first" ? parsed.reverse() : parsed;
-  const checks: Check[] = [check("all rows readable", 0, unreadable), check("has bookings", 1, chrono.length ? 1 : 0)];
+  const checks: Check[] = [check("all rows readable", 0, unreadable)];
   let chainBreaks = 0;
   for (let i = 1; i < chrono.length; i++) if (chrono[i - 1]!.balance + chrono[i]!.txn.amount !== chrono[i]!.balance) chainBreaks++;
   checks.push(check("each balance = previous balance + amount", 0, chainBreaks));
 
-  const opening = chrono.length ? chrono[0]!.balance - chrono[0]!.txn.amount : 0;
-  const closing = chrono.at(-1)?.balance ?? 0;
+  // With no bookings the statement's own balances must agree with each other.
+  const opening = chrono.length ? chrono[0]!.balance - chrono[0]!.txn.amount : (expectedOpening ?? 0);
+  const closing = chrono.length ? chrono.at(-1)!.balance : (expectedClosing ?? 0);
   checks.push(check("opening + bookings = closing", closing, opening + chrono.reduce((a, r) => a + r.txn.amount, 0)));
   // The balance column alone cannot detect cut-off rows: the opening is derived
-  // from the first row. The statement's own opening/closing must agree.
-  if (mapping.openingBalance) checks.push(check("opening balance matches the statement's", expectedOpening ?? Number.NaN, opening));
-  if (mapping.closingBalance) checks.push(check("closing balance matches the statement's", expectedClosing ?? Number.NaN, closing));
+  // from the first row. The statement's own opening and closing must agree.
+  checks.push(check("opening balance readable", 1, expectedOpening === undefined ? 0 : 1));
+  checks.push(check("closing balance readable", 1, expectedClosing === undefined ? 0 : 1));
+  if (expectedOpening !== undefined) checks.push(check("opening balance matches the statement's", expectedOpening, opening));
+  if (expectedClosing !== undefined) checks.push(check("closing balance matches the statement's", expectedClosing, closing));
+  if (mapping.accountAnchor) {
+    const norm = (t: string | undefined) => (t ?? "").replace(/\s+/g, "");
+    checks.push(check("account matches the file's", 1, norm(anchorCell(mapping.accountAnchor)) === norm(mapping.account) && norm(mapping.account) !== "" ? 1 : 0));
+  }
   const dates = chrono.map((r) => r.txn.date).sort();
   return {
     kind: "account",

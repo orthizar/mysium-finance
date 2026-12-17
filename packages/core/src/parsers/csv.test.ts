@@ -3,8 +3,10 @@ import example from "../../mappings/example-bank.csv.json";
 import { csvDate, csvRappen, parseCsv, type CsvMapping } from "./csv";
 
 const mapping = example as CsvMapping;
+/** Names of the checks that failed. */
+const failed = (s: { checks: { name: string; ok: boolean }[] }) => s.checks.filter((c) => !c.ok).map((c) => c.name);
 const csv = (rows: string[], opening = "1'012.30", closing = "3'454.50") =>
-  [`Opening balance;${opening}`, "Booking date;Value date;Description;Details;Debit;Credit;Balance", ...rows, `Closing balance;${closing}`].join("\n");
+  [`Opening balance;${opening};CH00 0000 0000 0000 0000 0`, "Booking date;Value date;Description;Details;Debit;Credit;Balance", ...rows, `Closing balance;${closing}`].join("\n");
 
 // Synthetic data only. Newest first; opening balance 1'012.30 before the groceries.
 const good = csv([
@@ -31,28 +33,126 @@ test("a wrong balance fails the gate", () => {
     mapping,
   );
   expect(s.reconciled).toBe(false);
+  expect(failed(s)).toContain("each balance = previous balance + amount");
+  expect(failed(s)).not.toContain("all rows readable");
 });
 
 test("a file with the first or last rows cut off fails the gate", () => {
-  const lines = good.split("\n");
-  const rows = lines.slice(2, 5);
-  expect(parseCsv(csv(rows.slice(1)), mapping).reconciled).toBe(false); // newest row cut
-  expect(parseCsv(csv(rows.slice(0, 2)), mapping).reconciled).toBe(false); // oldest row cut
+  const rows = good.split("\n").slice(2, 5);
+  // Newest row cut: the chain still holds, only the statement's closing balance disagrees.
+  const newestCut = parseCsv(csv(rows.slice(1)), mapping);
+  expect(failed(newestCut)).toEqual(["closing balance matches the statement's"]);
+  // Oldest row cut: only the statement's opening balance disagrees.
+  const oldestCut = parseCsv(csv(rows.slice(0, 2)), mapping);
+  expect(failed(oldestCut)).toEqual(["opening balance matches the statement's"]);
+});
+
+test("anchors on booking rows are rejected, so truncation cannot hide", () => {
+  const base: CsvMapping = {
+    name: "t",
+    account: "x",
+    columns: { date: 0, text: [1], amount: 2, balance: 3 },
+    header: false,
+    dateFormat: "YYYY-MM-DD",
+    number: { decimal: "." },
+    sign: "signed",
+    order: "oldest-first",
+    openingBalance: { line: 0, column: 3 },
+    closingBalance: { line: -1, column: 3 },
+  };
+  // Closing anchor on the last booking row with footerLines 0: dropping the newest row still "reconciles" without the rule.
+  const cut = "2025-01-02,Coffee,-4.50,95.50";
+  const closing = parseCsv(cut, { ...base, skipLines: 1 });
+  expect(closing.reconciled).toBe(false);
+  expect(failed(closing)[0]).toMatch(/^valid mapping: closingBalance must lie outside the booking rows/);
+  const opening = parseCsv(cut, { ...base, closingBalance: { line: -1, column: 1 }, footerLines: 1 });
+  expect(failed(opening)[0]).toMatch(/^valid mapping: openingBalance must lie outside the booking rows/);
+  // Footer anchor deeper than footerLines is a booking row too.
+  expect(failed(parseCsv(cut, { ...base, openingBalance: { line: 0, column: 1 }, skipLines: 1, closingBalance: { line: -2, column: 1 }, footerLines: 1 }))[0]).toMatch(/closingBalance must lie outside/);
 });
 
 test("a mapping without both anchors does not reconcile", () => {
   const { openingBalance: _o, closingBalance: _c, ...rest } = mapping;
-  expect(parseCsv(good, rest as CsvMapping).reconciled).toBe(false);
-  expect(parseCsv(good, { ...rest, openingBalance: mapping.openingBalance } as CsvMapping).reconciled).toBe(false);
-  expect(parseCsv(good, { ...rest, closingBalance: mapping.closingBalance, footerLines: 1 } as CsvMapping).reconciled).toBe(false);
+  for (const m of [rest, { ...rest, openingBalance: mapping.openingBalance }, { ...rest, closingBalance: mapping.closingBalance }]) {
+    const s = parseCsv(good, m as CsvMapping);
+    expect(s.reconciled).toBe(false);
+    expect(failed(s)[0]).toMatch(/^valid mapping: openingBalance and closingBalance are both required/);
+  }
+});
+
+test("a malformed JSON mapping fails the gate instead of throwing", () => {
+  const bads: unknown[] = [
+    { ...mapping, columns: { ...mapping.columns, text: "Description" } },
+    { ...mapping, columns: { ...mapping.columns, date: {} } },
+    { ...mapping, delimiter: '"' },
+    { ...mapping, delimiter: ";;" },
+    { ...mapping, skipLines: 1.5 },
+    { ...mapping, openingBalance: { line: "0", column: 1 } },
+    { ...mapping, number: { decimal: 5 } },
+    { ...mapping, account: 7 },
+    null,
+  ];
+  for (const m of bads) {
+    const s = parseCsv(good, m as CsvMapping);
+    expect(s.reconciled).toBe(false);
+    expect(failed(s)[0]).toMatch(/^valid mapping:/);
+  }
+});
+
+test("a non-CHF mapping is rejected", () => {
+  const s = parseCsv(good, { ...mapping, currency: "EUR" as never });
+  expect(failed(s)[0]).toMatch(/only CHF/);
+  expect(parseCsv(good, mapping).txns.every((t) => t.currency === "CHF")).toBe(true);
+});
+
+test("the account anchor must match the file", () => {
+  const s = parseCsv(good, { ...mapping, account: "CH11 1111 1111 1111 1111 1" });
+  expect(failed(s)).toEqual(["account matches the file's"]);
+});
+
+test("blank lines: ignored between bookings, counted as records for anchors", () => {
+  const lines = good.split("\n");
+  const withBlank = [...lines.slice(0, 3), "", ...lines.slice(3)].join("\n");
+  expect(parseCsv(withBlank, mapping).reconciled).toBe(true);
+  // A blank line at the top is a record: it shifts every position, so the header is no longer where the mapping says.
+  const shifted = parseCsv("\n" + good, mapping);
+  expect(shifted.reconciled).toBe(false);
+  expect(failed(shifted)).toEqual(["all mapped columns found in the header"]);
+  // A quoted newline is one record.
+  const quoted = good.replace("Dinner; MUSTER ANNA", "Dinner;\nMUSTER ANNA");
+  expect(parseCsv(quoted, mapping).reconciled).toBe(true);
+});
+
+test("a 0.00 in the unused debit or credit column counts as empty", () => {
+  const s = parseCsv(
+    csv([`15.03.2025;15.03.2025;Salary;Muster AG;0.00;2'500.00;3'500.00`, `02.03.2025;03.03.2025;Groceries;Coop;12.30;0.00;1'000.00`], "1'012.30", "3'500.00"),
+    mapping,
+  );
+  expect(failed(s)).toEqual([]);
+  expect(s.txns.map((t) => t.amount)).toEqual([-1230, 250000]);
+});
+
+test("no bookings: reconciles only when opening equals closing", () => {
+  expect(parseCsv(csv([], "10.00", "10.00"), mapping).reconciled).toBe(true);
+  const s = parseCsv(csv([], "10.00", "11.00"), mapping);
+  expect(failed(s)).toEqual(["opening + bookings = closing"]);
+});
+
+test("an unreadable anchor fails with numeric checks", () => {
+  const s = parseCsv(csv(good.split("\n").slice(2, 5), "n/a"), mapping);
+  expect(failed(s)).toEqual(["opening balance readable"]);
+  expect(s.checks.every((c) => Number.isFinite(c.expected) && Number.isFinite(c.actual))).toBe(true);
+  expect(JSON.parse(JSON.stringify(s.checks))).toEqual(s.checks);
 });
 
 test("an unreadable row fails the gate", () => {
-  expect(parseCsv(csv([`15.03.2025;;Salary;;;abc;3'500.00`]), mapping).reconciled).toBe(false);
+  const s = parseCsv(csv([`15.03.2025;;Salary;;;abc;3'500.00`]), mapping);
+  expect(failed(s)).toContain("all rows readable");
 });
 
 test("a row with both debit and credit fails the gate", () => {
-  expect(parseCsv(csv([`15.03.2025;;Salary;;1.00;2.00;3.00`]), mapping).reconciled).toBe(false);
+  const s = parseCsv(csv([`15.03.2025;;Salary;;1.00;2.00;3.00`]), mapping);
+  expect(failed(s)).toContain("all rows readable");
 });
 
 test("inverted sign, comma decimals, no header, oldest first", () => {
@@ -77,8 +177,8 @@ test("inverted sign, comma decimals, no header, oldest first", () => {
 });
 
 test("an invalid mapping or a missing column does not parse", () => {
-  expect(parseCsv(good, { ...mapping, order: "x" as never }).reconciled).toBe(false);
-  expect(parseCsv("Foo;Bar\n1;2", mapping).reconciled).toBe(false);
+  expect(failed(parseCsv(good, { ...mapping, order: "x" as never }))[0]).toMatch(/^valid mapping: order/);
+  expect(failed(parseCsv("Foo;Bar\n1;2", mapping))).toEqual(["all mapped columns found in the header"]);
 });
 
 test("helpers", () => {
