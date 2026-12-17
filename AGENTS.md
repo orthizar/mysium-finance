@@ -33,7 +33,8 @@ without checking them, so a passing run proves nothing about types.
   card bills rounded to 5 Rappen).
 - **Never double count.** A document that confirms a booking already on a statement is
   evidence, not a new booking.
-- **Bump `PARSER_VERSION`** (`packages/core/src/parsers/index.ts`) with any parser change.
+- **Never edit `PARSER_VERSION` by hand.** It is a hash of the parser sources
+  (`packages/core/src/parsers/version.ts`); a parser change updates it by itself.
 - **Migrations are append-only**: add `packages/core/src/db/migrations/NNN_name.sql`, never
   edit an applied one. They run at startup under an advisory lock.
 - **Never commit real financial documents or personal data**, not even in test fixtures. Use

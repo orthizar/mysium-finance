@@ -9,14 +9,14 @@ interface Detail {
   file: { id: string; name: string; kind: string; mime: string };
   parse: {
     status: "ok" | "review" | "failed";
-    parser_version: number;
+    parser_version: string;
     checks: { name: string; expected: number; actual: number; ok: boolean }[];
     pages: { width: number; height: number }[];
     summary: { opening?: number; closing?: number; count?: number; proof?: boolean };
     error: string | null;
   } | null;
   transactions: ReviewTxn[];
-  parserVersion: number;
+  parserVersion: string;
 }
 
 export const metadata = { title: "Document" };
@@ -35,7 +35,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
       </div>
       <p className="break-all text-xs text-muted-foreground">
         {d.file.name}
-        {p && ` · parser v${p.parser_version}${p.parser_version < d.parserVersion ? " (outdated)" : ""}`}
+        {p && ` · parser ${p.parser_version}${p.parser_version !== d.parserVersion ? " (outdated)" : ""}`}
       </p>
       {p?.error && <p className="rounded-lg bg-warning/15 p-3 text-sm">{p.error}</p>}
       {p && p.checks.length > 0 && (

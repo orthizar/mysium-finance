@@ -13,8 +13,8 @@
    is marked *Needs review* and creates no bookings.
 4. **`categorise` job**: labels every booking a person has not labelled, in layers (below).
 5. Re-parsing a file replaces its statement and bookings in one transaction, so it is
-   idempotent. Bump `PARSER_VERSION` with any parser change; older parses then show as
-   outdated.
+   idempotent. `PARSER_VERSION` is a hash of the parser sources, so any parser change makes older
+   parses show as outdated without a manual bump.
 
 Documents that only confirm money already shown on a statement (single-booking
 confirmations, fund trade confirmations, interest closings) are kept as **evidence** and

@@ -5,13 +5,11 @@ import { parseDep } from "./dep";
 import { parseKk } from "./kk";
 import { parseRep } from "./rep";
 import { parseKkInterest, parseTax } from "./tax";
+import { parserVersion } from "./version";
 
 export * from "./common";
-/**
- * 2: fund, interest and payment-confirmation documents; overprinted glyphs merged.
- * 3: amounts of a million or more keep all their digit groups.
- */
-export const PARSER_VERSION = 3;
+/** Derived from the parser sources, never bumped by hand (see version.ts). */
+export const PARSER_VERSION = parserVersion();
 
 export type DocKind = "rep" | "kk" | "dep" | "tax" | "kk_interest" | "cre" | "unknown";
 

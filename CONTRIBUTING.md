@@ -9,7 +9,7 @@ it is also the one that needs the most care.
    words.
 2. Write `packages/core/src/parsers/<bank>.ts` returning a `ParsedStatement`, with checks
    derived from the document's own totals (opening + bookings = closing, section totals).
-3. Register it in `parsers/index.ts` and bump `PARSER_VERSION`.
+3. Register it in `parsers/index.ts`. `PARSER_VERSION` is derived from the sources; do not edit it.
 4. Run `bun scripts/check.ts <dir>` over as many real statements as you have. All must
    reconcile. Report the counts in your PR (for example, "47/47 statements reconcile").
 5. Add unit tests with **synthetic** data only.
