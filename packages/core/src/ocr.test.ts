@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -370,6 +370,25 @@ describe("limits and failures", () => {
     expect(e.probes).toBe(2); // success is cached
   });
 
+  test("temp files are removed on failure and at the deadline", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ocr-tmp-root-"));
+    const before = process.env.TMPDIR;
+    process.env.TMPDIR = root;
+    try {
+      const engine = new TesseractEngine("eng", true);
+      // Garbage that pdftoppm rejects (or a missing binary): the call fails, the directory must still go.
+      await expect(engine.rasterisePage(new TextEncoder().encode("not a pdf"), 1, { width: 595, height: 842 }, Date.now() + 30_000)).rejects.toThrow();
+      // The deadline has passed before any subprocess starts.
+      await expect(engine.rasterisePage(blankPdf(1), 1, { width: 595, height: 842 }, Date.now() - 1)).rejects.toThrow("deadline");
+      await expect(engine.recognise(img.png(10, 10), "png", Date.now() - 1)).rejects.toThrow("deadline");
+      expect(await readdir(root)).toEqual([]);
+    } finally {
+      if (before === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = before;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("a hung subprocess is killed at the timeout", async () => {
     const t = Date.now();
     await expect(run(["sleep", "30"], 200)).rejects.toThrow("timed out");
@@ -427,9 +446,33 @@ describe.skipIf(!Bun.which("pdftoppm"))("rasterising with pdftoppm", () => {
 });
 
 const real = new TesseractEngine();
-const ready = await real.available();
+const engineReady = await real.available();
 
-describe.skipIf(!ready)("Tesseract on synthetic scans", () => {
+/**
+ * The synthetic scan is made by rendering `textPdf`, whose font is not embedded, so poppler needs
+ * a system font to draw it. Images without fonts (the server image has none) render blank pages.
+ * Probe for that instead of failing, and say so in the test name: a skip is never silent.
+ */
+async function rendersText(): Promise<boolean> {
+  if (!engineReady) return false;
+  const dir = await mkdtemp(join(tmpdir(), "ocr-font-probe-"));
+  try {
+    await writeFile(join(dir, "t.pdf"), textPdf(LINES));
+    const r = Bun.spawn(["pdftoppm", "-gray", "-r", "50", "-singlefile", join(dir, "t.pdf"), join(dir, "o")], { stdout: "ignore", stderr: "ignore" });
+    if ((await r.exited) !== 0) return false;
+    const pgm = new Uint8Array(await readFile(join(dir, "o.pgm")));
+    return pgm.some((v, i) => i > 20 && v < 128); // any dark pixel after the PGM header
+  } catch {
+    return false;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+const ready = await rendersText();
+if (!ready) console.warn(`ocr.test: Tesseract scan tests SKIPPED (${!engineReady ? "tesseract, pdftoppm or language data missing" : "no system font to render the synthetic page"})`);
+const skipReason = !engineReady ? "tesseract, pdftoppm or language data missing" : "no system font to render the synthetic page";
+
+describe.skipIf(!ready)(`Tesseract on synthetic scans${ready ? "" : ` (SKIPPED: ${skipReason})`}`, () => {
   async function scan(): Promise<{ png: Uint8Array; jpeg: Uint8Array }> {
     const dir = await mkdtemp(join(tmpdir(), "ocr-test-"));
     try {
