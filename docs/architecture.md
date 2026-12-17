@@ -41,8 +41,9 @@ a PDF that has one.
   available". The Docker image installs them unless built with `--build-arg WITH_OCR=false`.
   `FINANCE_OCR_LANGS` sets the languages (default `deu+fra+ita+eng`).
 - **Bounded.** Pages are rasterised and read one at a time, one subprocess at a time, with
-  one Tesseract thread; the longest raster side is capped at 4000 px (a huge MediaBox is scaled
-  down, using the page size pdf.js read); each subprocess is killed after 120 s, and all OCR of
+  one Tesseract thread; pages are rendered at 300 dpi for the size pdf.js read, but always with
+  `pdftoppm -scale-to`, so the longest raster side stays within 4000 px whatever page box poppler
+  uses, and the dpi is read back from the rendered PNG; each subprocess is killed after 120 s, and all OCR of
   one document stops after 8 minutes, inside the parse job's 10 minute lease, so another worker
   never claims a file that is still being read. A scan over `FINANCE_OCR_MAX_PAGES` pages
   (default 20) is not read and goes to review with a note. Only PNG, JPEG, HEIC/HEIF and WebP

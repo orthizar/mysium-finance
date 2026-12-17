@@ -400,6 +400,32 @@ function blankPdf(n: number, box = "0 0 595 842"): Uint8Array {
   return new TextEncoder().encode(out);
 }
 
+describe.skipIf(!Bun.which("pdftoppm"))("rasterising with pdftoppm", () => {
+  const engine = new TesseractEngine("eng", true);
+  const raster = (pdf: Uint8Array, size: { width: number; height: number }) => engine.rasterisePage(pdf, 1, size, Date.now() + 30_000);
+  const dims = (png: Uint8Array) => imageSize(png, "png")!;
+
+  test("an A4 page renders at 300 dpi, the dpi read back from the raster", async () => {
+    const r = await raster(blankPdf(1), { width: 595, height: 842 });
+    expect(Math.max(dims(r.bytes).width, dims(r.bytes).height)).toBe(3508);
+    expect(Math.round(r.dpi)).toBe(300);
+  });
+
+  test("a huge page is scaled down to the cap", async () => {
+    const r = await raster(blankPdf(1, "0 0 14400 14400"), { width: 14400, height: 14400 });
+    expect(dims(r.bytes)).toEqual({ width: 4000, height: 4000 });
+    expect(r.dpi).toBeCloseTo(20, 5);
+  });
+
+  test("a page box that disagrees with the size from pdf.js still cannot render past the cap", async () => {
+    // 200 x 200 inches for poppler, 100 x 100 points for pdf.js: at 300 dpi that would be 60000 px.
+    const r = await raster(blankPdf(1, "0 0 14400 14400"), { width: 100, height: 100 });
+    const d = dims(r.bytes);
+    expect(Math.max(d.width, d.height)).toBeLessThanOrEqual(417);
+    expect(r.dpi).toBeCloseTo((Math.max(d.width, d.height) * 72) / 100, 5);
+  });
+});
+
 const real = new TesseractEngine();
 const ready = await real.available();
 

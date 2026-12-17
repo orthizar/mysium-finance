@@ -365,16 +365,18 @@ export class TesseractEngine implements OcrEngine {
     if (!(longest > 0 && Number.isFinite(longest))) throw new Error(`page ${page} has no usable size`);
     return withTmp(async (dir) => {
       await writeFile(join(dir, "in.pdf"), pdf);
-      const base = ["pdftoppm", "-f", String(page), "-l", String(page), "-png", "-singlefile"];
       const outFile = join(dir, "p");
-      // Render at OCR_DPI; if that would exceed MAX_RASTER_PX on a side, scale the page down instead.
-      const capped = (longest * OCR_DPI) / PT > MAX_RASTER_PX;
-      const dpi = capped ? (MAX_RASTER_PX * PT) / longest : OCR_DPI;
-      const cmd = capped
-        ? [...base, "-scale-to", String(MAX_RASTER_PX), join(dir, "in.pdf"), outFile]
-        : [...base, "-r", String(OCR_DPI), join(dir, "in.pdf"), outFile];
+      // Always -scale-to: the raster fits in a box of `target` pixels whatever page box poppler
+      // uses, even when it disagrees with pdf.js (CropBox, rotation, UserUnit). The target is
+      // OCR_DPI for the pdf.js size, at most MAX_RASTER_PX.
+      const target = Math.max(1, Math.min(MAX_RASTER_PX, Math.round((longest * OCR_DPI) / PT)));
+      const cmd = ["pdftoppm", "-f", String(page), "-l", String(page), "-png", "-singlefile", "-scale-to", String(target), join(dir, "in.pdf"), outFile];
       const r = await run(cmd, timeLeft(deadline));
       if (r.code !== 0) throw new Error("pdftoppm failed: " + r.err.slice(0, 200));
+      // The dpi that maps the raster back onto the pdf.js page comes from the pixels actually rendered.
+      const out = await pngSize(outFile + ".png");
+      if (Math.max(out.width, out.height) > MAX_RASTER_PX) throw new Error(`page ${page} rendered at ${out.width} x ${out.height} pixels, over the limit`);
+      const dpi = (Math.max(out.width, out.height) * PT) / longest;
       return { bytes: new Uint8Array(await Bun.file(outFile + ".png").arrayBuffer()), ext: "png", dpi };
     });
   }
