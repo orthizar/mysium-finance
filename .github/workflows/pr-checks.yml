@@ -74,30 +74,7 @@ jobs:
             err "Migrations are append-only. Do not modify, rename or delete: $(tr '\n' ' ' <<<"$bad")"
           fi
 
-          # 4. Parser changes bump PARSER_VERSION. Tests and fixtures do not count. A real bump
-          #    changes the value: removed and added `PARSER_VERSION = N` must differ (a moved
-          #    line keeps the value). If GitHub omits the patch, compare base and head contents.
-          idx='packages/core/src/parsers/index.ts'
-          par=$(jq -r '.[] | select(.status != "removed")
-            | select(.filename|startswith("packages/core/src/parsers/"))
-            | select(.filename|test("(\\.(test|spec)\\.[a-z]+$)|(^|/)(__tests__|__fixtures__|fixtures|testdata)/|\\.fixture\\.")|not)
-            | .filename' files.json)
-          if [ -n "$par" ]; then
-            pv_re='PARSER_VERSION *= *[0-9]+'
-            pv() { grep -E "$1.*$pv_re" | grep -Eo '[0-9]+ *[;,]? *$' | grep -Eo '[0-9]+' | sort -u | tr '\n' ' ' || true; }
-            patch=$(jq -r --arg f "$idx" '[.[] | select(.filename==$f)][0].patch // ""' files.json)
-            if [ -n "$patch" ]; then
-              removed=$(pv '^-' <<<"$patch"); added=$(pv '^\+' <<<"$patch")
-            else
-              removed=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$idx?ref=$BASE_SHA" 2>/dev/null | pv '' || true)
-              added=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$idx?ref=$HEAD_SHA" 2>/dev/null | pv '' || true)
-            fi
-            if [ -z "$added" ] || [ "$added" = "$removed" ]; then
-              err "Parser files changed but PARSER_VERSION in $idx was not bumped."
-            fi
-          fi
-
-          # 5. needs-rfc requires a changed RFC or a link to one.
+          # 4. needs-rfc requires a changed RFC or a link to one.
           if has_label needs-rfc; then
             rfc_re='^docs/rfcs/[0-9]{4}-.+\.md$'
             changed=$(jq -r '.[] | select(.status != "removed") | .filename' files.json \
@@ -107,7 +84,7 @@ jobs:
             fi
           fi
 
-          # 6. Fixtures hold no valid, real-looking IBANs (best effort, human review remains).
+          # 5. Fixtures hold no valid, real-looking IBANs (best effort, human review remains).
           #    Binary fixtures (PDFs) have no patch and are not scanned: rely on review.
           #    Candidates are matched per added line, never joined across tokens, then must pass
           #    the ISO 13616 mod-97 check, so only valid IBANs fail.

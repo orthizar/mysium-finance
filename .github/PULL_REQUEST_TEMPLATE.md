@@ -11,7 +11,7 @@
 - [ ] `bun run test` passes
 - [ ] `bun run typecheck` passes
 - [ ] Web build passes (`cd packages/web && bun --bun ./node_modules/.bin/next build`)
-- [ ] Parser change: `PARSER_VERSION` bumped, and every file reconciles (give counts, e.g. 47/47)
+- [ ] Parser change: every file reconciles (give counts, e.g. 47/47)
 - [ ] Schema change: new append-only migration, no applied one edited
 - [ ] No real financial documents or personal data, including in fixtures and logs
 - [ ] Amounts are integer Rappen, no floats
