@@ -12,14 +12,17 @@ import { box, check, evidence, isoDate, rappen, sum, text, type ParsedEvidence }
  * right-hand column only, as whole francs or with Rappen.
  */
 
-/** "4000", "4 0 0 0" (whole francs) or "4'000.50" to Rappen. */
+/** "4000", "4 0 0 0" (whole francs) or "4'000.50" to Rappen. Keeps the sign. */
 function amount(s: string): number | undefined {
   const t = s.replace(/[\s'’]/g, "");
   if (!/\d/.test(t)) return undefined;
-  if (/^-?\d+\.\d{2}$/.test(t)) return Math.abs(rappen(t)!);
-  if (/^-?\d+$/.test(t)) return Math.abs(Number(t)) * 100;
+  if (/^-?\d+\.\d{2}$/.test(t)) return rappen(t);
+  if (/^-?\d+$/.test(t)) return Number(t) * 100;
   return undefined;
 }
+
+/** Deductions (9, 10.x) are printed with or without a minus: read as positive. */
+const isDeduction = (key: string) => key === "9" || key.startsWith("10");
 
 const HEAD = /^(\d(?:\s?\d)?)\s*[.,]?(?:\s|[^\d\s.,]|$)/;
 const SUB = /(?<![\d.])(2\.[123]|10\.[12])(?![\d.])/g;
@@ -32,41 +35,50 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   const pages = [...new Set(pdf.words.map((w) => w.page))].sort((a, b) => a - b);
   const page = pages[0]!;
   const width = pdf.pages[0]?.width ?? 595;
-  const z: Record<string, { v: number; n: number; l: Word[] }> = {};
-  let head = 0;
-  let key = "";
-  const done = () => z["8"] && z["11"];
+  type Z = Record<string, { v: number; n: number; l: Word[] }>;
+  const fresh = () => ({ z: {} as Z, head: 0, key: "", negs: new Set<string>() });
+  let st = fresh();
+  const certs: (typeof st)[] = [];
   for (const pg of pages) {
-  if (pg !== page && done()) break;
-  for (const l of ls) {
-    if (l[0]!.page !== pg) continue;
-    const left = l.filter((w) => w.x0 < width * 0.8);
-    const start = text(left.filter((w) => w.x0 < 110));
-    const sub = /^(2\.[123]|10\.[12])(?:\s|$)/.exec(start)?.[1];
-    const lead = sub ? ([, sub.split(".")[0]] as string[]) : HEAD.exec(start);
-    const n = lead ? Number(lead[1]!.replace(/\s/g, "")) : 0;
-    if (n >= 1 && n <= 15 && n >= head && (head > 0 || n <= 2)) {
-      head = n;
-      key = String(n);
+    const { z } = st;
+    for (const l of ls) {
+      if (l[0]!.page !== pg) continue;
+      const left = l.filter((w) => w.x0 < width * 0.8);
+      const start = text(left.filter((w) => w.x0 < 110));
+      const sub = /^(2\.[123]|10\.[12])(?:\s|$)/.exec(start)?.[1];
+      const lead = sub ? ([, sub.split(".")[0]] as string[]) : HEAD.exec(start);
+      const n = lead ? Number(lead[1]!.replace(/\s/g, "")) : 0;
+      if (n >= 1 && n <= 15 && n >= st.head && (st.head > 0 || n <= 2)) {
+        st.head = n;
+        st.key = String(n);
+      }
+      if (st.head === 2 || st.head === 10) {
+        const subs = [...text(left).matchAll(SUB)].map((m) => m[1]!).filter((k) => k.startsWith(`${st.head}.`));
+        if (subs.length) st.key = subs.at(-1)!;
+      }
+      if (!st.key || st.head > 12) continue;
+      const right = l.filter((w) => w.x0 >= width * 0.8 && /^[\d\s'’.,-]+$/.test(w.text));
+      let val = right.length ? amount(text(right)) : undefined;
+      if (val === undefined) continue;
+      if (isDeduction(st.key)) val = Math.abs(val);
+      else if (val < 0) st.negs.add(st.key);
+      // A bare heading figure is held apart: it is a subtotal if sub-lines exist.
+      const k = st.key === "10" ? "10.h" : st.key === "2" ? "2.h" : st.key;
+      const e = z[k];
+      if (e) {
+        e.v += val;
+        e.n++;
+        e.l.push(...right);
+      } else z[k] = { v: val, n: 1, l: right };
     }
-    if (head === 2 || head === 10) {
-      const subs = [...text(left).matchAll(SUB)].map((m) => m[1]!).filter((k) => k.startsWith(`${head}.`));
-      if (subs.length) key = subs.at(-1)!;
+    // A page that completes Ziffer 8 and 11 ends a certificate; later pages may hold another.
+    if (z["8"] && z["11"]) {
+      certs.push(st);
+      st = fresh();
     }
-    if (!key || head > 12) continue;
-    const right = l.filter((w) => w.x0 >= width * 0.8 && /^[\d\s'’.,-]+$/.test(w.text));
-    const val = right.length ? amount(text(right)) : undefined;
-    if (val === undefined) continue;
-    // A bare heading figure is held apart: it is a subtotal if sub-lines exist.
-    const k = key === "10" ? "10.h" : key === "2" ? "2.h" : key;
-    const e = z[k];
-    if (e) {
-      e.v += val;
-      e.n++;
-      e.l.push(...right);
-    } else z[k] = { v: val, n: 1, l: right };
   }
-  }
+  if (!certs.length) certs.push(st);
+  const { z, negs } = certs[0]!;
   // A bare heading figure (2 or 10) is the only figure only when no sub-lines exist;
   // otherwise it is a subtotal that must agree with them.
   const headingChecks = [];
@@ -85,6 +97,12 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   const deductions = v("9") + v("10.1") + v("10.2");
   const checks = [
     check("gross and net found", 1, found("8") && found("11") ? 1 : 0),
+    check("no negative components", 0, negs.size),
+    // Another certificate on later pages must agree; a different one is ambiguous.
+    ...certs.slice(1).flatMap((c, i) => [
+      check(`certificate ${i + 2} repeats gross (8)`, v("8"), c.z["8"]!.v),
+      check(`certificate ${i + 2} repeats net (11)`, v("11"), c.z["11"]!.v),
+    ]),
     check("Ziffer 1–7 = gross (8)", v("8"), gross),
     check("gross − deductions (9, 10) = net (11)", v("11"), v("8") - deductions),
     ...headingChecks,
@@ -105,11 +123,13 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
     );
     dates = m ? [m[1]!, m[2]!] : [];
   }
+  const start = isoDate(dates[0] ?? "");
   const end = isoDate(dates[1] ?? "");
+  checks.push(check("period found", 1, start && end && start <= end && start.slice(0, 4) === end.slice(0, 4) ? 1 : 0));
   return evidence("salary_certificate", checks, {
     date: end,
     fields: {
-      periodStart: isoDate(dates[0] ?? "") ?? "",
+      periodStart: start ?? "",
       periodEnd: end ?? "",
       salary: v("1"),
       benefits,

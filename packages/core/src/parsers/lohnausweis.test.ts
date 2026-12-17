@@ -49,6 +49,12 @@ function placed(rows: [number, [number, string][]][]): PdfText {
   return { pages: [{ width: 595, height: 842 }], words };
 }
 
+const P: [number, [number, string][]] = [30, [[40, "Zeitraum"], [100, "01.01.2025"], [160, "bis"], [200, "31.12.2025"]]];
+const L1: [number, [number, string][]] = [302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]];
+const G: [number, [number, string][]] = [471, [[67, "8"], [74, "Bruttolohn"], [520, "1'000.00"]]];
+const N: [number, [number, string][]] = [533, [[64, "11."], [77, "Nettolohn"], [520, "1'000.00"]]];
+const mark = (r: ReturnType<typeof parseLohnausweis>) => r.checks.filter((c) => !c.ok).map((c) => c.name);
+
 test("whole-franc, letter-spaced layout with figures on a later line and a misread heading", () => {
   const r = parseLohnausweis(
     placed([
@@ -80,6 +86,10 @@ test("a figure that does not add up is not loosened", () => {
   expect(r.reconciled).toBe(false);
 });
 
+test("filename detection rejects guides and other Lohn files", () => {
+  for (const n of ["Lohn_Dezember_2025.pdf", "LOHN_2025.pdf", "Wegleitung_Lohnausweis.pdf"]) expect(kindFromName(n)).toBe("unknown");
+});
+
 test("filename detection matches Lohnausweis anywhere, case-insensitive", () => {
   for (const n of ["Lohnausweis_1.pdf", "2025 lohnausweis Muster.pdf", "x/LOHNAUSWEIS.PDF"]) expect(kindFromName(n)).toBe("lohnausweis");
 });
@@ -88,6 +98,7 @@ test("a heading subtotal with sub-lines is not double counted", () => {
   const mk = (sub: string) =>
     parseLohnausweis(
       placed([
+        P,
         [302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]],
         [320, [[66, "2."], [76, "Nebeneinkünfte"], [520, "500.00"]]],
         [334, [[66, "2.1"], [76, "Spesen"], [520, "300.00"]]],
@@ -103,6 +114,7 @@ test("a heading subtotal with sub-lines is not double counted", () => {
 test("a bare heading figure without sub-lines still counts once", () => {
   const r = parseLohnausweis(
     placed([
+        P,
       [302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]],
       [320, [[66, "2."], [76, "Nebeneinkünfte"], [520, "500.00"]]],
       [471, [[67, "8"], [74, "Bruttolohn"], [520, "1'500.00"]]],
@@ -115,6 +127,7 @@ test("a bare heading figure without sub-lines still counts once", () => {
 test("Ziffer 12 is read without gating", () => {
   const r = parseLohnausweis(
     placed([
+        P,
       [302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]],
       [471, [[67, "8"], [74, "Bruttolohn"], [520, "1'000.00"]]],
       [533, [[64, "11."], [77, "Nettolohn"], [520, "1'000.00"]]],
@@ -129,6 +142,7 @@ test("a certificate spanning pages is read until Ziffer 8 and 11 are found", () 
   const w = (page: number, y1: number, ws: [number, string][]): Word[] =>
     ws.map(([x0, t]) => ({ page, text: t, x0, x1: x0 + 20, y0: y1 - 8, y1 }));
   const words = [
+    ...w(1, 30, [[40, "Zeitraum"], [100, "01.01.2025"], [160, "bis"], [200, "31.12.2025"]]),
     ...w(1, 302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]),
     ...w(2, 100, [[67, "8"], [74, "Bruttolohn"], [520, "1'000.00"]]),
     ...w(2, 120, [[64, "11."], [77, "Nettolohn"], [520, "1'000.00"]]),
@@ -136,4 +150,86 @@ test("a certificate spanning pages is read until Ziffer 8 and 11 are found", () 
   const pages = [{ width: 595, height: 842 }, { width: 595, height: 842 }];
   expect(parseLohnausweis({ pages, words }).reconciled).toBe(true);
   expect(parseLohnausweis({ pages, words: words.filter((x) => x.page === 1) }).reconciled).toBe(false);
+});
+
+test("period is gated: no date row is not reconciled", () => {
+  const r = parseLohnausweis(placed([L1, G, N]));
+  expect(r.reconciled).toBe(false);
+  expect(mark(r)).toContain("period found");
+  expect(parseLohnausweis(placed([P, L1, G, N])).reconciled).toBe(true);
+});
+
+test("period must run forwards within one year", () => {
+  const p = (a: string, b: string): [number, [number, string][]] => [30, [[40, "Zeitraum"], [100, a], [160, "bis"], [200, b]]];
+  expect(parseLohnausweis(placed([p("31.12.2025", "01.01.2025"), L1, G, N])).reconciled).toBe(false);
+  expect(parseLohnausweis(placed([p("01.07.2025", "30.06.2026"), L1, G, N])).reconciled).toBe(false);
+});
+
+test("fallback date pattern 'bis' is read", () => {
+  const r = parseLohnausweis(placed([P, L1, G, N]));
+  expect(r.fields).toMatchObject({ periodStart: "2025-01-01", periodEnd: "2025-12-31" });
+});
+
+test("a negative component fails; deductions keep either sign", () => {
+  const r = parseLohnausweis(
+    placed([P, [302, [[66, "1."], [76, "Lohn"], [520, "1'200.00"]]], [320, [[66, "3."], [76, "Abzug"], [520, "-200.00"]]], G, N]),
+  );
+  expect(r.reconciled).toBe(false);
+  expect(mark(r)).toContain("no negative components");
+  const d = (a: string) =>
+    parseLohnausweis(placed([P, L1, G, [490, [[66, "9."], [76, "AHV"], [520, a]]], [533, [[64, "11."], [77, "Nettolohn"], [520, "900.00"]]]]));
+  expect(d("100.00").reconciled).toBe(true);
+  expect(d("-100.00").reconciled).toBe(true);
+});
+
+test("two certificates with different values on later pages are not reconciled", () => {
+  const w = (page: number, y1: number, ws: [number, string][]): Word[] =>
+    ws.map(([x0, t]) => ({ page, text: t, x0, x1: x0 + 20, y0: y1 - 8, y1 }));
+  const cert = (page: number, amt: string) => [
+    ...w(page, 302, [[66, "1."], [76, "Lohn"], [520, amt]]),
+    ...w(page, 471, [[67, "8"], [74, "Bruttolohn"], [520, amt]]),
+    ...w(page, 533, [[64, "11."], [77, "Nettolohn"], [520, amt]]),
+  ];
+  const date = w(1, 30, [[40, "Zeitraum"], [100, "01.01.2025"], [160, "bis"], [200, "31.12.2025"]]);
+  const pages = [{ width: 595, height: 842 }, { width: 595, height: 842 }];
+  const diff = parseLohnausweis({ pages, words: [...date, ...cert(1, "1'000.00"), ...cert(2, "2'000.00")] });
+  expect(diff.reconciled).toBe(false);
+  expect(diff.fields).toMatchObject({ gross: 100_000 });
+  expect(parseLohnausweis({ pages, words: [...date, ...cert(1, "1'000.00"), ...cert(2, "1'000.00")] }).reconciled).toBe(true);
+});
+
+test("two figures under a single-figure Ziffer are ambiguous", () => {
+  const r = parseLohnausweis(placed([P, L1, G, [480, [[76, "Bruttolohn"], [520, "1'000.00"]]], N]));
+  expect(r.reconciled).toBe(false);
+});
+
+test("Ziffer 10 heading subtotal must equal 10.1 + 10.2", () => {
+  const mk = (h: string) =>
+    parseLohnausweis(
+      placed([
+        P,
+        L1,
+        G,
+        [490, [[64, "10."], [76, "Berufliche Vorsorge"], [520, h]]],
+        [504, [[64, "10.1"], [76, "ordentlich"], [520, "60.00"]]],
+        [518, [[64, "10.2"], [76, "Einkauf"], [520, "40.00"]]],
+        [533, [[64, "11."], [77, "Nettolohn"], [520, "900.00"]]],
+      ]),
+    );
+  expect(mk("100.00").reconciled).toBe(true);
+  const bad = mk("90.00");
+  expect(bad.reconciled).toBe(false);
+  expect(mark(bad)).toContain("Ziffer 10 subtotal = its lines");
+});
+
+test("Ziffer 13 and beyond are ignored", () => {
+  const r = parseLohnausweis(placed([P, L1, G, N, [550, [[64, "13."], [77, "Spesen"], [520, "999.00"]]]]));
+  expect(r.reconciled).toBe(true);
+  expect(r.fields).toMatchObject({ gross: 100_000, net: 100_000, withholdingTax: 0 });
+});
+
+test("a missing Ziffer 8 does not reconcile", () => {
+  const r = parseLohnausweis(placed([P, L1, N]));
+  expect(r.reconciled).toBe(false);
+  expect(mark(r)).toContain("gross and net found");
 });
