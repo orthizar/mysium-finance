@@ -43,8 +43,10 @@ a PDF that has one.
 - **Bounded.** Pages are rasterised and read one at a time, one subprocess at a time, with
   one Tesseract thread; the longest raster side is capped at 4000 px (a huge MediaBox is scaled
   down); each subprocess is killed after 120 s. A scan over `FINANCE_OCR_MAX_PAGES` pages
-  (default 20) is not read and goes to review with a note. Only PNG, JPEG, HEIC/HEIF, WebP and
-  TIFF reach the engine; any other type, and any OCR failure, ends as a review parse with a note.
+  (default 20) is not read and goes to review with a note. Only PNG, JPEG, HEIC/HEIF and WebP
+  reach the engine, and only when the file's magic bytes match its declared type and its header
+  says at most 40 megapixels (read without decoding). Any other file, and any OCR failure, ends
+  as a review parse with a note.
 - **Preprocessing not adopted.** Deskew and contrast (ImageMagick) were tried on synthetic
   skewed pages and did not change Tesseract's result, which already handles small skew, so
   they stay out until a real scan needs them.

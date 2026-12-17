@@ -51,15 +51,126 @@ export function maxOcrPages(): number {
   return Number.isInteger(n) && n > 0 ? n : 20;
 }
 
-/** Image mimes that may reach the OCR engine, with the file extension used for each. */
-const IMAGE_EXT: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/heic": "heic",
-  "image/heif": "heif",
-  "image/webp": "webp",
-  "image/tiff": "tiff",
+/**
+ * Image mimes that may reach the OCR engine: the file extension used for each, and the format
+ * its first bytes must show. Ingest only stores these (and PDF); TIFF is not accepted there.
+ */
+const IMAGE_TYPES: Record<string, { ext: string; format: ImageFormat }> = {
+  "image/png": { ext: "png", format: "png" },
+  "image/jpeg": { ext: "jpg", format: "jpeg" },
+  "image/heic": { ext: "heic", format: "heif" },
+  "image/heif": { ext: "heif", format: "heif" },
+  "image/webp": { ext: "webp", format: "webp" },
 };
+
+/** Largest photo, in pixels, sent to OCR. A 48 MP phone photo is refused; 12 MP passes easily. */
+export const MAX_IMAGE_PIXELS = 40_000_000;
+
+export type ImageFormat = "png" | "jpeg" | "webp" | "heif";
+
+const ascii = (b: Uint8Array, at: number, n: number) => String.fromCharCode(...b.subarray(at, at + n));
+const u16be = (b: Uint8Array, at: number) => (b[at]! << 8) | b[at + 1]!;
+const u16le = (b: Uint8Array, at: number) => b[at]! | (b[at + 1]! << 8);
+const u24le = (b: Uint8Array, at: number) => b[at]! | (b[at + 1]! << 8) | (b[at + 2]! << 16);
+const u32be = (b: Uint8Array, at: number) => ((b[at]! << 24) | (b[at + 1]! << 16) | (b[at + 2]! << 8) | b[at + 3]!) >>> 0;
+const u32le = (b: Uint8Array, at: number) => u24le(b, at) + b[at + 3]! * 0x1000000;
+
+const HEIF_BRANDS = new Set(["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1", "heif"]);
+
+/** The image format from its magic bytes, whatever the file is called. */
+export function sniffImage(b: Uint8Array): ImageFormat | undefined {
+  if (b.length >= 8 && b[0] === 0x89 && ascii(b, 1, 3) === "PNG" && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "png";
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpeg";
+  if (b.length >= 12 && ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP") return "webp";
+  if (b.length >= 16 && ascii(b, 4, 4) === "ftyp") {
+    // Major brand, then compatible brands up to the end of the ftyp box.
+    const end = Math.min(u32be(b, 0), b.length, 64);
+    for (let i = 8; i + 4 <= end; i += i === 8 ? 8 : 4) if (HEIF_BRANDS.has(ascii(b, i, 4))) return "heif";
+  }
+  return undefined;
+}
+
+/** ISO BMFF boxes (HEIF) between `start` and `end`. */
+function* bmffBoxes(b: Uint8Array, start: number, end: number): Generator<{ type: string; start: number; end: number }> {
+  let i = start;
+  while (i + 8 <= end) {
+    let size = u32be(b, i);
+    let header = 8;
+    if (size === 1) {
+      if (i + 16 > end) return;
+      size = u32be(b, i + 8) * 2 ** 32 + u32be(b, i + 12);
+      header = 16;
+    } else if (size === 0) size = end - i;
+    if (size < header || i + size > end) return;
+    yield { type: ascii(b, i + 4, 4), start: i + header, end: i + size };
+    i += size;
+  }
+}
+
+/**
+ * Pixel size from the image header, without decoding it: PNG IHDR, JPEG SOFn, WebP VP8/VP8L/VP8X,
+ * HEIF `ispe` properties (the largest one, which is the full image when it is tiled).
+ * Undefined when the header cannot be read; such a file is not sent to OCR.
+ */
+export function imageSize(b: Uint8Array, format: ImageFormat): { width: number; height: number } | undefined {
+  const ok = (width: number, height: number) => (width > 0 && height > 0 ? { width, height } : undefined);
+  if (format === "png") return b.length >= 24 && ascii(b, 12, 4) === "IHDR" ? ok(u32be(b, 16), u32be(b, 20)) : undefined;
+  if (format === "jpeg") {
+    let i = 2;
+    while (i + 4 <= b.length) {
+      if (b[i] !== 0xff) return undefined;
+      const m = b[i + 1]!;
+      if (m === 0xff) { i++; continue; } // fill byte
+      if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; } // markers without a length
+      if (m === 0xd9 || m === 0xda) return undefined; // end of image or scan data before any frame header
+      const len = u16be(b, i + 2);
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return i + 9 <= b.length ? ok(u16be(b, i + 7), u16be(b, i + 5)) : undefined;
+      if (len < 2) return undefined;
+      i += 2 + len;
+    }
+    return undefined;
+  }
+  if (format === "webp") {
+    if (b.length < 30) return undefined;
+    const chunk = ascii(b, 12, 4);
+    if (chunk === "VP8 " && b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a) return ok(u16le(b, 26) & 0x3fff, u16le(b, 28) & 0x3fff);
+    if (chunk === "VP8L" && b[20] === 0x2f) {
+      const bits = u32le(b, 21);
+      return ok((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
+    }
+    if (chunk === "VP8X") return ok(u24le(b, 24) + 1, u24le(b, 27) + 1);
+    return undefined;
+  }
+  let best: { width: number; height: number } | undefined;
+  for (const meta of bmffBoxes(b, 0, b.length)) {
+    if (meta.type !== "meta") continue;
+    for (const iprp of bmffBoxes(b, meta.start + 4, meta.end)) { // meta is a full box: skip version and flags
+      if (iprp.type !== "iprp") continue;
+      for (const ipco of bmffBoxes(b, iprp.start, iprp.end)) {
+        if (ipco.type !== "ipco") continue;
+        for (const p of bmffBoxes(b, ipco.start, ipco.end)) {
+          if (p.type !== "ispe" || p.start + 12 > p.end) continue;
+          const s = ok(u32be(b, p.start + 4), u32be(b, p.start + 8));
+          if (s && (!best || s.width * s.height > best.width * best.height)) best = s;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/** Why an image must not reach the engine, or undefined when it may. */
+export function refuseImage(bytes: Uint8Array, mime: string): string | undefined {
+  const type = IMAGE_TYPES[mime.toLowerCase()];
+  if (!type) return `unsupported file type ${mime.slice(0, 80)}; not sent to OCR`;
+  const found = sniffImage(bytes);
+  if (found !== type.format) return `file content is ${found ?? "not a known image"}, not ${mime}; not sent to OCR`;
+  const size = imageSize(bytes, found);
+  if (!size) return `could not read the ${found.toUpperCase()} image size; not sent to OCR`;
+  if (size.width * size.height > MAX_IMAGE_PIXELS)
+    return `image is ${size.width} x ${size.height} pixels; OCR is limited to ${MAX_IMAGE_PIXELS / 1e6} megapixels, not sent to OCR`;
+  return undefined;
+}
 
 /** Run a subprocess; it is killed (SIGKILL) and the call rejects when it exceeds `timeoutMs`. */
 export async function run(cmd: string[], timeoutMs = OCR_TIMEOUT_MS): Promise<{ code: number; out: string; err: string }> {
@@ -225,11 +336,11 @@ export async function extractDocument(bytes: Uint8Array, mime: string, engine: O
       return { pdf: { pages: pdf.pages, words: [] }, ocr: false, note: `OCR failed: ${(e as Error).message}`.slice(0, 300) };
     }
   }
-  const ext = IMAGE_EXT[mime.toLowerCase()];
-  if (!ext) return { pdf: empty, ocr: false, note: `unsupported file type ${mime.slice(0, 80)}; not sent to OCR` };
+  const refused = refuseImage(bytes, mime);
+  if (refused) return { pdf: empty, ocr: false, note: refused };
   try {
     if (!(await engine.available())) return { pdf: empty, ocr: false, note: "image; OCR engine not available" };
-    return { pdf: toPdfText([await engine.recognise(bytes, ext)]), ocr: true };
+    return { pdf: toPdfText([await engine.recognise(bytes, IMAGE_TYPES[mime.toLowerCase()]!.ext)]), ocr: true };
   } catch (e) {
     return { pdf: empty, ocr: false, note: `OCR failed: ${(e as Error).message}`.slice(0, 300) };
   }

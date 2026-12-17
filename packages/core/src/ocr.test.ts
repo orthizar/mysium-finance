@@ -2,7 +2,48 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { extractDocument, hasTextLayer, parseTsv, run, TesseractEngine, toPdfText, type OcrEngine, type OcrPage } from "./ocr";
+import {
+  extractDocument,
+  hasTextLayer,
+  imageSize,
+  MAX_IMAGE_PIXELS,
+  parseTsv,
+  refuseImage,
+  run,
+  sniffImage,
+  TesseractEngine,
+  toPdfText,
+  type OcrEngine,
+  type OcrPage,
+} from "./ocr";
+
+/** Minimal image headers: enough for the magic bytes and the size, no pixel data. */
+const be32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+const le16 = (n: number) => [n & 255, (n >>> 8) & 255];
+const le24 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255];
+const asc = (s: string) => [...s].map((c) => c.charCodeAt(0));
+const box = (type: string, body: number[]) => [...be32(8 + body.length), ...asc(type), ...body];
+const img = {
+  png: (w: number, h: number) => new Uint8Array([0x89, ...asc("PNG"), 0x0d, 0x0a, 0x1a, 0x0a, ...be32(13), ...asc("IHDR"), ...be32(w), ...be32(h), 8, 2, 0, 0, 0]),
+  // SOI, an APP1 segment (as EXIF would be), SOF0 with the size, EOI.
+  jpeg: (w: number, h: number) =>
+    new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 6, 1, 2, 3, 4, 0xff, 0xc0, 0, 17, 8, ...be32((h << 16) | w).slice(0, 4), 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]),
+  webp: (chunk: "VP8 " | "VP8L" | "VP8X", w: number, h: number) => {
+    const head = [...asc("RIFF"), 0, 0, 0, 0, ...asc("WEBP"), ...asc(chunk), 0, 0, 0, 0];
+    if (chunk === "VP8 ") return new Uint8Array([...head, 0, 0, 0, 0x9d, 0x01, 0x2a, ...le16(w), ...le16(h), 0, 0]);
+    if (chunk === "VP8L") {
+      const bits = (w - 1) | ((h - 1) << 14);
+      return new Uint8Array([...head, 0x2f, bits & 255, (bits >>> 8) & 255, (bits >>> 16) & 255, (bits >>> 24) & 255, 0, 0, 0, 0, 0]);
+    }
+    return new Uint8Array([...head, 0, 0, 0, 0, ...le24(w - 1), ...le24(h - 1), 0, 0]);
+  },
+  /** ftyp, then meta > iprp > ipco with a 512x512 tile and the full-size grid, as iPhones write them. */
+  heic: (w: number, h: number) => {
+    const ispe = (a: number, b: number) => box("ispe", [0, 0, 0, 0, ...be32(a), ...be32(b)]);
+    const meta = box("meta", [0, 0, 0, 0, ...box("hdlr", [0, 0, 0, 0]), ...box("iprp", box("ipco", [...ispe(512, 512), ...ispe(w, h)]))]);
+    return new Uint8Array([...box("ftyp", [...asc("heic"), 0, 0, 0, 0, ...asc("mif1"), ...asc("heic")]), ...meta, ...box("mdat", [1, 2, 3])]);
+  },
+};
 
 /** A one-page text PDF (Helvetica), built by hand so no tool is needed to make it. */
 function textPdf(lines: string[]): Uint8Array {
@@ -80,6 +121,23 @@ describe("parseTsv", () => {
   });
 });
 
+describe("image headers", () => {
+  test("sniffs the format and reads the size without decoding", () => {
+    expect(sniffImage(img.png(1, 1))).toBe("png");
+    expect(sniffImage(img.jpeg(1, 1))).toBe("jpeg");
+    expect(sniffImage(img.webp("VP8 ", 1, 1))).toBe("webp");
+    expect(sniffImage(img.heic(1, 1))).toBe("heif");
+    expect(sniffImage(textPdf(LINES))).toBeUndefined();
+    expect(imageSize(img.png(2480, 3508), "png")).toEqual({ width: 2480, height: 3508 });
+    expect(imageSize(img.jpeg(4032, 3024), "jpeg")).toEqual({ width: 4032, height: 3024 });
+    expect(imageSize(img.webp("VP8 ", 1024, 768), "webp")).toEqual({ width: 1024, height: 768 });
+    expect(imageSize(img.webp("VP8L", 1024, 768), "webp")).toEqual({ width: 1024, height: 768 });
+    expect(imageSize(img.webp("VP8X", 1024, 768), "webp")).toEqual({ width: 1024, height: 768 });
+    // The full-size grid, not the 512x512 tile.
+    expect(imageSize(img.heic(4032, 3024), "heif")).toEqual({ width: 4032, height: 3024 });
+  });
+});
+
 describe("toPdfText", () => {
   test("converts 300 dpi pixels to points and drops low-confidence words", () => {
     const page: OcrPage = {
@@ -113,10 +171,10 @@ describe("extractDocument with a fake engine", () => {
   });
 
   test("an image uses OCR when available, and is empty with a note when not", async () => {
-    const yes = await extractDocument(new Uint8Array(4), "image/jpeg", fake(true));
+    const yes = await extractDocument(img.jpeg(100, 100), "image/jpeg", fake(true));
     expect(yes.ocr).toBe(true);
     expect(yes.pdf.words).toHaveLength(6);
-    const no = await extractDocument(new Uint8Array(4), "image/jpeg", fake(false));
+    const no = await extractDocument(img.jpeg(100, 100), "image/jpeg", fake(false));
     expect(no.pdf.words).toHaveLength(0);
     expect(no.note).toContain("not available");
   });
@@ -138,23 +196,67 @@ describe("limits and failures", () => {
   const blank = () => imagePdf(jpeg, 1, 1);
 
   test("mimes that are not images or PDFs never reach the engine", async () => {
-    for (const mime of ["application/octet-stream", "image/svg+xml", "text/html", "image/gif", ""]) {
+    for (const mime of ["application/octet-stream", "image/svg+xml", "text/html", "image/gif", "image/tiff", ""]) {
       const { e, calls } = spy();
-      const r = await extractDocument(new Uint8Array(4), mime, e);
+      const r = await extractDocument(img.png(10, 10), mime, e);
       expect(r.ocr).toBe(false);
       expect(r.note).toContain("unsupported");
       expect(calls.recognise).toBe(0);
     }
-    for (const mime of ["image/png", "image/jpeg", "image/heic", "image/heif", "image/webp", "image/tiff"]) {
+    const ok: [string, Uint8Array][] = [
+      ["image/png", img.png(100, 100)],
+      ["image/jpeg", img.jpeg(100, 100)],
+      ["image/heic", img.heic(4032, 3024)],
+      ["image/heif", img.heic(4032, 3024)],
+      ["image/webp", img.webp("VP8 ", 100, 100)],
+    ];
+    for (const [mime, bytes] of ok) {
       const { e, calls } = spy();
-      expect((await extractDocument(new Uint8Array(4), mime, e)).ocr).toBe(true);
+      expect((await extractDocument(bytes, mime, e)).ocr).toBe(true);
       expect(calls.recognise).toBe(1);
     }
   });
 
+  test("an image whose bytes do not match its declared type never reaches the engine", async () => {
+    const cases: [string, Uint8Array][] = [
+      ["image/png", img.jpeg(100, 100)],
+      ["image/jpeg", new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>")],
+      ["image/webp", textPdf(LINES)],
+      ["image/heic", img.png(100, 100)],
+      ["image/png", new Uint8Array(4)],
+    ];
+    for (const [mime, bytes] of cases) {
+      const { e, calls } = spy();
+      const r = await extractDocument(bytes, mime, e);
+      expect(r.ocr).toBe(false);
+      expect(r.note).toContain("not sent to OCR");
+      expect(calls.recognise).toBe(0);
+    }
+  });
+
+  test("a photo over the pixel cap never reaches the engine", async () => {
+    const big: [string, Uint8Array][] = [
+      ["image/png", img.png(8000, 6000)],
+      ["image/jpeg", img.jpeg(8064, 6048)],
+      ["image/webp", img.webp("VP8L", 16000, 16000)],
+      ["image/webp", img.webp("VP8X", 9000, 9000)],
+      ["image/heic", img.heic(8064, 6048)],
+    ];
+    for (const [mime, bytes] of big) {
+      const { e, calls } = spy();
+      const r = await extractDocument(bytes, mime, e);
+      expect(r.note).toContain("megapixels");
+      expect(calls.recognise).toBe(0);
+    }
+    // A header that cannot be read is refused too, rather than guessed.
+    expect(refuseImage(new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 2]), "image/jpeg")).toContain("could not read");
+    expect(refuseImage(img.png(6000, 6000), "image/png")).toBeUndefined();
+    expect(6000 * 6000).toBeLessThan(MAX_IMAGE_PIXELS);
+  });
+
   test("an engine failure becomes a note, not a throw", async () => {
     const { e } = spy({ recognise: async () => { throw new Error("tesseract failed"); } });
-    const r = await extractDocument(new Uint8Array(4), "image/png", e);
+    const r = await extractDocument(img.png(100, 100), "image/png", e);
     expect(r.note).toContain("OCR failed");
     expect(r.pdf.words).toHaveLength(0);
     const r2 = await extractDocument(blank(), "application/pdf", e);
