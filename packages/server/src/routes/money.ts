@@ -1,5 +1,6 @@
 import { CATEGORIES, computeAggregates, jobs, merchantKey, VALID, type Sql } from "@finance/core";
 import { Hono } from "hono";
+import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
 
 type Env = { Variables: { owner: string } };
 
@@ -71,18 +72,20 @@ export function money(sql: Sql) {
     return c.json({ from, to, rows, merchants });
   });
 
-  /** Computed aggregates and fixed-text facts for one month: all an insight writer may see. */
+  /**
+   * Computed aggregates and fixed-text facts for one month: all an insight writer may see.
+   * `month` defaults to the last complete month, so a half-finished current month is never
+   * compared with full ones. Pass `month=YYYY-MM` to look at another (including the current) month.
+   */
   app.get("/insights", async (c) => {
-    const month = c.req.query("month") ?? new Date().toISOString().slice(0, 7);
+    const month = c.req.query("month") ?? lastCompleteMonth(new Date());
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must be YYYY-MM" }, 400);
     const owner = c.get("owner");
-    const [y, m] = month.split("-").map(Number) as [number, number];
-    const from = new Date(Date.UTC(y, m - 4, 1)).toISOString().slice(0, 7);
     const rows = await sql`
-      with ${netSpending(owner, from, month)}
+      with ${netSpending(owner, insightsWindow(month), month)}
       select to_char(booking_date, 'YYYY-MM') as month, coalesce(category_id, 'other.uncategorised') as category, sum(amount)::bigint as amount
       from net group by 1, 2`;
-    return c.json(computeAggregates(rows.map((r) => ({ month: r.month, category: r.category, amount: Number(r.amount) })), month));
+    return c.json(computeAggregates(toMonthCategories(rows), month));
   });
 
   app.get("/budgets", async (c) => c.json({ budgets: await sql`select category_id, monthly_limit from budgets where owner = ${c.get("owner")}` }));
