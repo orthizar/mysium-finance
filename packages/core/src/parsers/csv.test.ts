@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import example from "../../mappings/example-bank.csv.json";
-import { csvDate, csvRappen, parseCsv, type CsvMapping } from "./csv";
+import { csvDate, csvRappen, decodeCsv, parseCsv, type CsvMapping } from "./csv";
 
 const mapping = example as CsvMapping;
 /** Names of the checks that failed. */
@@ -188,4 +188,66 @@ test("helpers", () => {
   expect(csvDate("05.03.70", "DD.MM.YY")).toBe("1970-03-05");
   expect(csvRappen("1'234.5", { thousands: "'", decimal: "." })).toBeUndefined();
   expect(csvRappen("-1'234.50", { thousands: "'", decimal: "." })).toBe(-123450);
+});
+
+test("failure path: a file cut off inside a quoted field fails instead of swallowing the rest", () => {
+  const cut = good + '\n02.03.2025;02.03.2025;"Groceries; Coop';
+  const s = parseCsv(cut, mapping);
+  expect(s.reconciled).toBe(false);
+  expect(failed(s)[0]).toMatch(/^parsed without error: unterminated quoted field/);
+  expect(s.txns).toEqual([]);
+});
+
+test("failure path: a last row cut mid-line is unreadable", () => {
+  const s = parseCsv(csv([`15.03.2025;15.03.2025;Salary;Muster AG;;2'500.00;3'500.00`, `02.03.2025;03.03.2025;Groceries;Coop;12.30`]), mapping);
+  expect(s.reconciled).toBe(false);
+  expect(failed(s)).toContain("all rows readable");
+});
+
+test("a quote inside an unquoted field is a literal character", () => {
+  const s = parseCsv(csv([`02.03.2025;03.03.2025;Kiosk 5" Zoll;Coop;12.30;;1'000.00`], "1'012.30", "1'000.00"), mapping);
+  expect(s.reconciled).toBe(true);
+  expect(s.txns[0]!.text).toBe('Kiosk 5" Zoll Coop');
+});
+
+test("a duplicated row breaks the balance chain, a genuine twin booking does not", () => {
+  const row = `02.03.2025;03.03.2025;Groceries;Coop;12.30;;1'000.00`;
+  const dup = parseCsv(csv([row, row], "1'012.30", "1'000.00"), mapping);
+  expect(dup.reconciled).toBe(false);
+  expect(failed(dup)).toContain("each balance = previous balance + amount");
+  // Two identical purchases on one day are two bookings, each with its own running balance.
+  const twin = parseCsv(
+    csv([`02.03.2025;03.03.2025;Groceries;Coop;12.30;;987.70`, `02.03.2025;03.03.2025;Groceries;Coop;12.30;;1'000.00`], "1'012.30", "987.70"),
+    mapping,
+  );
+  expect(twin.reconciled).toBe(true);
+  expect(twin.txns).toHaveLength(2);
+});
+
+test("amount formats that would misread a separator are rejected", () => {
+  const ch = { thousands: "'", decimal: "." };
+  for (const bad of ["1'23.50", "12'34'56.00", "1''234.50", "1 234.50", "1234'.50", "1.234,50", "12.5", "12", "1e3.00", "--1.00", "1,00.50"]) expect(csvRappen(bad, ch)).toBeUndefined();
+  expect(csvRappen("1’234.50", ch)).toBe(123450); // typographic apostrophe
+  expect(csvRappen("1234.50", ch)).toBe(123450); // ungrouped is fine
+  expect(Object.is(csvRappen("-0.00", ch), 0)).toBe(true);
+  expect(csvRappen("99999999999999999.00", ch)).toBeUndefined(); // beyond safe integers
+  const de = { thousands: ".", decimal: "," };
+  expect(csvRappen("1.234,50", de)).toBe(123450);
+  expect(csvRappen("1,234.50", de)).toBeUndefined();
+  const sp = { thousands: " ", decimal: "," };
+  expect(csvRappen("1 234,50", sp)).toBe(123450);
+  expect(csvRappen("1 2 34,50", sp)).toBeUndefined();
+  expect(failed(parseCsv(good, { ...mapping, number: { thousands: ".", decimal: "." } }))[0]).toMatch(/must differ/);
+});
+
+test("a UTF-8 BOM is ignored and encodings decode", () => {
+  expect(parseCsv("﻿" + good, mapping).reconciled).toBe(true);
+  expect(decodeCsv(new TextEncoder().encode("Zürich"))).toBe("Zürich");
+  expect(decodeCsv(Uint8Array.from([0x5a, 0xfc, 0x72]))).toBe("Zür"); // Windows-1252
+  expect(decodeCsv(Uint8Array.from([0xff, 0xfe, 0x41, 0x00]))).toBe("A"); // UTF-16LE
+});
+
+test("formula-looking text is kept as plain text, never evaluated or altered", () => {
+  const s = parseCsv(csv([`02.03.2025;03.03.2025;=HYPERLINK("x");Coop;12.30;;1'000.00`], "1'012.30", "1'000.00"), mapping);
+  expect(s.txns[0]!.text).toBe('=HYPERLINK("x") Coop');
 });

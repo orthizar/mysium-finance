@@ -75,12 +75,12 @@ export function parseCsvRows(src: string, delimiter = ","): string[][] {
   let row: string[] = [];
   let field = "";
   let quoted = false;
-  const s = src.replace(/^﻿/, "");
-  const endRow = () => {
+  let start = true; // at the first character of a field: only here may a quote open a quoted field
+  const s = src.replace(/^\uFEFF/, "");
+  const endField = () => {
     row.push(field);
     field = "";
-    rows.push(row);
-    row = [];
+    start = true;
   };
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
@@ -90,31 +90,71 @@ export function parseCsvRows(src: string, delimiter = ","): string[][] {
         i++;
       } else if (c === '"') quoted = false;
       else field += c;
-    } else if (c === '"') quoted = true;
-    else if (c === delimiter) {
-      row.push(field);
-      field = "";
-    } else if (c === "\n" || c === "\r") {
+    } else if (c === '"' && start) {
+      quoted = true;
+      start = false;
+    } else if (c === delimiter) endField();
+    else if (c === "\n" || c === "\r") {
       if (c === "\r" && s[i + 1] === "\n") i++;
-      endRow();
-    } else field += c;
+      endField();
+      rows.push(row);
+      row = [];
+    } else {
+      field += c; // a quote inside an unquoted field is a literal character
+      start = false;
+    }
   }
-  endRow();
+  // A file that ends inside a quoted field was cut off; the rest would be swallowed into one cell.
+  if (quoted) throw new Error("unterminated quoted field (file cut off?)");
+  endField();
+  rows.push(row);
   while (rows.length && isBlank(rows.at(-1)!)) rows.pop();
   return rows;
 }
 
+/**
+ * Decode an export's bytes: UTF-16 by its BOM, else UTF-8, else Windows-1252
+ * (common for bank exports; only booking texts can differ, amounts are ASCII).
+ */
+export function decodeCsv(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes.subarray(2));
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
+}
+
 const isBlank = (r: string[]) => r.every((f) => f.trim() === "");
 
-/** An amount with exactly two decimals in the mapping's number format, as Rappen. */
+/**
+ * An amount with exactly two decimals in the mapping's number format, as Rappen.
+ * Thousands separators must group by three ("1'234.50", never "1'23.50" or "12'34'56.00"),
+ * so a misread separator cannot silently change an amount by a factor of ten or more.
+ */
 export function csvRappen(s: string, fmt: CsvMapping["number"]): number | undefined {
-  let t = s.trim().replace(/[\s’]/g, "");
-  if (fmt.thousands && fmt.thousands.trim()) t = t.split(fmt.thousands.trim()).join("");
-  if (fmt.decimal !== ".") t = t.split(fmt.decimal).join(".");
-  const m = /^([+-]?)(\d+)\.(\d{2})$/.exec(t);
-  if (!m) return undefined;
-  const v = Number(m[2]) * 100 + Number(m[3]);
-  return m[1] === "-" ? -v : v;
+  let t = s.trim().replace(/^([+-])\s+/, "$1");
+  const sign = /^[+-]/.test(t) ? t[0] : "";
+  t = t.slice(sign.length);
+  const at = t.lastIndexOf(fmt.decimal);
+  if (at < 0) return undefined;
+  const frac = t.slice(at + 1);
+  const whole = t.slice(0, at);
+  if (!/^\d{2}$/.test(frac)) return undefined;
+  const th = fmt.thousands ?? "";
+  let digits: string;
+  if (/^\d+$/.test(whole)) digits = whole;
+  else if (th.trim() || th.length) {
+    // Apostrophe variants and (narrow) no-break spaces are interchangeable in exports.
+    const cls = (c: string) => (c === "'" || c === "\u2019" ? "['\u2019]" : /\s/.test(c) ? "[ \u00a0\u202f]" : c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const sep = [...th].map(cls).join("");
+    if (!new RegExp(`^\\d{1,3}(?:${sep}\\d{3})+$`).test(whole)) return undefined;
+    digits = whole.replace(new RegExp(sep, "g"), "");
+  } else return undefined;
+  const v = Number(digits) * 100 + Number(frac);
+  if (!Number.isSafeInteger(v)) return undefined;
+  return sign === "-" && v !== 0 ? -v : v;
 }
 
 /** An ISO date from a DD/MM/YYYY style pattern; undefined when it does not match or is not a real date. */
@@ -175,6 +215,7 @@ export function validateMapping(input: unknown): string | undefined {
   const n = m.number;
   if (!n || typeof n !== "object" || typeof n.decimal !== "string" || n.decimal.length !== 1) return "number.decimal must be one character";
   if (n.thousands !== undefined && typeof n.thousands !== "string") return "number.thousands must be a string";
+  if (n.thousands === n.decimal) return "number.thousands and number.decimal must differ";
   if (m.currency !== undefined && m.currency !== "CHF") return "only CHF is supported until multi-currency exists";
   if (!isCell(m.openingBalance) || !isCell(m.closingBalance)) return "openingBalance and closingBalance are both required ({line, column} integers): one anchor only catches truncation on its own side";
   if (m.accountAnchor !== undefined && !isCell(m.accountAnchor)) return "accountAnchor must be {line, column} integers";
