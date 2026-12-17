@@ -29,14 +29,15 @@ left the account as a statement booking, so a fee is never a booking and is neve
 bookings or spending totals; it only says what part of that money was a cost.
 
 - Only a document that reconciles writes fees. A document in *Needs review* writes none.
-- A fee's dedupe key is its trade's key (kind, date, ISIN, units, total) plus the fee kind,
-  never the file, so the same document uploaded twice counts once.
-- Fund documents carry no depot number we can read, so fees are not assigned to an account
-  or depot. Two depots with an identical trade on the same day collapse into one fee, as
-  their trades do.
-- Migration `005_fees.sql` backfills fees from trades already stored, with the same rules.
+- A fee's dedupe key is its trade's key (kind, date, ISIN, units, total), the depot number,
+  the fee kind and a sequence number inside the document, never the file. The same document
+  uploaded twice counts once; two identical fees in one document, or in two depots, stay apart.
+- The depot number is read where a line says `Depot-Nr.` or `Depotnummer`, and stored on the
+  fee. Without one, the same fee on the same day in two different files is taken to be one
+  re-issued document, as trades are.
+- Migration `006_fees.sql` backfills fees from trades already stored, with the same rules.
 
-`GET /v1/fees` returns totals per year and kind. Each `amount` is integer Rappen as a string
+`GET /v1/fees` returns totals per year and kind (summed as bigint in `totalFees`). Each `amount` is integer Rappen as a string
 (a bigint sum), like the totals of `/v1/summary/monthly`; convert with `Number()` or `BigInt()`.
 
 ## Categorising

@@ -37,8 +37,8 @@ export async function parseFile(sql: Sql, fileId: string) {
       // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
       // Only reconciled documents write fees; the key is the document's, not the file's, so the same document twice adds its fees once.
       for (const f of feeRows(r)) {
-        await tx`insert into fees (owner, file_id, kind, fee_date, isin, amount, dedupe_key)
-                 values (${file.owner}, ${fileId}, ${f.kind}, ${f.date}, ${f.isin ?? null}, ${f.amount}, ${f.dedupeKey})
+        await tx`insert into fees (owner, file_id, kind, fee_date, isin, account, amount, dedupe_key)
+                 values (${file.owner}, ${fileId}, ${f.kind}, ${f.date}, ${f.isin ?? null}, ${f.account ?? null}, ${f.amount}, ${f.dedupeKey})
                  on conflict (owner, dedupe_key) do nothing`;
       }
       for (const h of r.holdings) {

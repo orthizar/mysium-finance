@@ -1,5 +1,6 @@
 import { CATEGORIES, jobs, merchantKey, VALID, type Sql } from "@finance/core";
 import { Hono } from "hono";
+import { totalFees } from "../fee-key";
 
 type Env = { Variables: { owner: string } };
 
@@ -70,17 +71,11 @@ export function money(sql: Sql) {
 
   /**
    * What investments cost, per year and kind. Reporting detail from fund documents; never added to bookings.
-   * Not per depot: fund documents carry no depot number we can read. `amount` is integer Rappen as a string
-   * (a bigint sum), like the totals of /summary/monthly.
+   * `amount` is integer Rappen as a string (a bigint sum), like the totals of /summary/monthly.
    */
   app.get("/fees", async (c) => {
-    const owner = c.get("owner");
-    const rows = await sql`
-      select extract(year from fee_date)::int as year, kind, sum(amount)::bigint::text as amount, count(*)::int as n
-      from fees
-      where owner = ${owner}
-      group by 1, 2 order by 1 desc, 2`;
-    return c.json({ fees: rows });
+    const rows = await sql`select fee_date::text as date, kind, amount::text as amount from fees where owner = ${c.get("owner")}`;
+    return c.json({ fees: totalFees(rows as never) });
   });
 
   app.get("/budgets", async (c) => c.json({ budgets: await sql`select category_id, monthly_limit from budgets where owner = ${c.get("owner")}` }));
