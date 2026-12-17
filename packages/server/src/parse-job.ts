@@ -1,5 +1,5 @@
-import { counterparty, extractWords, feesOf, parse, PARSER_VERSION, type Sql } from "@finance/core";
-import { feeKey } from "./fee-key";
+import { counterparty, extractWords, parse, PARSER_VERSION, type Sql } from "@finance/core";
+import { feeRows, tradeKey } from "./fee-key";
 import { pathOf } from "./store";
 
 /** Parse one stored file and replace its statement and bookings. Idempotent. */
@@ -28,20 +28,18 @@ export async function parseFile(sql: Sql, fileId: string) {
       await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary)
                values (${fileId}, ${file.kind}, ${PARSER_VERSION}, ${status}, ${tx.json(r.checks as never)}, ${tx.json(pdf.pages)},
                        ${tx.json({ kind: "evidence", doc: r.doc, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0 } as never)})`;
-      const [acct] = r.account ? await tx`select id from accounts where owner = ${file.owner} and number = ${r.account}` : [];
       for (const t of r.trades) {
-        const key = [t.kind, t.date, t.isin ?? "", t.units ?? "", t.total].join("|");
         await tx`insert into trades (owner, file_id, kind, trade_date, isin, name, units, price, gross, commission, tax, total, box, dedupe_key)
                  values (${file.owner}, ${fileId}, ${t.kind}, ${t.date}, ${t.isin ?? null}, ${t.name ?? null}, ${t.units ?? null}, ${t.price ?? null},
-                   ${t.gross}, ${t.commission}, ${t.tax}, ${t.total}, ${t.box ? tx.json(t.box as never) : null}, ${key})
+                   ${t.gross}, ${t.commission}, ${t.tax}, ${t.total}, ${t.box ? tx.json(t.box as never) : null}, ${tradeKey(t)})
                  on conflict (owner, dedupe_key) do nothing`;
-        // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
-        // Only reconciled documents write fees; the key carries the account, not the file, so a re-scan of the same document does not add its fees twice.
-        for (const f of r.reconciled ? feesOf(t) : []) {
-          await tx`insert into fees (owner, file_id, account_id, kind, fee_date, isin, amount, dedupe_key)
-                   values (${file.owner}, ${fileId}, ${acct?.id ?? null}, ${f.kind}, ${f.date}, ${f.isin ?? null}, ${f.amount}, ${feeKey(r.account, key, f.kind)})
-                   on conflict (owner, dedupe_key) do nothing`;
-        }
+      }
+      // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
+      // Only reconciled documents write fees; the key is the document's, not the file's, so the same document twice adds its fees once.
+      for (const f of feeRows(r)) {
+        await tx`insert into fees (owner, file_id, kind, fee_date, isin, amount, dedupe_key)
+                 values (${file.owner}, ${fileId}, ${f.kind}, ${f.date}, ${f.isin ?? null}, ${f.amount}, ${f.dedupeKey})
+                 on conflict (owner, dedupe_key) do nothing`;
       }
       for (const h of r.holdings) {
         await tx`insert into holdings (owner, file_id, as_of, isin, name, currency, units, price, value, box)
