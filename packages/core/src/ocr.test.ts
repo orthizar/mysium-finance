@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { extractDocument, hasTextLayer, parseTsv, TesseractEngine, toPdfText, type OcrEngine, type OcrPage } from "./ocr";
+import { extractDocument, hasTextLayer, parseTsv, run, TesseractEngine, toPdfText, type OcrEngine, type OcrPage } from "./ocr";
 
 /** A one-page text PDF (Helvetica), built by hand so no tool is needed to make it. */
 function textPdf(lines: string[]): Uint8Array {
@@ -102,11 +102,11 @@ describe("extractDocument with a fake engine", () => {
   const fake = (ok: boolean): OcrEngine => ({
     available: async () => ok,
     recognise: async () => page,
-    rasterise: async () => [{ bytes: new Uint8Array(1), ext: "png" }],
+    rasterisePage: async () => ({ bytes: new Uint8Array(1), ext: "png", dpi: 300 }),
   });
 
   test("a PDF with a text layer never uses OCR", async () => {
-    const boom: OcrEngine = { available: async () => { throw new Error("used"); }, recognise: async () => page, rasterise: async () => [] };
+    const boom: OcrEngine = { available: async () => { throw new Error("used"); }, recognise: async () => page, rasterisePage: async () => { throw new Error("used"); } };
     const r = await extractDocument(textPdf(LINES), "application/pdf", boom);
     expect(r.ocr).toBe(false);
     expect(hasTextLayer(r.pdf)).toBe(true);
@@ -121,6 +121,90 @@ describe("extractDocument with a fake engine", () => {
     expect(no.note).toContain("not available");
   });
 });
+
+describe("limits and failures", () => {
+  const page: OcrPage = { width: 100, height: 100, words: [] };
+  const spy = (over: Partial<OcrEngine> = {}) => {
+    const calls = { recognise: 0, raster: [] as number[] };
+    const e: OcrEngine = {
+      available: async () => true,
+      recognise: async () => (calls.recognise++, page),
+      rasterisePage: async (_p, n) => (calls.raster.push(n), { bytes: new Uint8Array(1), ext: "png", dpi: 300 }),
+      ...over,
+    };
+    return { e, calls };
+  };
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const blank = () => imagePdf(jpeg, 1, 1);
+
+  test("mimes that are not images or PDFs never reach the engine", async () => {
+    for (const mime of ["application/octet-stream", "image/svg+xml", "text/html", "image/gif", ""]) {
+      const { e, calls } = spy();
+      const r = await extractDocument(new Uint8Array(4), mime, e);
+      expect(r.ocr).toBe(false);
+      expect(r.note).toContain("unsupported");
+      expect(calls.recognise).toBe(0);
+    }
+    for (const mime of ["image/png", "image/jpeg", "image/heic", "image/heif", "image/webp", "image/tiff"]) {
+      const { e, calls } = spy();
+      expect((await extractDocument(new Uint8Array(4), mime, e)).ocr).toBe(true);
+      expect(calls.recognise).toBe(1);
+    }
+  });
+
+  test("an engine failure becomes a note, not a throw", async () => {
+    const { e } = spy({ recognise: async () => { throw new Error("tesseract failed"); } });
+    const r = await extractDocument(new Uint8Array(4), "image/png", e);
+    expect(r.note).toContain("OCR failed");
+    expect(r.pdf.words).toHaveLength(0);
+    const r2 = await extractDocument(blank(), "application/pdf", e);
+    expect(r2.note).toContain("OCR failed");
+  });
+
+  test("a scanned PDF over the page cap is not rasterised", async () => {
+    process.env.FINANCE_OCR_MAX_PAGES = "1";
+    try {
+      const two = twoPagePdf();
+      const { e, calls } = spy();
+      const r = await extractDocument(two, "application/pdf", e);
+      expect(r.note).toContain("limited to 1");
+      expect(r.pdf.words).toHaveLength(0);
+      expect(calls.raster).toEqual([]);
+      process.env.FINANCE_OCR_MAX_PAGES = "2";
+      const ok = await extractDocument(two, "application/pdf", e);
+      expect(ok.ocr).toBe(true);
+      expect(calls.raster).toEqual([1, 2]);
+    } finally {
+      delete process.env.FINANCE_OCR_MAX_PAGES;
+    }
+  });
+
+  test("a hung subprocess is killed at the timeout", async () => {
+    const t = Date.now();
+    await expect(run(["sleep", "30"], 200)).rejects.toThrow("timed out");
+    expect(Date.now() - t).toBeLessThan(5000);
+  });
+});
+
+/** Two blank pages, no text layer. */
+function twoPagePdf(): Uint8Array {
+  const objs = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
+  ];
+  let out = "%PDF-1.4\n";
+  const off: number[] = [];
+  objs.forEach((o, i) => {
+    off.push(out.length);
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const x = out.length;
+  out += `xref\n0 5\n0000000000 65535 f \n${off.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  out += `trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
+  return new TextEncoder().encode(out);
+}
 
 const real = new TesseractEngine();
 const ready = await real.available();

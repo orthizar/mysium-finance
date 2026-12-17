@@ -7,7 +7,14 @@ export async function parseFile(sql: Sql, fileId: string) {
   if (!file) return;
   // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed;
   // OCR misreads cannot create bookings because every parser is gated by the document's own totals.
-  const { pdf, ocr, note } = await extractDocument(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()), file.mime);
+  // Any failure here (unreadable file, OCR crash or timeout) still ends as a 'review' parse with a note.
+  let ex: Awaited<ReturnType<typeof extractDocument>>;
+  try {
+    ex = await extractDocument(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()), file.mime);
+  } catch (e) {
+    ex = { pdf: { pages: [], words: [] }, ocr: false, note: `could not read the document: ${(e as Error).message}`.slice(0, 300) };
+  }
+  const { pdf, ocr, note } = ex;
   const r = pdf.words.length ? parse(file.kind, pdf) : undefined;
 
   await sql.begin(async (tx) => {

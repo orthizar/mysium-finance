@@ -23,6 +23,8 @@ const TEXT_LAYER_MIN_CHARS = 20;
 export interface OcrPage {
   width: number;
   height: number;
+  /** Resolution of the raster when it is not OCR_DPI (a capped page). */
+  dpi?: number;
   words: { text: string; x0: number; y0: number; x1: number; y1: number; conf: number }[];
 }
 
@@ -31,14 +33,50 @@ export interface OcrEngine {
   available(): Promise<boolean>;
   /** Recognise one raster image (PNG, JPEG, ...). */
   recognise(image: Uint8Array, ext: string): Promise<OcrPage>;
-  /** Rasterise every page of a PDF at OCR_DPI, in page order. */
-  rasterise(pdf: Uint8Array): Promise<{ bytes: Uint8Array; ext: string }[]>;
+  /**
+   * Rasterise one page (1-based) of a PDF, at OCR_DPI or lower so the longest side stays within
+   * MAX_RASTER_PX. `dpi` is the resolution actually used. Pages are done one at a time so that
+   * only one PNG is in memory.
+   */
+  rasterisePage(pdf: Uint8Array, page: number): Promise<{ bytes: Uint8Array; ext: string; dpi: number }>;
 }
 
-async function run(cmd: string[], timeoutMs = 120_000): Promise<{ code: number; out: string; err: string }> {
-  const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore", killSignal: "SIGKILL", timeout: timeoutMs });
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  return { code, out, err };
+/** Longest raster side in pixels: A4 at 300 dpi is 3508. A huge MediaBox is scaled down to this. */
+export const MAX_RASTER_PX = 4000;
+/** Per-subprocess wall-clock limit; a hung tesseract or pdftoppm is killed. */
+export const OCR_TIMEOUT_MS = 120_000;
+/** Pages OCR'd per document before it goes to review instead. */
+export function maxOcrPages(): number {
+  const n = Number(process.env.FINANCE_OCR_MAX_PAGES);
+  return Number.isInteger(n) && n > 0 ? n : 20;
+}
+
+/** Image mimes that may reach the OCR engine, with the file extension used for each. */
+const IMAGE_EXT: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/heic": "heic",
+  "image/heif": "heif",
+  "image/webp": "webp",
+  "image/tiff": "tiff",
+};
+
+/** Run a subprocess; it is killed (SIGKILL) and the call rejects when it exceeds `timeoutMs`. */
+export async function run(cmd: string[], timeoutMs = OCR_TIMEOUT_MS): Promise<{ code: number; out: string; err: string }> {
+  // OMP_THREAD_LIMIT=1: Tesseract uses one thread per process, so a scan cannot saturate the host.
+  const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { ...process.env, OMP_THREAD_LIMIT: "1" } });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    p.kill("SIGKILL");
+  }, timeoutMs);
+  try {
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    if (timedOut) throw new Error(`${cmd[0]} timed out after ${timeoutMs} ms`);
+    return { code, out, err };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function have(bin: string): Promise<boolean> {
@@ -111,13 +149,24 @@ export class TesseractEngine implements OcrEngine {
     });
   }
 
-  async rasterise(pdf: Uint8Array) {
+  async rasterisePage(pdf: Uint8Array, page: number) {
     return withTmp(async (dir) => {
       await writeFile(join(dir, "in.pdf"), pdf);
-      const r = await run(["pdftoppm", "-r", String(OCR_DPI), "-png", join(dir, "in.pdf"), join(dir, "p")]);
+      const base = ["pdftoppm", "-f", String(page), "-l", String(page), "-png", "-singlefile"];
+      const outFile = join(dir, "p");
+      // Render at OCR_DPI; if that would exceed MAX_RASTER_PX on a side, scale the page down instead.
+      let dpi = OCR_DPI;
+      const info = await run(["pdfinfo", "-f", String(page), "-l", String(page), join(dir, "in.pdf")]);
+      const m = /Page\s+\d+\s+size:\s+([\d.]+) x ([\d.]+) pts/.exec(info.out);
+      const longest = m ? Math.max(Number(m[1]), Number(m[2])) : Infinity;
+      let cmd: string[];
+      if (!m || (longest * OCR_DPI) / PT > MAX_RASTER_PX) {
+        cmd = [...base, "-scale-to", String(MAX_RASTER_PX), join(dir, "in.pdf"), outFile];
+        dpi = m ? (MAX_RASTER_PX * PT) / longest : OCR_DPI;
+      } else cmd = [...base, "-r", String(OCR_DPI), join(dir, "in.pdf"), outFile];
+      const r = await run(cmd);
       if (r.code !== 0) throw new Error("pdftoppm failed: " + r.err.slice(0, 200));
-      const names = (await readdir(dir)).filter((n) => /^p-\d+\.png$/.test(n)).sort();
-      return Promise.all(names.map(async (n) => ({ bytes: new Uint8Array(await Bun.file(join(dir, n)).arrayBuffer()), ext: "png" })));
+      return { bytes: new Uint8Array(await Bun.file(outFile + ".png").arrayBuffer()), ext: "png", dpi };
     });
   }
 }
@@ -126,9 +175,9 @@ export const defaultEngine = new TesseractEngine();
 
 /** Pixel-space OCR pages to the shared structure, in PDF points with a top-left origin. */
 export function toPdfText(pages: OcrPage[], dpi = OCR_DPI, minConf = MIN_CONFIDENCE): PdfText {
-  const k = PT / dpi;
   const out: PdfText = { pages: [], words: [] };
   pages.forEach((p, i) => {
+    const k = PT / (p.dpi ?? dpi);
     out.pages.push({ width: p.width * k, height: p.height * k });
     for (const w of p.words) {
       if (w.conf < minConf) continue;
@@ -154,19 +203,34 @@ export interface Extracted {
 /**
  * Words for a stored file. A PDF with a text layer never touches OCR. An image, or a PDF
  * without text, goes to OCR if the engine is there; otherwise the result is empty with a note.
+ * It never throws for OCR reasons: an unsupported type, too many pages or an engine failure
+ * gives an empty result with a note, which the caller stores as a review parse.
  */
 export async function extractDocument(bytes: Uint8Array, mime: string, engine: OcrEngine = defaultEngine): Promise<Extracted> {
-  const isPdf = mime === "application/pdf";
-  if (isPdf) {
+  const empty: PdfText = { pages: [], words: [] };
+  if (mime === "application/pdf") {
     const pdf = await extractWords(bytes.slice()); // pdf.js takes ownership of the buffer it is given
     if (hasTextLayer(pdf)) return { pdf, ocr: false };
-    if (!(await engine.available())) return { pdf, ocr: false, note: "scanned PDF without text; OCR engine not available" };
-    const pages = await engine.rasterise(bytes);
-    const ocr = await Promise.all(pages.map((p) => engine.recognise(p.bytes, p.ext)));
-    return { pdf: toPdfText(ocr), ocr: true };
+    const max = maxOcrPages();
+    if (pdf.pages.length > max) return { pdf: { pages: pdf.pages, words: [] }, ocr: false, note: `scanned PDF has ${pdf.pages.length} pages; OCR is limited to ${max} (FINANCE_OCR_MAX_PAGES)` };
+    try {
+      if (!(await engine.available())) return { pdf, ocr: false, note: "scanned PDF without text; OCR engine not available" };
+      const ocr: OcrPage[] = [];
+      for (let n = 1; n <= pdf.pages.length; n++) {
+        const img = await engine.rasterisePage(bytes, n); // one page at a time
+        ocr.push({ ...(await engine.recognise(img.bytes, img.ext)), dpi: img.dpi });
+      }
+      return { pdf: toPdfText(ocr), ocr: true };
+    } catch (e) {
+      return { pdf: { pages: pdf.pages, words: [] }, ocr: false, note: `OCR failed: ${(e as Error).message}`.slice(0, 300) };
+    }
   }
-  const empty: PdfText = { pages: [], words: [] };
-  if (!(await engine.available())) return { pdf: empty, ocr: false, note: "image; OCR engine not available" };
-  const ext = mime.split("/")[1]?.replace("jpeg", "jpg") ?? "png";
-  return { pdf: toPdfText([await engine.recognise(bytes, ext)]), ocr: true };
+  const ext = IMAGE_EXT[mime.toLowerCase()];
+  if (!ext) return { pdf: empty, ocr: false, note: `unsupported file type ${mime.slice(0, 80)}; not sent to OCR` };
+  try {
+    if (!(await engine.available())) return { pdf: empty, ocr: false, note: "image; OCR engine not available" };
+    return { pdf: toPdfText([await engine.recognise(bytes, ext)]), ocr: true };
+  } catch (e) {
+    return { pdf: empty, ocr: false, note: `OCR failed: ${(e as Error).message}`.slice(0, 300) };
+  }
 }

@@ -38,6 +38,11 @@ a PDF that has one.
   If they are missing, or `FINANCE_OCR=off`, scans get the review note "OCR engine not
   available". The Docker image installs them unless built with `--build-arg WITH_OCR=false`.
   `FINANCE_OCR_LANGS` sets the languages (default `deu+fra+ita+eng`).
+- **Bounded.** Pages are rasterised and read one at a time, one subprocess at a time, with
+  one Tesseract thread; the longest raster side is capped at 4000 px (a huge MediaBox is scaled
+  down); each subprocess is killed after 120 s. A scan over `FINANCE_OCR_MAX_PAGES` pages
+  (default 20) is not read and goes to review with a note. Only PNG, JPEG, HEIC/HEIF, WebP and
+  TIFF reach the engine; any other type, and any OCR failure, ends as a review parse with a note.
 - **Preprocessing not adopted.** Deskew and contrast (ImageMagick) were tried on synthetic
   skewed pages and did not change Tesseract's result, which already handles small skew, so
   they stay out until a real scan needs them.
