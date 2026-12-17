@@ -18,3 +18,9 @@ test("sniff handles UTF-16 with a BOM", () => {
 test("sniff rejects other XML", () => {
   expect(isCamt053(new TextEncoder().encode("<a/>"))).toBe(false);
 });
+
+test("sniff honours a declared ISO-8859-1 encoding and refuses an unknown one", () => {
+  const latin = `<?xml version="1.0" encoding="ISO-8859-1"?><!-- Zürich --><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"/>`;
+  expect(isCamt053(Uint8Array.from(latin, (c) => c.charCodeAt(0)))).toBe(true);
+  expect(isCamt053(new TextEncoder().encode(latin.replace("ISO-8859-1", "x-nonsense")))).toBe(false);
+});
