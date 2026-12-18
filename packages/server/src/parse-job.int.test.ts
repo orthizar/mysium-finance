@@ -156,6 +156,8 @@ integration("parse job", (db) => {
     expect(typeof first.counterparty).toBe("string");
     const plain = rows.find((r) => r.amount === "-500")!;
     expect(plain).toMatchObject({ vd: null, pd: null, details: [], category_hint: null, fx: null, boxes: [] });
+    // Absent means SQL NULL, not a JSON null.
+    expect((await one(sql`select count(*)::int as n from transactions where owner = ${owner} and fx is null`)).n).toBe(2);
     const p = await currentParse(sql, id);
     expect(p).toMatchObject({ parser: "rep", status: "ok", error: null });
     expect(p.pages).toEqual(words.pages);
@@ -300,6 +302,7 @@ integration("parse job", (db) => {
     const t2 = await one(sql`select isin, name, units, price, box from trades where file_id = ${bare}`);
     expect(t2).toEqual({ isin: null, name: null, units: null, price: null, box: null });
     expect((await one(sql`select box from holdings where file_id = ${bare}`)).box).toBeNull();
+    expect((await one(sql`select (select count(*) from trades where file_id = ${bare} and box is null)::int + (select count(*) from holdings where file_id = ${bare} and box is null)::int as n`)).n).toBe(2);
     expect((await currentParse(sql, bare)).summary).toMatchObject({ date: null, periodEnd: null });
     expect((await rowCounts(sql, owner)).fees).toBe(1); // no commission, no fee
   });

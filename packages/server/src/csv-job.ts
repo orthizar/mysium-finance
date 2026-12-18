@@ -1,6 +1,9 @@
-import { decodeCsv, PARSER_VERSION, parseCsv, validateMapping, type Check, type CsvMapping, type ParsedStatement, type Sql } from "@finance/core";
+import { db, decodeCsv, PARSER_VERSION, parseCsv, schema, validateMapping, type Check, type CsvMapping, type ParsedStatement, type Sql } from "@finance/core";
+import { and, eq } from "drizzle-orm";
 import { coverageOf, storeStatement } from "./statements";
 import { pathOf } from "./store";
+
+const { parses, settings, transactions, statements } = schema;
 
 /** A CSV may only be a few MB of text; anything larger is not a bank export. */
 export const MAX_CSV_BYTES = 5 * 1024 * 1024;
@@ -9,7 +12,7 @@ export const MAX_CSV_BYTES = 5 * 1024 * 1024;
 export const MAPPINGS_KEY = "csv_mappings";
 
 export async function loadMappings(sql: Sql, owner: string): Promise<CsvMapping[]> {
-  const [row] = await sql`select value from settings where owner = ${owner} and key = ${MAPPINGS_KEY}`;
+  const [row] = await db(sql).select({ value: settings.value }).from(settings).where(and(eq(settings.owner, owner), eq(settings.key, MAPPINGS_KEY)));
   return Array.isArray(row?.value) ? (row!.value as CsvMapping[]) : [];
 }
 
@@ -47,26 +50,24 @@ export async function parseCsvFile(sql: Sql, file: { id: string; owner: string; 
   const fileId = file.id;
   const mappings = await loadMappings(sql, file.owner);
   const pick = pickMapping(await rawText(file.sha256), mappings);
-  await sql.begin(async (tx) => {
+  await db(sql).transaction(async (tx) => {
     // Existing bookings are replaced only by a parse that reconciles and is not already covered:
     // a deleted or edited mapping must not wipe good data, so otherwise they stay and only a review parse is recorded.
     const review = async (checks: Check[], error: string | null, summary: object = {}, parser = "csv") => {
-      await tx`update parses set current = false where file_id = ${fileId}`;
-      await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary, error)
-               values (${fileId}, ${parser}, ${PARSER_VERSION}, 'review', ${tx.json(checks as never)}, ${tx.json([])}, ${tx.json(summary as never)}, ${error})`;
+      await tx.update(parses).set({ current: false }).where(eq(parses.fileId, fileId));
+      await tx.insert(parses).values({ fileId, parser, parserVersion: PARSER_VERSION, status: "review", checks, pages: [], summary, error });
     };
     if (!pick.ok) return review(pick.checks, pick.reason);
     const r = pick.statement;
-    const cover = await coverageOf(tx as unknown as Sql, file.owner, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId);
+    const cover = await coverageOf(tx, file.owner, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId);
     const checks = [...r.checks, cover];
     const summary = { account: r.account, kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
     if (!cover.ok) return review(checks, null, summary, "csv:" + pick.mapping.name);
-    await tx`update parses set current = false where file_id = ${fileId}`;
-    await tx`delete from transactions where file_id = ${fileId}`;
-    await tx`delete from statements where file_id = ${fileId}`;
-    await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary)
-             values (${fileId}, ${"csv:" + pick.mapping.name}, ${PARSER_VERSION}, 'ok', ${tx.json(checks as never)}, ${tx.json([])}, ${tx.json(summary as never)})`;
-    await storeStatement(tx as unknown as Sql, file.owner, fileId, r);
+    await tx.update(parses).set({ current: false }).where(eq(parses.fileId, fileId));
+    await tx.delete(transactions).where(eq(transactions.fileId, fileId));
+    await tx.delete(statements).where(eq(statements.fileId, fileId));
+    await tx.insert(parses).values({ fileId, parser: "csv:" + pick.mapping.name, parserVersion: PARSER_VERSION, status: "ok", checks, pages: [], summary });
+    await storeStatement(tx, file.owner, fileId, r);
   });
 }
 
