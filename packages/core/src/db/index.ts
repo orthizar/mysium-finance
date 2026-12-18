@@ -13,11 +13,11 @@ export const db = (sql: Runner): Db => drizzle({ client: sql as Sql });
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /** `passwordFile` defaults to DATABASE_PASSWORD_FILE; the migration connection passes DATABASE_MIGRATE_PASSWORD_FILE (a different role). */
-export function connect(url = process.env.DATABASE_URL, passwordFile = process.env.DATABASE_PASSWORD_FILE): Sql {
+export function connect(url = process.env.DATABASE_URL, passwordFile = process.env.DATABASE_PASSWORD_FILE, max = 5): Sql {
   if (!url) throw new Error("DATABASE_URL is not set");
   const pwFile = passwordFile;
   const password = pwFile ? require("node:fs").readFileSync(pwFile, "utf8").trim() : undefined;
-  return postgres(url, { max: 5, password, transform: { undefined: null } });
+  return postgres(url, { max, password, transform: { undefined: null } });
 }
 
 /** Apply migrations/*.sql in name order, each once, under an advisory lock. */

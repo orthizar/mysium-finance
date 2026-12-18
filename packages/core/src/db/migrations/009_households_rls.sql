@@ -217,9 +217,10 @@ begin
       execute format('create policy worker on %I for all to finance_app using (%s) with check (%s)', t, mine || worker, mine || worker);
     end loop;
 
-    -- Categories: the preset (household null) is read-only to the app; a household manages its own.
+    -- Categories: the preset (household null) is read-only to the app, and like every table readable only inside a context;
+    -- a household manages its own.
     drop policy if exists household_read on categories;
-    create policy household_read on categories for select to finance_app using (household_id is null or household_id = app_household());
+    create policy household_read on categories for select to finance_app using (app_household() is not null and (household_id is null or household_id = app_household()));
     drop policy if exists household_insert on categories;
     create policy household_insert on categories for insert to finance_app with check (household_id = app_household());
     drop policy if exists household_update on categories;
