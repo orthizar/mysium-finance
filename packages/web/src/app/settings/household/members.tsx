@@ -22,7 +22,7 @@ export function Members({ household }: { household: Household }) {
     const r = await call(method, path, body);
     setBusy(false);
     if (!r.ok) {
-      setError(errorMessage(op, r.status, r.error));
+      setError(errorMessage(op, r.status, r.code));
       return false;
     }
     setDone(success);

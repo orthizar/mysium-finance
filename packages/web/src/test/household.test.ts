@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
+  CODES,
   ContractError,
   errorMessage,
   isPrivate,
+  kindLabel,
   maskNumber,
   memberActions,
   numberLabel,
@@ -18,7 +20,7 @@ const member = (o: Record<string, unknown> = {}) => ({ userId: "u1", username: "
 const account = (o: Record<string, unknown> = {}) => ({
   id: "a1",
   number: "CH9300762011623852957",
-  kind: "giro",
+  kind: "account",
   private: false,
   mine: false,
   canMakePrivate: true,
@@ -94,18 +96,34 @@ describe("which actions are allowed", () => {
 });
 
 describe("error messages", () => {
-  test("add: unknown user, other household, already a member, network", () => {
+  test("codes decide the message, whatever the status", () => {
+    expect(errorMessage("add", 404, "unknown_user")).toContain("signed in");
+    expect(errorMessage("add", 409, "other_household")).toContain("another household");
+    expect(errorMessage("add", 409, "already_member")).toContain("already a member");
+    expect(errorMessage("remove", 409, "last_admin")).toContain("at least one admin");
+    expect(errorMessage("role", 403, "not_admin")).toContain("admin");
+    expect(errorMessage("privacy", 409, "no_change")).toContain("Nothing changed");
+    expect(errorMessage("add", 500, "other_household")).toContain("another household");
+  });
+  test("without a known code it falls back to the status; network failure is its own message", () => {
     expect(errorMessage("add", 404)).toContain("signed in");
-    expect(errorMessage("add", 409, "user belongs to another household")).toContain("another household");
-    expect(errorMessage("add", 409, "already a member")).toContain("already a member");
+    expect(errorMessage("add", 404, "weird")).toContain("signed in");
     expect(errorMessage("add", null)).toContain("Could not reach");
   });
-  test("no message echoes server text", () => {
+  test("server text is never echoed", () => {
     expect(errorMessage("add", 409, "secret-name is in household X")).not.toContain("secret-name");
   });
-  test("every operation and status gives plain text", () => {
+  test("every operation, status and code gives plain text", () => {
     for (const op of ["add", "role", "remove", "leave", "privacy"] as const)
-      for (const s of [null, 400, 401, 403, 404, 409, 500]) expect(errorMessage(op, s).length).toBeGreaterThan(10);
+      for (const s of [null, 400, 401, 403, 404, 409, 500]) for (const c of [undefined, ...CODES]) expect(errorMessage(op, s, c).length).toBeGreaterThan(10);
+  });
+});
+
+describe("account kinds", () => {
+  test("labels", () => {
+    expect(kindLabel("account")).toBe("Bank account");
+    expect(kindLabel("card")).toBe("Credit card");
+    expect(kindLabel("other")).toBe("Other");
   });
 });
 

@@ -14,7 +14,12 @@ export default async function Documents({ searchParams }: { searchParams: Promis
   const list = show === "review" ? review : files;
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Documents</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Documents</h1>
+        <Link href="/accounts" className="inline-flex min-h-11 items-center text-sm text-brand-ink underline">
+          Accounts
+        </Link>
+      </div>
       <div className="flex gap-2 text-sm">
         <Link href="/documents" aria-current={show !== "review" ? "page" : undefined} className="rounded-full border border-border px-3 py-1.5 aria-[current=page]:bg-muted">
           All {files.length}

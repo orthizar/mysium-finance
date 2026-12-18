@@ -112,7 +112,7 @@ export function numberLabel(raw: string): string {
   return s.length <= 8 ? s : `ending ${s.slice(-4).split("").join(" ")}`;
 }
 
-export const KIND_LABEL: Record<string, string> = { giro: "Current account", card: "Card", depot: "Depot", savings: "Savings" };
+export const KIND_LABEL: Record<string, string> = { account: "Bank account", card: "Credit card" };
 export const kindLabel = (k: string): string => KIND_LABEL[k] ?? k.charAt(0).toUpperCase() + k.slice(1);
 
 export type PrivacyAction = "make-private" | "make-shared" | null;
@@ -149,22 +149,36 @@ export function memberActions(h: Pick<Household, "role" | "members">, m: Member)
 
 export type Op = "add" | "role" | "remove" | "leave" | "privacy";
 
-/** Plain-English message for a failed call (`status` null means the network failed). */
-export function errorMessage(op: Op, status: number | null, serverError?: string): string {
+/** Stable error codes the backend sends next to `error`. */
+export const CODES = ["unknown_user", "other_household", "already_member", "last_admin", "not_admin", "not_found", "no_change", "invalid"] as const;
+export type ErrorCode = (typeof CODES)[number];
+export const asCode = (v: unknown): ErrorCode | undefined => CODES.find((c) => c === v);
+
+/** Plain-English message for a failed call (`status` null means the network failed). Codes first, then status. Server text is never shown. */
+export function errorMessage(op: Op, status: number | null, code?: string): string {
   if (status === null) return "Could not reach the server. Check your connection and try again.";
   if (status === 401) return "You are signed out. Reload the page and sign in again.";
-  if (status === 403) return op === "privacy" ? "You are not allowed to change this account." : "Only an admin can do that.";
-  if (op === "add") {
-    if (status === 404) return "No one with that username has signed in yet. Ask them to sign in once, then try again.";
-    if (status === 400) return "Enter the exact username, as it appears when they sign in.";
-    if (status === 409) {
-      const e = (serverError ?? "").toLowerCase();
-      if (e.includes("another household")) return "That person already belongs to another household that has data. They need to leave it first.";
-      if (e.includes("already")) return "That person is already a member of your household.";
-      return "That person cannot be added: they are already in your household, or in another one that has data.";
-    }
+  switch (asCode(code)) {
+    case "unknown_user":
+      return "No one with that username has signed in yet. Ask them to sign in once, then try again.";
+    case "other_household":
+      return "That person already belongs to another household that has data. They need to leave it first.";
+    case "already_member":
+      return "That person is already a member of your household.";
+    case "last_admin":
+      return "A household needs at least one admin. Make someone else an admin first.";
+    case "not_admin":
+      return op === "privacy" ? "You are not allowed to change this account." : "Only an admin can do that.";
+    case "not_found":
+      return op === "privacy" ? "This account is no longer available to you. Reload the page." : "That member is no longer in the household. Reload the page.";
+    case "no_change":
+      return "Nothing changed: it already had that setting. Reload the page.";
+    case "invalid":
+      return op === "add" ? "Enter the exact username, as it appears when they sign in." : "That request was not accepted. Reload the page and try again.";
   }
-  if (status === 404) return op === "privacy" ? "This account is no longer available to you. Reload the page." : "That member is no longer in the household. Reload the page.";
-  if (status === 409) return op === "privacy" ? "The account already has that setting. Reload the page." : "A household needs at least one admin. Make someone else an admin first.";
+  if (status === 403) return op === "privacy" ? "You are not allowed to change this account." : "Only an admin can do that.";
+  if (status === 400) return op === "add" ? "Enter the exact username, as it appears when they sign in." : "That request was not accepted. Reload the page and try again.";
+  if (status === 404) return op === "add" ? "No one with that username has signed in yet. Ask them to sign in once, then try again." : op === "privacy" ? "This account is no longer available to you. Reload the page." : "That member is no longer in the household. Reload the page.";
+  if (status === 409) return op === "add" ? "That person cannot be added: they are already in your household, or in another one that has data." : op === "privacy" ? "Nothing changed: it already had that setting. Reload the page." : "A household needs at least one admin. Make someone else an admin first.";
   return `Something went wrong (error ${status}). Try again.`;
 }

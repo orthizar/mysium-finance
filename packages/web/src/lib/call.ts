@@ -3,8 +3,8 @@ export interface CallResult {
   ok: boolean;
   /** null when the network failed. */
   status: number | null;
-  /** The server's short `error` text, if it sent one. */
-  error?: string;
+  /** The server's stable `code`, if it sent one. Its `error` text is never shown. */
+  code?: string;
 }
 
 export async function call(method: string, path: string, body?: unknown): Promise<CallResult> {
@@ -14,12 +14,12 @@ export async function call(method: string, path: string, body?: unknown): Promis
       headers: body === undefined ? undefined : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    let error: string | undefined;
+    let code: string | undefined;
     if (!r.ok) {
       const j: unknown = await r.json().catch(() => null);
-      if (typeof j === "object" && j !== null && typeof (j as { error?: unknown }).error === "string") error = (j as { error: string }).error;
+      if (typeof j === "object" && j !== null && typeof (j as { code?: unknown }).code === "string") code = (j as { code: string }).code;
     }
-    return { ok: r.ok, status: r.status, error };
+    return { ok: r.ok, status: r.status, code };
   } catch {
     return { ok: false, status: null };
   }

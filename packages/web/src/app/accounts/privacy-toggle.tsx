@@ -20,7 +20,7 @@ export function PrivacyToggle({ account }: { account: Account }) {
     const r = await call("PATCH", `/accounts/${encodeURIComponent(account.id)}/privacy`, { private: toPrivate });
     setBusy(false);
     setOpen(false);
-    if (!r.ok) return setError(errorMessage("privacy", r.status, r.error));
+    if (!r.ok) return setError(errorMessage("privacy", r.status, r.code));
     router.refresh();
   }
 
