@@ -23,6 +23,22 @@ discussing, share an anonymised `dump.ts` excerpt.
 - Conventional Commits; the body explains why.
 - Amounts are integer Rappen. Migrations are append-only.
 
+## Changing the database schema
+
+The schema is declared in `packages/core/src/db/schema.ts` (Drizzle,
+[RFC 0002](docs/rfcs/0002-drizzle.md)). Migrations stay hand-reviewable `NNN_name.sql` files.
+
+1. Edit `schema.ts`.
+2. `bun run db:generate <name>` writes the next `migrations/NNN_<name>.sql` and refreshes
+   `db/schema.snapshot.json`. Commit both.
+3. Read the SQL. Backfills, functions, roles and grants that Drizzle does not model go into the
+   same file by hand.
+
+Never edit an applied migration. CI's "schema drift" job applies all migrations to a fresh
+Postgres and fails if they disagree with `schema.ts` or the snapshot. Locally,
+`DATABASE_URL=postgres://… bun test packages/core/src/db` runs the same check (the database
+test skips without it; the role needs `CREATE DATABASE`).
+
 ## Flow
 
 1. For anything larger than a small fix, open an issue or discussion first, and keep the issue
