@@ -1,6 +1,7 @@
 import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, schema, type Sql } from "@finance/core";
 import { unzipSync } from "fflate";
 import { matchOnUpload } from "./csv-job";
+import type { Ctx } from "./scope";
 import { put } from "./store";
 
 const ACCEPT = /\.(pdf|xml|csv|jpe?g|png|heic|webp)$/i;
@@ -14,7 +15,7 @@ export interface Ingested {
 }
 
 /** Store an upload (a ZIP is expanded) and queue a parse for each new file. */
-export async function ingest(sql: Sql, who: { owner: string; householdId: string }, name: string, bytes: Uint8Array): Promise<Ingested[]> {
+export async function ingest(sql: Sql, who: Ctx, name: string, bytes: Uint8Array): Promise<Ingested[]> {
   if (/\.zip$/i.test(name) || (bytes[0] === 0x50 && bytes[1] === 0x4b)) {
     const entries = unzipSync(bytes, { filter: (f) => ACCEPT.test(f.name) && !f.name.startsWith("__MACOSX") });
     const out: Ingested[] = [];
@@ -26,16 +27,15 @@ export async function ingest(sql: Sql, who: { owner: string; householdId: string
   // XML is accepted only as ISO 20022 camt.053 (the namespace sits in the root element).
   if (ext === "xml" && bytes.length > MAX_XML_BYTES) return [{ name, skipped: "XML larger than 20 MB" }];
   if (ext === "xml" && !isCamt053(bytes)) return [{ name, skipped: "XML, but not camt.053" }];
-  // A CSV is stored only when one of the owner's mappings reconciles it; otherwise it is refused, never guessed.
+  // A CSV is stored only when one of the household's mappings reconciles it; otherwise it is refused, never guessed.
   if (ext === "csv") {
-    const why = await matchOnUpload(sql, who.owner, bytes);
+    const why = await matchOnUpload(sql, who.householdId, bytes);
     if (why) return [{ name, skipped: why }];
   }
   const sha = await put(bytes);
   const [row] = await db(sql)
     .insert(schema.files)
     .values({
-      owner: who.owner,
       householdId: who.householdId,
       sha256: sha,
       name,
@@ -43,7 +43,7 @@ export async function ingest(sql: Sql, who: { owner: string; householdId: string
       size: bytes.length,
       kind: ext === "pdf" ? kindFromName(name) : ext === "xml" ? "camt053" : ext === "csv" ? "csv" : "receipt",
     })
-    .onConflictDoNothing({ target: [schema.files.owner, schema.files.sha256] })
+    .onConflictDoNothing({ target: [schema.files.householdId, schema.files.sha256] })
     .returning({ id: schema.files.id });
   if (!row) return [{ name, duplicate: true }];
   await jobs.enqueue(sql, "parse", { fileId: row.id }, "cpu", who.householdId);

@@ -2,6 +2,7 @@ import { db, orm, schema, type Sql } from "@finance/core";
 import { Hono } from "hono";
 import { ingest, type Ingested } from "../ingest";
 import type { Env } from "../identity";
+import type { Ctx } from "../scope";
 
 /** Ingest tokens: `mf_` + 32 random bytes, base64url. Only the SHA-256 is stored. */
 export function newToken(): string {
@@ -31,29 +32,28 @@ export const MAX_INGEST = 50 * 1024 * 1024;
 const ACCEPT = /\.(pdf|zip|csv|jpe?g|png|heic|webp)$/i;
 
 export interface TokenDeps {
-  /** The token's id, owner string, user and household, for a live (not revoked) token with this hash. */
-  find(hash: string): Promise<{ id: string; owner: string; userId: string | null; householdId: string } | undefined>;
-  touch(id: string): Promise<void>;
-  ingest(who: { owner: string; householdId: string }, name: string, bytes: Uint8Array): Promise<Ingested[]>;
+  /** The token's id, user and household, for a live (not revoked) token with this hash whose user still belongs to its household. */
+  find(hash: string): Promise<{ tokenId: string; userId: string; householdId: string } | undefined>;
+  touch(tokenId: string): Promise<void>;
+  ingest(who: Ctx, name: string, bytes: Uint8Array): Promise<Ingested[]>;
 }
 
 const { and, desc, eq, isNull, sql: q } = orm;
-const { households, ingestTokens } = schema;
+const { ingestTokens, memberships } = schema;
 
 export function sqlDeps(sql: Sql): TokenDeps {
   return {
     async find(hash) {
+      // The membership join makes a token die with the person's place in the household.
       const [r] = await db(sql)
-        .select({ id: ingestTokens.id, owner: ingestTokens.owner, userId: ingestTokens.userId, householdId: ingestTokens.householdId })
+        .select({ tokenId: ingestTokens.id, userId: memberships.userId, householdId: ingestTokens.householdId })
         .from(ingestTokens)
+        .innerJoin(memberships, and(eq(memberships.userId, ingestTokens.userId), eq(memberships.householdId, ingestTokens.householdId)))
         .where(and(eq(ingestTokens.tokenHash, hash), isNull(ingestTokens.revokedAt)));
-      if (!r) return undefined;
-      // A token written by a backend older than migration 007 has no household yet: its owner's household is the one that carries that owner string.
-      const householdId = r.householdId ?? (await db(sql).select({ id: households.id }).from(households).where(eq(households.legacyOwner, r.owner)))[0]?.id;
-      return householdId ? { ...r, householdId } : undefined;
+      return r;
     },
-    async touch(id) {
-      await db(sql).update(ingestTokens).set({ lastUsedAt: q`now()` }).where(eq(ingestTokens.id, id));
+    async touch(tokenId) {
+      await db(sql).update(ingestTokens).set({ lastUsedAt: q`now()` }).where(eq(ingestTokens.id, tokenId));
     },
     ingest: (who, name, bytes) => ingest(sql, who, name, bytes),
   };
@@ -81,7 +81,7 @@ export function ingestRoute(deps: TokenDeps, limiter = new RateLimiter(60, 10 * 
     const m = /^Bearer\s+(\S+)$/.exec(c.req.header("authorization") ?? "");
     const tok = m ? await deps.find(hashToken(m[1]!)) : undefined;
     if (!tok) return c.json(fail("unauthorized", "token missing or revoked"), 401);
-    if (!limiter.allow(tok.id)) return c.json(fail("rate limited", "too many uploads, try again later"), 429);
+    if (!limiter.allow(tok.tokenId)) return c.json(fail("rate limited", "too many uploads, try again later"), 429);
     if (Number(c.req.header("content-length") ?? 0) > MAX_INGEST + 1024 * 1024)
       return c.json(fail("too large", "upload larger than 50 MB"), 413);
     const body = await c.req.parseBody({ all: true });
@@ -94,22 +94,22 @@ export function ingestRoute(deps: TokenDeps, limiter = new RateLimiter(60, 10 * 
         results.push({ name: f.name, skipped: "not a PDF, image or ZIP" });
         continue;
       }
-      results.push(...(await deps.ingest({ owner: tok.owner, householdId: tok.householdId }, f.name, new Uint8Array(await f.arrayBuffer()))));
+      results.push(...(await deps.ingest({ householdId: tok.householdId, userId: tok.userId }, f.name, new Uint8Array(await f.arrayBuffer()))));
     }
-    await deps.touch(tok.id);
+    await deps.touch(tok.tokenId);
     return c.json(summarise(results));
   });
   return app;
 }
 
-/** Token management for the Settings page; mounted under /v1, so the owner is already set. */
+/** Token management for the Settings page; mounted under /v1, so the household and user are already set. A token is personal: a member lists and revokes their own. */
 export function tokenRoutes(sql: Sql) {
   const app = new Hono<Env>();
   app.get("/tokens", async (c) => {
     const rows = await db(sql)
       .select({ id: ingestTokens.id, name: ingestTokens.name, created_at: ingestTokens.createdAt, last_used_at: ingestTokens.lastUsedAt })
       .from(ingestTokens)
-      .where(and(eq(ingestTokens.owner, c.get("owner")), isNull(ingestTokens.revokedAt)))
+      .where(and(eq(ingestTokens.householdId, c.get("householdId")), eq(ingestTokens.userId, c.get("userId")), isNull(ingestTokens.revokedAt)))
       .orderBy(desc(ingestTokens.createdAt));
     return c.json({ tokens: rows });
   });
@@ -119,7 +119,7 @@ export function tokenRoutes(sql: Sql) {
     const token = newToken();
     const [row] = await db(sql)
       .insert(ingestTokens)
-      .values({ owner: c.get("owner"), userId: c.get("userId"), householdId: c.get("householdId"), name: label, tokenHash: hashToken(token) })
+      .values({ userId: c.get("userId"), householdId: c.get("householdId"), name: label, tokenHash: hashToken(token) })
       .returning({ id: ingestTokens.id, name: ingestTokens.name, created_at: ingestTokens.createdAt });
     return c.json({ ...row, token }, 201);
   });
@@ -127,7 +127,7 @@ export function tokenRoutes(sql: Sql) {
     const r = await db(sql)
       .update(ingestTokens)
       .set({ revokedAt: q`now()` })
-      .where(and(eq(ingestTokens.id, c.req.param("id")), eq(ingestTokens.owner, c.get("owner")), isNull(ingestTokens.revokedAt)))
+      .where(and(eq(ingestTokens.id, c.req.param("id")), eq(ingestTokens.householdId, c.get("householdId")), eq(ingestTokens.userId, c.get("userId")), isNull(ingestTokens.revokedAt)))
       .returning({ id: ingestTokens.id });
     return r.length ? c.json({ revoked: true }) : c.json({ error: "not found" }, 404);
   });

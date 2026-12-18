@@ -25,14 +25,14 @@ export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: str
  */
 export async function parseFile(sql: Sql, fileId: string, extract = readAndExtract, parse = parseDoc) {
   const [file] = await db(sql)
-    .select({ id: files.id, owner: files.owner, householdId: files.householdId, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
+    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
     .from(files)
     .where(eq(files.id, fileId));
   if (!file) return;
   // Files stored before a kind was known (or before its parser existed) are classified again.
   const kind = reclassify(file.kind, file.name);
   if (kind !== file.kind) {
-    await db(sql).update(files).set({ kind }).where(eq(files.id, fileId));
+    await db(sql).update(files).set({ kind }).where(and(eq(files.id, fileId), eq(files.householdId, file.householdId)));
     file.kind = kind;
   }
   if (file.kind === "camt053") return parseCamtFile(sql, file);
@@ -56,12 +56,13 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
   }
 
   await db(sql).transaction(async (tx) => {
-    await tx.update(parses).set({ current: false }).where(eq(parses.fileId, fileId));
-    await tx.delete(transactions).where(eq(transactions.fileId, fileId));
-    await tx.delete(statements).where(eq(statements.fileId, fileId));
-    await tx.delete(trades).where(eq(trades.fileId, fileId));
-    await tx.delete(fees).where(eq(fees.fileId, fileId));
-    await tx.delete(holdings).where(eq(holdings.fileId, fileId));
+    const hid = file.householdId;
+    await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
+    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
+    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
+    await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
+    await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
+    await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
     const base = { fileId, householdId: file.householdId, parser: file.kind, parserVersion: PARSER_VERSION };
     if (!r) {
       await tx.insert(parses).values({ ...base, status: "review", pages: pdf.pages, error: note ?? (ocr ? "read by OCR; no parser for this document type yet" : "no parser for this document type yet") });
@@ -90,8 +91,8 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
         await tx
           .insert(trades)
           .values({
-            owner: file.owner,
             householdId: file.householdId,
+            privateTo: file.privateTo,
             fileId,
             kind: t.kind,
             tradeDate: t.date,
@@ -106,23 +107,23 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
             box: t.box ?? null,
             dedupeKey: tradeKey(t),
           })
-          .onConflictDoNothing({ target: [trades.owner, trades.dedupeKey] });
+          .onConflictDoNothing({ target: [trades.householdId, trades.dedupeKey] });
       }
       // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
       // Only reconciled documents write fees; the key is the document's, not the file's, so the same document twice adds its fees once.
       for (const f of feeRows(r)) {
         // A row stored without a depot (006 backfill, or an older parse) is the same fee: drop it, or /fees counts it twice.
-        if (f.account) await tx.delete(fees).where(and(eq(fees.owner, file.owner), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account)));
+        if (f.account) await tx.delete(fees).where(and(eq(fees.householdId, hid), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account)));
         await tx
           .insert(fees)
-          .values({ owner: file.owner, householdId: file.householdId, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
-          .onConflictDoNothing({ target: [fees.owner, fees.dedupeKey] });
+          .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
+          .onConflictDoNothing({ target: [fees.householdId, fees.dedupeKey] });
       }
       for (const h of r.holdings) {
         await tx
           .insert(holdings)
-          .values({ owner: file.owner, householdId: file.householdId, fileId, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
-          .onConflictDoNothing({ target: [holdings.owner, holdings.asOf, holdings.isin] });
+          .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
+          .onConflictDoNothing({ target: [holdings.householdId, holdings.asOf, holdings.isin] });
       }
       return;
     }
@@ -130,7 +131,7 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
     // that does not reconcile creates no account, statement or booking: it waits in review.
     const books = mayBook(r);
     // A bank account may arrive twice (PDF and camt.053); card bills have one source.
-    const cover = books && r.kind === "account" ? await coverageOf(tx, file.owner, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId) : undefined;
+    const cover = books && r.kind === "account" ? await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId) : undefined;
     const checks = cover ? [...r.checks, cover] : r.checks;
     await tx.insert(parses).values({
       ...base,
@@ -139,14 +140,14 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
       pages: pdf.pages,
       summary: { account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length },
     });
-    if (books && (cover?.ok ?? true)) await storeStatement(tx, file.owner, fileId, r);
+    if (books && (cover?.ok ?? true)) await storeStatement(tx, file, r);
   });
 }
 
 interface FileRow {
   id: string;
-  owner: string;
-  householdId: string | null;
+  householdId: string;
+  privateTo: string | null;
   sha256: string;
 }
 
@@ -161,15 +162,16 @@ async function parseCamtFile(sql: Sql, file: FileRow) {
     error = e instanceof Error ? e.message : String(e);
   }
   await db(sql).transaction(async (tx) => {
-    await tx.update(parses).set({ current: false }).where(eq(parses.fileId, fileId));
-    await tx.delete(transactions).where(eq(transactions.fileId, fileId));
-    await tx.delete(statements).where(eq(statements.fileId, fileId));
+    const hid = file.householdId;
+    await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
+    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
+    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
     const perStmt: Check[][] = [];
     for (const s of stmts) {
       // A statement that fails its own balances, or whose period is already booked, creates no bookings.
-      const cover = s.account ? await coverageOf(tx, file.owner, s.account, { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId) : undefined;
+      const cover = s.account ? await coverageOf(tx, file.householdId, s.account, { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId) : undefined;
       perStmt.push(cover ? [...s.checks, cover] : s.checks);
-      if (s.reconciled && cover?.ok) await storeStatement(tx, file.owner, fileId, s);
+      if (s.reconciled && cover?.ok) await storeStatement(tx, file, s);
     }
     const checks = labelChecks(stmts, perStmt);
     const ok = !error && stmts.length > 0 && stmts.every((s) => s.reconciled) && checks.every((c) => c.ok);

@@ -1,5 +1,5 @@
 import { db, decodeCsv, orm, PARSER_VERSION, parseCsv, schema, validateMapping, type Check, type CsvMapping, type ParsedStatement, type Sql } from "@finance/core";
-const { and, eq } = orm;
+const { and, eq, isNull } = orm;
 import { coverageOf, storeStatement } from "./statements";
 import { pathOf } from "./store";
 
@@ -8,11 +8,11 @@ const { parses, settings, transactions, statements } = schema;
 /** A CSV may only be a few MB of text; anything larger is not a bank export. */
 export const MAX_CSV_BYTES = 5 * 1024 * 1024;
 
-/** Settings key holding the owner's mappings: a JSON array of CsvMapping, no migration needed. */
+/** Settings key holding the household's mappings: a JSON array of CsvMapping, no migration needed. */
 export const MAPPINGS_KEY = "csv_mappings";
 
-export async function loadMappings(sql: Sql, owner: string): Promise<CsvMapping[]> {
-  const [row] = await db(sql).select({ value: settings.value }).from(settings).where(and(eq(settings.owner, owner), eq(settings.key, MAPPINGS_KEY)));
+export async function loadMappings(sql: Sql, householdId: string): Promise<CsvMapping[]> {
+  const [row] = await db(sql).select({ value: settings.value }).from(settings).where(and(eq(settings.householdId, householdId), isNull(settings.userId), eq(settings.key, MAPPINGS_KEY)));
   return Array.isArray(row?.value) ? (row!.value as CsvMapping[]) : [];
 }
 
@@ -45,36 +45,37 @@ export function pickMapping(text: string, mappings: CsvMapping[]): Pick {
 
 const rawText = async (sha256: string) => decodeCsv(new Uint8Array(await Bun.file(pathOf(sha256)).arrayBuffer()));
 
-/** Parse a stored CSV by the owner's mappings and replace its statement and bookings. Idempotent. */
-export async function parseCsvFile(sql: Sql, file: { id: string; owner: string; householdId: string | null; sha256: string }) {
+/** Parse a stored CSV by the household's mappings and replace its statement and bookings. Idempotent. */
+export async function parseCsvFile(sql: Sql, file: { id: string; householdId: string; privateTo: string | null; sha256: string }) {
   const fileId = file.id;
-  const mappings = await loadMappings(sql, file.owner);
+  const mappings = await loadMappings(sql, file.householdId);
   const pick = pickMapping(await rawText(file.sha256), mappings);
   await db(sql).transaction(async (tx) => {
     // Existing bookings are replaced only by a parse that reconciles and is not already covered:
     // a deleted or edited mapping must not wipe good data, so otherwise they stay and only a review parse is recorded.
+    const hid = file.householdId;
     const review = async (checks: Check[], error: string | null, summary: object = {}, parser = "csv") => {
-      await tx.update(parses).set({ current: false }).where(eq(parses.fileId, fileId));
+      await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
       await tx.insert(parses).values({ fileId, householdId: file.householdId, parser, parserVersion: PARSER_VERSION, status: "review", checks, pages: [], summary, error });
     };
     if (!pick.ok) return review(pick.checks, pick.reason);
     const r = pick.statement;
-    const cover = await coverageOf(tx, file.owner, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId);
+    const cover = await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId);
     const checks = [...r.checks, cover];
     const summary = { account: r.account, kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
     if (!cover.ok) return review(checks, null, summary, "csv:" + pick.mapping.name);
-    await tx.update(parses).set({ current: false }).where(eq(parses.fileId, fileId));
-    await tx.delete(transactions).where(eq(transactions.fileId, fileId));
-    await tx.delete(statements).where(eq(statements.fileId, fileId));
+    await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
+    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
+    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
     await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: PARSER_VERSION, status: "ok", checks, pages: [], summary });
-    await storeStatement(tx, file.owner, fileId, r);
+    await storeStatement(tx, file, r);
   });
 }
 
 /** For the upload: whether a stored mapping matches, with a message when not. */
-export async function matchOnUpload(sql: Sql, owner: string, bytes: Uint8Array): Promise<string | undefined> {
+export async function matchOnUpload(sql: Sql, householdId: string, bytes: Uint8Array): Promise<string | undefined> {
   if (bytes.length > MAX_CSV_BYTES) return "CSV larger than 5 MB";
-  const p = pickMapping(decodeCsv(bytes), await loadMappings(sql, owner));
+  const p = pickMapping(decodeCsv(bytes), await loadMappings(sql, householdId));
   if (p.ok) return undefined;
   const failed = p.checks.filter((c) => !c.ok).map((c) => c.name);
   return `CSV skipped: ${p.reason}${failed.length ? ` (failed: ${failed.join("; ")})` : ""}`;

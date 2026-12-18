@@ -1,7 +1,8 @@
 import { CATEGORIES, Classifier, counterparty, db, merchantKey, orm, ruleLabel, salarySources, schema, UNCATEGORISED, type Rule, type Sql, type TxnIn } from "@finance/core";
+import { householdOf } from "./scope";
 
-const { and, desc, eq, sql: q } = orm;
-const { accounts, categories, rules: rulesTable, settings, transactions } = schema;
+const { and, desc, eq, isNull, sql: q } = orm;
+const { accounts, categories, households, rules: rulesTable, settings, transactions } = schema;
 
 export const DEFAULT_THRESHOLD = 0.8;
 
@@ -17,13 +18,15 @@ export async function seedCategories(sql: Sql) {
 }
 
 /**
- * Re-categorise every booking of an owner that a person has not labelled.
+ * Re-categorise every booking of a household that a person has not labelled. The worker acts for
+ * the household, not for a person, so private bookings are included: each booking's category is
+ * its own, and nothing but the household's rules and the classifier's evaluation is shared.
  * Deterministic layers first; the classifier, trained on everything those layers
  * and the person labelled, fills the rest when it is confident enough.
  * Anything below the threshold stays uncategorised for the review inbox (and,
  * once inference is wired, the LLM).
  */
-export async function categoriseOwner(sql: Sql, owner: string) {
+export async function categoriseHousehold(sql: Sql, householdId: string) {
   const d = db(sql);
   const rows = await d
     .select({
@@ -37,14 +40,14 @@ export async function categoriseOwner(sql: Sql, owner: string) {
       month: q<string>`to_char(${transactions.bookingDate}, 'YYYY-MM')`,
     })
     .from(transactions)
-    .where(eq(transactions.owner, owner));
+    .where(householdOf(transactions, householdId));
   const rules = (await d
     .select({ field: rulesTable.field, pattern: rulesTable.pattern, category_id: rulesTable.categoryId })
     .from(rulesTable)
-    .where(eq(rulesTable.owner, owner))
+    .where(householdOf(rulesTable, householdId))
     .orderBy(desc(q`length(${rulesTable.pattern})`))) as Rule[];
-  const accountNumbers = (await d.select({ number: accounts.number }).from(accounts).where(eq(accounts.owner, owner))).map((r) => String(r.number));
-  const setting = async (key: string) => (await d.select({ value: settings.value }).from(settings).where(and(eq(settings.owner, owner), eq(settings.key, key))))[0];
+  const accountNumbers = (await d.select({ number: accounts.number }).from(accounts).where(householdOf(accounts, householdId))).map((r) => String(r.number));
+  const setting = async (key: string) => (await d.select({ value: settings.value }).from(settings).where(and(householdOf(settings, householdId), isNull(settings.userId), eq(settings.key, key))))[0];
   const s = await setting("own_names");
   const ownNames = ((s?.value as string[] | undefined) ?? (process.env.FINANCE_OWN_NAMES ?? "").split(",")).map((n) => n.trim().normalize("NFC").toUpperCase()).filter(Boolean);
   const th = await setting("auto_threshold");
@@ -97,19 +100,45 @@ export async function categoriseOwner(sql: Sql, owner: string) {
   await d.transaction(async (tx) => {
     for (const t of txns) {
       if (t.source === "user") {
-        await tx.update(transactions).set({ counterparty: t.counterparty, merchant: merchantKey(t.counterparty) }).where(eq(transactions.id, t.id));
+        await tx.update(transactions).set({ counterparty: t.counterparty, merchant: merchantKey(t.counterparty) }).where(and(eq(transactions.id, t.id), householdOf(transactions, householdId)));
         continue;
       }
       const l = labels.get(t.id);
       await tx
         .update(transactions)
         .set({ counterparty: t.counterparty, merchant: merchantKey(t.counterparty), categoryId: l?.category ?? UNCATEGORISED, categorySource: l?.source ?? null, categoryConfidence: l?.confidence ?? null })
-        .where(eq(transactions.id, t.id));
+        .where(and(eq(transactions.id, t.id), householdOf(transactions, householdId)));
     }
     await tx
       .insert(settings)
-      .values({ owner, householdId: q`(select id from households where legacy_owner = ${owner})`, key: "classifier_eval", value: evaluation })
-      .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value: q`excluded.value` } });
+      .values({ householdId, key: "classifier_eval", value: evaluation })
+      .onConflictDoUpdate({ target: [settings.householdId, settings.key], targetWhere: isNull(settings.userId), set: { value: q`excluded.value` } });
   });
   return { total: txns.length, labelled: labels.size, ...evaluation };
+}
+
+/** What a queued categorise job carries: `householdId`, or the `owner` string an older backend queued. */
+export interface CategorisePayload {
+  householdId?: string;
+  owner?: string;
+}
+
+/**
+ * The household a categorise job is for. A job queued before migration 008 carries the old
+ * `owner` string, which the household keeps as `legacy_owner`: resolved once here, then the job
+ * runs like any other. Neither a household id nor a known owner is a failed job, never a guess.
+ */
+export async function householdOfJob(sql: Sql, p: CategorisePayload): Promise<string> {
+  if (p.householdId) return p.householdId;
+  if (p.owner) {
+    const [h] = await db(sql).select({ id: households.id }).from(households).where(eq(households.legacyOwner, p.owner));
+    if (h) return h.id;
+  }
+  throw new Error("categorise job names no known household");
+}
+
+/** Queue a categorise for a household unless one is already waiting: it covers every file parsed before it runs. */
+export async function enqueueCategorise(sql: Sql, householdId: string) {
+  await sql`insert into jobs (kind, payload, household_id) select 'categorise', ${sql.json({ householdId })}, ${householdId}::uuid
+            where not exists (select 1 from jobs where kind = 'categorise' and status = 'queued' and payload->>'householdId' = ${householdId})`;
 }
