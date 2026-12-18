@@ -2,7 +2,8 @@ import { db, extractDocument, orm, parse as parseDoc, parseCamt053, PARSER_VERSI
 const { and, eq, isNull } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
-import { coverageOf, labelChecks, storeStatement } from "./statements";
+import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
+import { visibleTo } from "./scope";
 import { pathOf } from "./store";
 
 const { files, fees, holdings, parses, statements, trades, transactions } = schema;
@@ -13,6 +14,9 @@ export const OCR_NOT_BOOKED = "read by OCR; bookings from scans are not created 
 async function readAndExtract(file: { sha256: string; mime: string }): Promise<Extracted> {
   return extractDocument(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()), file.mime);
 }
+
+/** Whose rows a parse of this file may compare with: the person the file is private to, else its uploader (nobody for a legacy shared file). */
+export const viewerOf = (f: { privateTo: string | null; uploadedBy: string | null }) => f.privateTo ?? f.uploadedBy;
 
 /** Whether a parse may create an account, a statement and bookings. */
 export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: string }): boolean {
@@ -25,7 +29,7 @@ export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: str
  */
 export async function parseFile(sql: Scoped, fileId: string, extract = readAndExtract, parse = parseDoc) {
   const [file] = await db(sql)
-    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
+    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
     .from(files)
     .where(eq(files.id, fileId));
   if (!file) return;
@@ -58,8 +62,10 @@ export async function parseFile(sql: Scoped, fileId: string, extract = readAndEx
   await db(sql).transaction(async (tx) => {
     const hid = file.householdId;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
-    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
+    // Rows in an account that is now private to somebody else stay as they are.
+    const kept = await foreignAccountIds(tx, file);
+    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
+    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
     await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
     await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
     await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
@@ -113,7 +119,7 @@ export async function parseFile(sql: Scoped, fileId: string, extract = readAndEx
       // Only reconciled documents write fees; the key is the document's, not the file's, so the same document twice adds its fees once.
       for (const f of feeRows(r)) {
         // A row stored without a depot (006 backfill, or an older parse) is the same fee: drop it, or /fees counts it twice.
-        if (f.account) await tx.delete(fees).where(and(eq(fees.householdId, hid), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account)));
+        if (f.account) await tx.delete(fees).where(and(visibleTo(fees, hid, viewerOf(file)), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account)));
         await tx
           .insert(fees)
           .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
@@ -131,7 +137,13 @@ export async function parseFile(sql: Scoped, fileId: string, extract = readAndEx
     // that does not reconcile creates no account, statement or booking: it waits in review.
     const books = mayBook(r);
     // A bank account may arrive twice (PDF and camt.053); card bills have one source.
-    const cover = books && r.kind === "account" ? await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId) : undefined;
+    // A number that is another member's private account stores nothing and says only that it is taken.
+    const taken = books && (await foreignAccount(tx, file, r.account));
+    const cover = taken
+      ? accountRegistered()
+      : books && r.kind === "account"
+        ? await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId, viewerOf(file))
+        : undefined;
     const checks = cover ? [...r.checks, cover] : r.checks;
     await tx.insert(parses).values({
       ...base,
@@ -140,7 +152,7 @@ export async function parseFile(sql: Scoped, fileId: string, extract = readAndEx
       pages: pdf.pages,
       summary: { account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length },
     });
-    if (books && (cover?.ok ?? true)) await storeStatement(tx, file, r);
+    if (books && !taken && (cover?.ok ?? true)) await storeStatement(tx, file, r);
   });
 }
 
@@ -148,6 +160,7 @@ interface FileRow {
   id: string;
   householdId: string;
   privateTo: string | null;
+  uploadedBy: string | null;
   sha256: string;
 }
 
@@ -164,12 +177,14 @@ async function parseCamtFile(sql: Scoped, file: FileRow) {
   await db(sql).transaction(async (tx) => {
     const hid = file.householdId;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
-    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
+    const kept = await foreignAccountIds(tx, file);
+    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
+    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
     const perStmt: Check[][] = [];
     for (const s of stmts) {
       // A statement that fails its own balances, or whose period is already booked, creates no bookings.
-      const cover = s.account ? await coverageOf(tx, file.householdId, s.account, { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId) : undefined;
+      const taken = !!s.account && (await foreignAccount(tx, file, s.account));
+      const cover = taken ? accountRegistered() : s.account ? await coverageOf(tx, file.householdId, s.account, { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId, viewerOf(file)) : undefined;
       perStmt.push(cover ? [...s.checks, cover] : s.checks);
       if (s.reconciled && cover?.ok) await storeStatement(tx, file, s);
     }

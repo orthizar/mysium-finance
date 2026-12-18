@@ -215,7 +215,31 @@ and a token stops working when its user leaves the household).
 
 Writers set `household_id` and copy `private_to`: from the account to its statements and bookings
 (a new account takes the file's), from the file to the evidence rows (trades, holdings, fees). A
-file that feeds a private account becomes private to that person. The worker acts for a household,
+file records who uploaded it (`files.uploaded_by`: the web upload's user, the ingest token's user,
+inherited by ZIP entries; null for files stored before 008). A file may feed a private account only
+when its uploader is that account's person, and then it becomes private to them; shared accounts
+take any member's file and the file stays shared. Otherwise (another member's upload, or no
+recorded uploader) the parse stores nothing, leaves the account untouched and ends in review
+with the generic check "this account number is already registered in your household". The overlap
+check of a parse sees only the rows its file's viewer may see. A private booking recategorised with
+"similar" changes that booking only (no household rule). A payback link counts for a member only
+when both its expense and its income are visible to them. The classifier trains and is evaluated on
+shared bookings only. Privacy hides contents, not existence, from housemates: uploading bytes that
+already exist in the household answers `{ name, duplicate: true }` whether the existing file is
+shared or private to someone else, and never names it.
+
+Rows of an account take `private_to` from that account on every parse; only evidence rows with no
+account (trades, holdings, fees) take it from the file. A parse that is refused for an account
+private to somebody else leaves that file's existing statements and bookings there untouched. A
+shared booking is labelled from shared data only (shared account numbers, shared payroll).
+
+Known limits (accepted): privacy hides contents, not existence.
+- The generic "already registered in your household" check reveals that a private account number exists.
+- A payback income can be linked once: if anna links a shared income to her private expense, bea's
+  later attempt to link it to a shared expense is accepted but is a silent no-op.
+- Any member's private upload can claim an IBAN first.
+- Evidence rows share household-wide unique keys: an identical trade, fee or holding recorded
+  privately by one member makes another member's identical shared row a silent no-op. The worker acts for a household,
 not a person, so parsing and categorising see private rows of that one household
 (`householdOf`); a categorise job's payload is `{ householdId }`, and a job an older backend queued
 with `{ owner }` is resolved once through `households.legacy_owner`: since migration 009 that

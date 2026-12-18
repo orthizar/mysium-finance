@@ -1,10 +1,11 @@
 import "./int-env";
 import { enqueueCategorise, householdOfJob } from "./categorise-job";
-import { counterparty, merchantKey, type Extracted, type ParsedDoc, type Sql } from "@finance/core";
+import { coverageOf } from "./statements";
+import { counterparty, db as drizzle, merchantKey, type CsvMapping, type Extracted, type ParsedDoc, type Sql } from "@finance/core";
 import { expect, test } from "bun:test";
 import { Hono } from "hono";
 import { type Env } from "./identity";
-import { integration, categoriseHousehold, authMiddleware, resolveIdentity, parseFile, sqlDeps, appOf } from "./int-support";
+import { integration, ingest, categoriseHousehold, authMiddleware, resolveIdentity, parseFile, sqlDeps, appOf } from "./int-support";
 import { inRequest } from "./request";
 
 import { csvRoutes } from "./routes/csv";
@@ -330,7 +331,7 @@ integration("household scoping", (db) => {
     await sql`update transactions set category_id = null, category_source = null where id = ${w.t.p3}`;
   });
 
-  test("a parse writes household_id and copies private_to from the file or the account, and a file feeding a private account becomes private", async () => {
+  test("a parse writes household_id and copies private_to from the file or the account, and a shared file cannot feed a private account", async () => {
     const { sql } = db();
     await setup();
     const anna = client(sql, { userId: w.anna, householdId: w.A });
@@ -342,7 +343,7 @@ integration("household scoping", (db) => {
         txns: [{ date, amount, text: "Scoping " + account, details: [], boxes: [] }] }) as unknown as ParsedDoc;
     const file = async (priv: string | null, name: string) => {
       const sha = await put(new TextEncoder().encode(name));
-      return (await one(sql`insert into files (household_id, private_to, sha256, name, mime, size, kind) values (${w.A}, ${priv}, ${sha}, ${name}, 'application/pdf', 5, 'rep') returning id`)).id as string;
+      return (await one(sql`insert into files (household_id, private_to, uploaded_by, sha256, name, mime, size, kind) values (${w.A}, ${priv}, ${priv}, ${sha}, ${name}, 'application/pdf', 5, 'rep') returning id`)).id as string;
     };
     const rowsOf = async (fileId: string) => ({
       accounts: (await sql`select distinct a.household_id, a.private_to from accounts a join statements s on s.account_id = a.id where s.file_id = ${fileId}`).map((r) => ({ ...r })),
@@ -359,11 +360,10 @@ integration("household scoping", (db) => {
     await parseFile(sql, f2, extract, () => statement("CH0000000012", "2025-04-02", 1000, -200));
     const priv = { household_id: w.A, private_to: w.anna };
     expect(await rowsOf(f2)).toEqual({ accounts: [priv], statements: [priv], transactions: [priv] });
-    // A shared file into anna's private account: its rows are private, and so is the file from now on.
-    const f3 = await file(null, "scoping-f3");
+    // anna's private file into her own private account: its rows are private to her (a shared file is refused, see below).
+    const f3 = await file(w.anna, "scoping-f3");
     await parseFile(sql, f3, extract, () => statement(IBAN_PRIVATE, "2025-04-03", 1000, -300));
     expect(await rowsOf(f3)).toEqual({ accounts: [priv], statements: [priv], transactions: [priv] });
-    expect((await sql`select private_to from files where id = ${f3}`)[0]!.private_to).toBe(w.anna);
     // Re-parsing keeps it all private.
     await parseFile(sql, f3, extract, () => statement(IBAN_PRIVATE, "2025-04-03", 1000, -300));
     expect(await rowsOf(f3)).toEqual({ accounts: [priv], statements: [priv], transactions: [priv] });
@@ -410,6 +410,8 @@ integration("household scoping", (db) => {
     expect((await post(benTok, "token bytes ben")).status).toBe(200);
     expect((await sql`select household_id, private_to from files where sha256 = ${await put(new TextEncoder().encode("token bytes bea"))}`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: null }]);
     expect((await sql`select household_id from files where sha256 = ${await put(new TextEncoder().encode("token bytes ben"))}`).map((r) => r.household_id)).toEqual([w.B]);
+    expect((await sql`select uploaded_by from files where sha256 = ${await put(new TextEncoder().encode("token bytes bea"))}`)[0]!.uploaded_by).toBe(w.bea);
+    expect((await sql`select uploaded_by from files where sha256 = ${await put(new TextEncoder().encode("token bytes ben"))}`)[0]!.uploaded_by).toBe(w.ben);
     expect(await sqlDeps(sql).find(hashToken(beaTok))).toEqual({ tokenId: expect.any(String), userId: w.bea, householdId: w.A });
     // The upload is visible to the household's members, not to the other household.
     expect((await client(sql, { userId: w.anna, householdId: w.A })("GET", "/files")).json.files.map((x: any) => x.name)).toContain("tok.pdf");
@@ -469,5 +471,301 @@ integration("household scoping", (db) => {
     const refused = await app.request("/v1/me", { headers });
     expect(refused.status).toBe(401);
     expect(await refused.json()).toEqual({ error: "unauthorized" });
+  });
+
+  // ---- Review fixes: private rows never reach, overwrite or train on what a housemate does ----
+  const words: Extracted["pdf"] = { pages: [{ width: 1, height: 1 }], words: [{ page: 1, text: "x", x0: 0, y0: 0, x1: 1, y1: 1 }] };
+  const extract = async () => ({ pdf: words, ocr: false });
+  const REGISTERED = "this account number is already registered in your household";
+  const newFile = async (sql: Sql, household: string, priv: string | null, name: string, kind: string, bytes: string, uploadedBy: string | null = null) => {
+    const sha = await put(new TextEncoder().encode(bytes));
+    return (await one(sql`insert into files (household_id, private_to, uploaded_by, sha256, name, mime, size, kind) values (${household}, ${priv}, ${uploadedBy}, ${sha}, ${name}, 'application/pdf', 5, ${kind}) returning id`)).id as string;
+  };
+  const camt = (iban: string) =>
+    `<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><GrpHdr><MsgId>M1</MsgId></GrpHdr><Stmt><Id>S</Id><Acct><Id><IBAN>${iban}</IBAN></Id></Acct><Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">1000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2025-06-01</Dt></Dt></Bal><Ntry><Amt Ccy="CHF">42.75</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2025-06-10</Dt></BookgDt><ValDt><Dt>2025-06-10</Dt></ValDt><NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Pizzeria Roma</Nm></Cdtr></RltdPties></TxDtls></NtryDtls></Ntry><Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">957.25</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2025-06-30</Dt></Dt></Bal></Stmt></BkToCstmrStmt></Document>`;
+  const csvMapping: CsvMapping = { name: "Example Bank", account: "CH93 0076 2011 6238 5295 7", accountAnchor: { line: 0, column: 2 }, delimiter: ";", skipLines: 2, openingBalance: { line: 0, column: 1 }, closingBalance: { line: 1, column: 1 },
+    columns: { date: "Date", text: ["Text"], amount: "Amount", balance: "Balance" }, dateFormat: "DD.MM.YYYY", number: { thousands: "'", decimal: "." }, sign: "signed", order: "oldest-first" };
+  const csvJun = ["Opening;1'000.00;CH93 0076 2011 6238 5295 7", "Closing;957.25", "Date;Text;Amount;Balance", "10.06.2025;Pizzeria Roma;-42.75;957.25"].join("\n");
+
+  test("a statement for a housemate's private account stores nothing, leaves the account as it was and keeps the upload visible", async () => {
+    const { sql } = db();
+    await setup();
+    const bea = client(sql, { userId: w.bea, householdId: w.A });
+    expect((await bea("PUT", "/csv-mappings", csvMapping)).status).toBe(200);
+    const acctBefore = JSON.stringify(await sql`select * from accounts where id = ${w.acct.private}`);
+    const stBefore = (await sql`select count(*)::int as n from statements where account_id = ${w.acct.private}`)[0]!.n;
+    const pdf = (kind: string) => ({ kind, account: IBAN_PRIVATE, reconciled: true, checks: [{ name: "opening + entries = closing", ok: true, expected: 0, actual: 0 }], opening: 100000, closing: 95725, periodStart: "2025-06-01", periodEnd: "2025-06-30",
+      txns: [{ date: "2025-06-10", amount: -4275, text: "Pizzeria Roma", details: [], boxes: [] }] }) as unknown as ParsedDoc;
+    const run = async (name: string, kind: string, bytes: string, parse?: () => ParsedDoc, priv: string | null = null, by: string | null = w.bea) => {
+      const f = await newFile(sql, w.A, priv, name, kind, bytes, by);
+      await parseFile(sql, f, extract, parse);
+      return f;
+    };
+    for (const [name, f] of [
+      ["pdf", await run("fremd.pdf", "rep", "fix1 pdf", () => pdf("card"))], // a card bill would overwrite the account's kind
+      ["camt", await run("fremd.xml", "camt053", camt(IBAN_PRIVATE))],
+      ["csv", await run("fremd.csv", "csv", csvJun)],
+      ["own private file of the other member", await run("fremd2.pdf", "rep", "fix1 pdf2", () => pdf("account"), w.bea)],
+    ] as const) {
+      const rows = {
+        statements: (await sql`select 1 from statements where file_id = ${f}`).length,
+        transactions: (await sql`select 1 from transactions where file_id = ${f}`).length,
+        file: (await sql`select private_to from files where id = ${f}`)[0]!.private_to,
+        parse: (await sql`select status, checks from parses where file_id = ${f} and current`)[0]!,
+      };
+      expect({ name, statements: rows.statements, transactions: rows.transactions }).toEqual({ name, statements: 0, transactions: 0 });
+      expect({ name, file: rows.file }).toEqual({ name, file: name.startsWith("own") ? w.bea : null }); // never re-tagged to anna
+      expect({ name, status: rows.parse.status }).toEqual({ name, status: "review" });
+      const failed = (rows.parse.checks as { name: string; ok: boolean }[]).filter((c) => !c.ok).map((c) => c.name);
+      expect({ name, failed }).toEqual({ name, failed: [REGISTERED] });
+      expect(JSON.stringify(rows.parse.checks)).not.toMatch(/anna|private|privat/i);
+    }
+    expect(JSON.stringify(await sql`select * from accounts where id = ${w.acct.private}`)).toBe(acctBefore);
+    expect((await sql`select count(*)::int as n from statements where account_id = ${w.acct.private}`)[0]!.n).toBe(stBefore);
+    // bea still sees her uploads, with their review parse.
+    expect((await bea("GET", "/files")).json.files.map((x: any) => x.name)).toEqual(expect.arrayContaining(["fremd.pdf", "fremd.xml", "fremd.csv", "fremd2.pdf"]));
+    // anna's own private file into her own private account still books.
+    const own = await run("eigen.pdf", "rep", "fix1 own", () => pdf("account"), w.anna, w.anna);
+    expect((await sql`select private_to from transactions where file_id = ${own}`).map((r) => r.private_to)).toEqual([w.anna]);
+    // A legacy file (no recorded uploader) cannot feed a private account, even when it is private to the owner.
+    const legacy = await run("alt.pdf", "rep", "fix1 legacy", () => pdf("account"), w.anna, null);
+    expect({ rows: (await sql`select 1 from transactions where file_id = ${legacy}`).length, status: (await sql`select status from parses where file_id = ${legacy} and current`)[0]!.status }).toEqual({ rows: 0, status: "review" });
+  });
+
+  test("the owner's own upload of a shared file feeds her private account and both become private to her; shared accounts take any member's file", async () => {
+    const { sql } = db();
+    await setup();
+    const bea = client(sql, { userId: w.bea, householdId: w.A });
+    const stmt = (account: string, date: string, opening: number, amount: number) =>
+      ({ kind: "account", account, reconciled: true, checks: [{ name: "opening + entries = closing", ok: true, expected: 0, actual: 0 }], opening, closing: opening + amount, periodStart: date, periodEnd: date,
+        txns: [{ date, amount, text: "Upload " + date, details: [], boxes: [] }] }) as unknown as ParsedDoc;
+    // anna uploads (a shared file, uploaded_by anna) for her private account.
+    const mine = await newFile(sql, w.A, null, "meins.pdf", "rep", "up mine", w.anna);
+    await parseFile(sql, mine, extract, () => stmt(IBAN_PRIVATE, "2025-07-01", 1000, -100));
+    expect((await sql`select private_to from transactions where file_id = ${mine}`).map((r) => r.private_to)).toEqual([w.anna]);
+    expect((await sql`select private_to from statements where file_id = ${mine}`).map((r) => r.private_to)).toEqual([w.anna]);
+    expect((await sql`select private_to from files where id = ${mine}`)[0]!.private_to).toBe(w.anna);
+    expect((await bea("GET", "/files")).json.files.map((x: any) => x.name)).not.toContain("meins.pdf");
+    // bea uploading the same statement is refused and stays visible to her; the account kind is untouched.
+    const theirs = await newFile(sql, w.A, null, "deins.pdf", "rep", "up theirs", w.bea);
+    await parseFile(sql, theirs, extract, () => stmt(IBAN_PRIVATE, "2025-07-02", 900, -100));
+    expect((await sql`select 1 from transactions where file_id = ${theirs}`).length).toBe(0);
+    expect((await sql`select private_to from files where id = ${theirs}`)[0]!.private_to).toBeNull();
+    expect((await bea("GET", "/files")).json.files.map((x: any) => x.name)).toContain("deins.pdf");
+    // A shared account is open to every member and the file stays shared.
+    const open = await newFile(sql, w.A, null, "offen.pdf", "rep", "up open", w.bea);
+    await parseFile(sql, open, extract, () => stmt(IBAN_SHARED, "2025-07-03", 1000, -100));
+    expect((await sql`select private_to from transactions where file_id = ${open}`).map((r) => r.private_to)).toEqual([null]);
+    expect((await sql`select private_to from files where id = ${open}`)[0]!.private_to).toBeNull();
+  });
+
+  test("uploads record their uploader: web upload, zip entries and ingest tokens", async () => {
+    const { sql } = db();
+    await setup();
+    const who = { householdId: w.A, userId: w.bea };
+    const { zipSync } = await import("fflate");
+    const zip = zipSync({ "a.csv": new TextEncoder().encode("nope"), "b.pdf": new TextEncoder().encode("zip entry b"), "c.pdf": new TextEncoder().encode("zip entry c") });
+    const out = await ingest(sql, who, "bundle.zip", zip);
+    const ids = out.filter((o) => o.id).map((o) => o.id!);
+    expect(ids.length).toBe(2);
+    expect((await sql`select uploaded_by from files where id in ${sql(ids)}`).map((r) => r.uploaded_by)).toEqual([w.bea, w.bea]);
+    const form = new FormData();
+    form.append("file", new File(["web upload bytes"], "web.pdf"));
+    const app = new Hono<Env>();
+    app.use("*", async (c, next) => (c.set("userId", w.anna), c.set("householdId", w.A), inRequest(appOf(sql), c, next)));
+    app.route("/v1", fileRoutes());
+    expect((await app.request("/v1/files", { method: "POST", body: form })).status).toBe(200);
+    expect((await sql`select uploaded_by from files where sha256 = ${await put(new TextEncoder().encode("web upload bytes"))}`)[0]!.uploaded_by).toBe(w.anna);
+  });
+
+  test("the overlap check considers only statements the file's viewer may see", async () => {
+    const { sql } = db();
+    await setup();
+    const period = { start: "2025-03-01", end: "2025-03-31", kind: "camt053" };
+    const run = (viewer: string | null) => drizzle(sql).transaction((tx) => coverageOf(tx, w.A, IBAN_PRIVATE, period, w.f.shared, viewer));
+    expect((await run(w.anna)).ok).toBe(false); // anna's own private statement overlaps
+    expect((await run(w.bea)).ok).toBe(true);
+    expect((await run(null)).ok).toBe(true);
+  });
+
+  test("a duplicate upload answers the same whether the existing file is shared or private to someone else", async () => {
+    const { sql } = db();
+    await setup();
+    const bea = { householdId: w.A, userId: w.bea };
+    const dupShared = await ingest(sql, bea, "x.pdf", new TextEncoder().encode("scoping shared bytes"));
+    const dupPrivate = await ingest(sql, bea, "x.pdf", new TextEncoder().encode("scoping private bytes"));
+    expect(dupShared).toEqual([{ name: "x.pdf", duplicate: true }]);
+    expect(dupPrivate).toEqual(dupShared);
+    expect(JSON.stringify(dupPrivate)).not.toContain("privat.pdf");
+  });
+
+  test("category with similar:true on a private booking changes that booking only: no household rule, no recategorise", async () => {
+    const { sql } = db();
+    await setup();
+    const anna = client(sql, { userId: w.anna, householdId: w.A });
+    const bea = client(sql, { userId: w.bea, householdId: w.A });
+    await sql`delete from jobs`;
+    const rulesBefore = JSON.stringify((await bea("GET", "/rules")).json);
+    const ruleCount = (await bea("GET", "/rules")).json.rules.length;
+    const sharedBefore = JSON.stringify(await sql`select id, category_id, category_source from transactions where household_id = ${w.A} and private_to is null order by id`);
+    const r = await anna("POST", `/transactions/${w.t.p3}/category`, { category: "food.restaurants", similar: true });
+    expect({ status: r.status, json: r.json }).toEqual({ status: 200, json: { ok: true } });
+    expect((await sql`select category_id, category_source from transactions where id = ${w.t.p3}`)[0]).toMatchObject({ category_id: "food.restaurants", category_source: "user" });
+    expect(JSON.stringify((await bea("GET", "/rules")).json)).toBe(rulesBefore);
+    expect((await sql`select count(*)::int as n from rules where household_id = ${w.A}`)[0]!.n).toBe(ruleCount);
+    expect((await sql`select count(*)::int as n from jobs where kind = 'categorise'`)[0]!.n).toBe(0);
+    expect(JSON.stringify(await sql`select id, category_id, category_source from transactions where household_id = ${w.A} and private_to is null order by id`)).toBe(sharedBefore);
+    // A shared booking keeps the old behaviour: a rule and a recategorise.
+    expect((await anna("POST", `/transactions/${w.t.s3}/category`, { category: "food.restaurants", similar: true })).status).toBe(200);
+    expect((await bea("GET", "/rules")).json.rules.length).toBe(ruleCount + 1);
+    expect((await sql`select count(*)::int as n from jobs where kind = 'categorise'`)[0]!.n).toBe(1);
+    await sql`delete from jobs`;
+    await sql`delete from rules where household_id = ${w.A} and pattern = ${merchantKey(counterparty("Kiosk", []))}`;
+    await sql`update transactions set category_id = null, category_source = null where id in (${w.t.p3}, ${w.t.s3})`;
+  });
+
+  test("a payback link counts only when the caller sees both bookings: a private expense leaves the shared income ordinary income", async () => {
+    const { sql } = db();
+    await setup();
+    const anna = client(sql, { userId: w.anna, householdId: w.A });
+    const bea = client(sql, { userId: w.bea, householdId: w.A });
+    const read = async (who: typeof bea) => JSON.stringify([(await who("GET", "/spending?from=2025-03&to=2025-03")).json, (await who("GET", "/insights?month=2025-03")).json, (await who("GET", "/summary/monthly")).json]);
+    const beaBefore = await read(bea);
+    const annaBefore = await read(anna);
+    // anna's private expense P3 (-400) paid back by the shared income S5 (+400).
+    expect((await anna("POST", `/transactions/${w.t.p3}/reimbursements`, { incomeId: w.t.s5 })).status).toBe(200);
+    expect(await read(bea)).toBe(beaBefore);
+    expect(await read(anna)).not.toBe(annaBefore); // for anna the link nets
+    expect((await bea("GET", `/transactions/${w.t.s1}`)).json.candidates.map((x: any) => x.id)).toContain(w.t.s5); // still a candidate for bea
+    expect((await anna("DELETE", `/reimbursements/${w.t.s5}`)).status).toBe(200);
+    expect(await read(anna)).toBe(annaBefore);
+    expect(await read(bea)).toBe(beaBefore);
+  });
+
+  test("the classifier trains and is evaluated on shared bookings only", async () => {
+    const { sql } = db();
+    const hh = (await one(sql`insert into households (name, legacy_owner) values ('hh-c', 'hh-c') returning id`)).id as string;
+    const [u1, u2] = [(await one(sql`insert into users (username) values ('cara') returning id`)).id as string, (await one(sql`insert into users (username) values ('carl2') returning id`)).id as string];
+    await sql`insert into memberships (household_id, user_id, role) values (${hh}, ${u1}, 'admin'), (${hh}, ${u2}, 'member')`;
+    const f = await newFile(sql, hh, null, "c.pdf", "rep", "classifier file");
+    const acct = async (priv: string | null, n: string) => (await one(sql`insert into accounts (household_id, private_to, kind, number) values (${hh}, ${priv}, 'account', ${n}) returning id`)).id as string;
+    const [shared, priv] = [await acct(null, "CHC1"), await acct(u1, "CHC2")];
+    let n = 0;
+    const add = (a: string, p: string | null, text: string) => sql`insert into transactions (household_id, private_to, account_id, file_id, booking_date, amount, text, dedupe_key) values (${hh}, ${p}, ${a}, ${f}, '2025-03-01', -100, ${text}, ${"c" + n++})`;
+    await sql`insert into rules (household_id, field, pattern, category_id) values (${hh}, 'merchant', ${merchantKey(counterparty("Kiosk Nord", []))}, 'food.restaurants'), (${hh}, 'merchant', ${merchantKey(counterparty("Geheim Bar", []))}, 'food.groceries')`;
+    for (let i = 0; i < 10; i++) await add(shared, null, "Kiosk Nord");
+    await categoriseHousehold(sql, hh);
+    const other = client(sql, { userId: u2, householdId: hh });
+    const evalOf = async () => {
+      const { at, ...rest } = (await other("GET", "/review")).json.evaluation;
+      expect(at).toBeTruthy();
+      return rest;
+    };
+    const before = await evalOf();
+    expect(before.holdout).toBeGreaterThan(0);
+    for (let i = 0; i < 10; i++) await add(priv, u1, "Geheim Bar");
+    await categoriseHousehold(sql, hh);
+    expect(await evalOf()).toEqual(before);
+    // Private bookings still get their rule labels.
+    expect((await sql`select category_id from transactions where household_id = ${hh} and private_to is not null`).every((r) => r.category_id === "food.groceries")).toBe(true);
+  });
+
+  // ---- Second review round ----
+  const stmtDoc = (account: string, date: string, opening: number, amount: number, text = "Zweite Runde") =>
+    ({ kind: "account", account, reconciled: true, checks: [{ name: "opening + entries = closing", ok: true, expected: 0, actual: 0 }], opening, closing: opening + amount, periodStart: date, periodEnd: date,
+      txns: [{ date, amount, text, details: [], boxes: [] }] }) as unknown as ParsedDoc;
+  const stmtXml = (iban: string, day: string) =>
+    `<Stmt><Id>S${iban}</Id><Acct><Id><IBAN>${iban}</IBAN></Id></Acct><Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">1000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>${day}</Dt></Dt></Bal><Ntry><Amt Ccy="CHF">42.75</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>${day}</Dt></BookgDt><ValDt><Dt>${day}</Dt></ValDt><NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Pizzeria Roma</Nm></Cdtr></RltdPties></TxDtls></NtryDtls></Ntry><Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">957.25</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>${day}</Dt></Dt></Bal></Stmt>`;
+  const camtOf = (...stmts: string[]) => `<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><GrpHdr><MsgId>M1</MsgId></GrpHdr>${stmts.join("")}</BkToCstmrStmt></Document>`;
+  const snapshotRows = async (sql: Sql, fileId: string) =>
+    JSON.stringify([await sql`select id, account_id, private_to, amount from transactions where file_id = ${fileId} order by id`, await sql`select id, account_id, private_to from statements where file_id = ${fileId} order by id`]);
+  const failedChecks = async (sql: Sql, fileId: string) =>
+    ((await sql`select checks from parses where file_id = ${fileId} and current`)[0]!.checks as { name: string; ok: boolean }[]).filter((c) => !c.ok).map((c) => c.name);
+
+  test("a reparse of a file that is now foreign to a private account keeps its bookings and records a review parse", async () => {
+    const { sql } = db();
+    await setup();
+    const doc = stmtDoc("CH0000000071", "2025-08-01", 1000, -100);
+    const f = await newFile(sql, w.A, null, "reparse.pdf", "rep", "reparse pdf", w.bea);
+    await parseFile(sql, f, extract, () => doc);
+    const before = await snapshotRows(sql, f);
+    expect(JSON.parse(before)[0].length).toBe(1);
+    await sql`update accounts set private_to = ${w.anna} where household_id = ${w.A} and number = 'CH0000000071'`;
+    await parseFile(sql, f, extract, () => doc);
+    expect(await snapshotRows(sql, f)).toBe(before);
+    expect(await failedChecks(sql, f)).toEqual([REGISTERED]);
+    expect((await sql`select status from parses where file_id = ${f} and current`)[0]!.status).toBe("review");
+    // The same through camt.053, including a file that holds one foreign and one own statement.
+    const x = "CH4431999123000889012";
+    const c = await newFile(sql, w.A, null, "reparse.xml", "camt053", camtOf(stmtXml(x, "2025-08-02")), w.bea);
+    await parseFile(sql, c, extract);
+    const camtBefore = await snapshotRows(sql, c);
+    expect(JSON.parse(camtBefore)[0].length).toBe(1);
+    await sql`update accounts set private_to = ${w.anna} where household_id = ${w.A} and number = ${x}`;
+    await parseFile(sql, c, extract);
+    expect(await snapshotRows(sql, c)).toBe(camtBefore);
+    expect(await failedChecks(sql, c)).toEqual([REGISTERED]);
+  });
+
+  test("an evidence reparse never deletes a housemate's private fee, and evidence keys stay household-wide", async () => {
+    const { sql } = db();
+    await setup();
+    const { feeRows } = await import("./fee-key");
+    const trade = { kind: "buy", date: "2025-05-14", isin: "CH0000000077", name: "Muster Fonds", units: 1, price: 1, gross: 100000, commission: 150, tax: 0, total: -100150 };
+    const evidence = (account?: string) => ({ kind: "evidence", doc: "dep", date: "2025-05-31", account, fields: {}, boxes: [], reconciled: true, txns: [], holdings: [], trades: [trade], checks: [{ name: "totals", ok: true, expected: 1, actual: 1 }] }) as unknown as ParsedDoc;
+    const legacyKey = feeRows(evidence() as never)[0]!.dedupeKey; // a depot-less fee has the legacy key as its key
+    const annaFile = await newFile(sql, w.A, w.anna, "fee-anna.pdf", "dep", "fee anna", w.anna);
+    await sql`insert into fees (household_id, private_to, file_id, kind, fee_date, amount, dedupe_key) values (${w.A}, ${w.anna}, ${annaFile}, 'commission', '2025-05-14', 150, ${legacyKey})`;
+    const beaFile = await newFile(sql, w.A, null, "fee-bea.pdf", "dep", "fee bea", w.bea);
+    await parseFile(sql, beaFile, extract, () => evidence("DEPOT 7"));
+    expect((await sql`select private_to, account from fees where file_id = ${annaFile}`).map((r) => ({ ...r }))).toEqual([{ private_to: w.anna, account: null }]);
+    expect((await sql`select private_to, account from fees where file_id = ${beaFile}`).map((r) => ({ ...r }))).toEqual([{ private_to: null, account: "DEPOT 7" }]);
+    // Known limit: an identical trade recorded privately first makes the other member's identical shared row a silent no-op.
+    await sql`delete from trades where file_id = ${beaFile}`;
+    await sql`insert into trades (household_id, private_to, file_id, kind, trade_date, isin, gross, total, dedupe_key) values (${w.A}, ${w.anna}, ${annaFile}, 'buy', '2025-05-14', 'CH0000000077', 100000, -100150, ${"buy|2025-05-14|CH0000000077|1|-100150"})`;
+    await parseFile(sql, beaFile, extract, () => evidence("DEPOT 7"));
+    expect((await sql`select count(*)::int as n from trades where file_id = ${beaFile}`)[0]!.n).toBe(0);
+  });
+
+  test("rows of an account take private_to from that account, on the first parse and on a reparse of a mixed camt file", async () => {
+    const { sql } = db();
+    await setup();
+    const priv = "CH6309000000250097798";
+    const shared = "CH5204835012345678009";
+    await sql`insert into accounts (household_id, private_to, kind, number) values (${w.A}, ${w.anna}, 'account', ${priv})`;
+    const f = await newFile(sql, w.A, null, "gemischt.xml", "camt053", camtOf(stmtXml(priv, "2025-09-01"), stmtXml(shared, "2025-09-02")), w.anna);
+    const rows = async () => (await sql`select a.number, t.private_to as t, s.private_to as s from transactions t join accounts a on a.id = t.account_id join statements s on s.file_id = t.file_id and s.account_id = a.id where t.file_id = ${f} order by a.number`).map((r) => ({ ...r }));
+    const expected = [{ number: priv, t: w.anna, s: w.anna }, { number: shared, t: null, s: null }].sort((a, b) => a.number.localeCompare(b.number));
+    await parseFile(sql, f, extract);
+    expect(await rows()).toEqual(expected);
+    await parseFile(sql, f, extract); // the file is private to anna by now; the shared account's rows stay shared
+    expect(await rows()).toEqual(expected);
+  });
+
+  test("a shared booking is labelled from shared data only: a private IBAN or private payroll changes nothing for it", async () => {
+    const { sql } = db();
+    const hh = (await one(sql`insert into households (name, legacy_owner) values ('hh-d', 'hh-d') returning id`)).id as string;
+    const u = (await one(sql`insert into users (username) values ('dora') returning id`)).id as string;
+    await sql`insert into memberships (household_id, user_id, role) values (${hh}, ${u}, 'admin')`;
+    const f = await newFile(sql, hh, null, "d.pdf", "rep", "label file");
+    const acct = async (priv: string | null, n: string) => (await one(sql`insert into accounts (household_id, private_to, kind, number) values (${hh}, ${priv}, 'account', ${n}) returning id`)).id as string;
+    const [sh, pr] = [await acct(null, "CH1111111111111111111"), await acct(u, "CH2222222222222222222")];
+    let n = 0;
+    const add = async (a: string, p: string | null, date: string, amount: number, text: string) =>
+      (await one(sql`insert into transactions (household_id, private_to, account_id, file_id, booking_date, amount, text, dedupe_key) values (${hh}, ${p}, ${a}, ${f}, ${date}, ${amount}, ${text}, ${"d" + n++}) returning id`)).id as string;
+    const toPrivateIban = await add(sh, null, "2025-05-01", -1000, "Zahlung an CH2222222222222222222");
+    const toSharedIban = await add(sh, null, "2025-05-02", -1000, "Zahlung an CH1111111111111111111");
+    const privToPrivateIban = await add(pr, u, "2025-05-03", -1000, "Zahlung an CH2222222222222222222");
+    for (const m of ["2025-01", "2025-02", "2025-03", "2025-04"]) await add(pr, u, m + "-25", 600000, "Gutschrift Muster AG");
+    const sharedFromPayroll = await add(sh, null, "2025-05-25", 600000, "Gutschrift Muster AG");
+    const privPayroll = await add(pr, u, "2025-05-26", 600000, "Gutschrift Muster AG");
+    await categoriseHousehold(sql, hh);
+    const cat = async (id: string) => (await sql`select category_id, category_source from transactions where id = ${id}`)[0]!;
+    expect(await cat(toPrivateIban)).not.toMatchObject({ category_id: "transfer.own" });
+    expect(await cat(toSharedIban)).toMatchObject({ category_id: "transfer.own", category_source: "transfer" });
+    expect(await cat(sharedFromPayroll)).not.toMatchObject({ category_id: "income.salary" });
+    // Private bookings may use the whole household's context.
+    expect(await cat(privToPrivateIban)).toMatchObject({ category_id: "transfer.own" });
+    expect(await cat(privPayroll)).toMatchObject({ category_id: "income.salary" });
   });
 });

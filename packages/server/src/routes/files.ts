@@ -2,7 +2,7 @@ import { bigintsToStrings, jobs, orm, PARSER_VERSION, schema } from "@finance/co
 import { Hono } from "hono";
 import { ingest } from "../ingest";
 import { rawHeaders } from "../raw";
-import { categoriesOf, ctxOf, dbOf, txOf, visible } from "../scope";
+import { categoriesOf, ctxOf, dbOf, txOf, visible, visibleIncomeIds } from "../scope";
 import { pathOf } from "../store";
 
 export const MAX_UPLOAD = 200 * 1024 * 1024;
@@ -153,7 +153,7 @@ export function fileRoutes() {
       })
       .from(transactions)
       .leftJoin(categories, and(eq(categories.id, q`coalesce(${transactions.categoryId}, 'other.uncategorised')`), categoriesOf(ctx.householdId)))
-      .where(and(visible(transactions, ctx), notInArray(transactions.id, d.select({ id: reimbursements.incomeId }).from(reimbursements).where(visible(reimbursements, ctx)))))
+      .where(and(visible(transactions, ctx), notInArray(transactions.id, visibleIncomeIds(d, ctx))))
       .groupBy(q`1`)
       .orderBy(q`1`);
     // Reimbursement income is subtracted from the month of the expense it pays back.

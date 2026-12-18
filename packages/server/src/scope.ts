@@ -1,4 +1,4 @@
-import { db, orm, schema, type Db, type Scoped } from "@finance/core";
+import { alias, db, orm, schema, type Db, type Scoped } from "@finance/core";
 import type { Context } from "hono";
 import type { Env } from "./identity";
 
@@ -39,8 +39,33 @@ type Private = InHousehold & { privateTo: AnyPgColumn };
 export function visible(t: Private, ctx: Ctx): ReturnType<typeof and>;
 export function visible(t: InHousehold, ctx: Ctx): ReturnType<typeof and>;
 export function visible(t: InHousehold & { privateTo?: AnyPgColumn }, ctx: Ctx) {
-  const mine = eq(t.householdId, ctx.householdId);
-  return t.privateTo ? and(mine, or(isNull(t.privateTo), eq(t.privateTo, ctx.userId))) : mine;
+  return visibleTo(t, ctx.householdId, ctx.userId);
+}
+
+/**
+ * The same condition for a viewer who may be nobody: `viewer` null sees shared rows only. The worker
+ * parses a file as the person the file is private to (or as nobody when it is shared).
+ */
+export function visibleTo(t: InHousehold & { privateTo?: AnyPgColumn }, householdId: string, viewer: string | null) {
+  const mine = eq(t.householdId, householdId);
+  if (!t.privateTo) return mine;
+  return and(mine, viewer === null ? isNull(t.privateTo) : or(isNull(t.privateTo), eq(t.privateTo, viewer)));
+}
+
+/**
+ * Income bookings whose payback link the caller may count: the link, its expense and its income are
+ * all visible. A link to somebody's private expense is ignored, so the shared income stays income.
+ */
+export function visibleIncomeIds(d: Db, ctx: Ctx) {
+  const e = alias(schema.transactions, "le");
+  const i = alias(schema.transactions, "li");
+  const r = schema.reimbursements;
+  return d
+    .select({ id: r.incomeId })
+    .from(r)
+    .innerJoin(e, eq(e.id, r.expenseId))
+    .innerJoin(i, eq(i.id, r.incomeId))
+    .where(and(visible(r, ctx), visible(e, ctx), visible(i, ctx)));
 }
 
 /**

@@ -2,7 +2,7 @@ import { alias, bigintsToStrings, CATEGORIES, computeAggregates, jobs, merchantK
 import { Hono, type Context } from "hono";
 import { totalFees } from "../fee-key";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
-import { categoriesOf, ctxOf, dbOf, txOf, visible, type Ctx } from "../scope";
+import { categoriesOf, ctxOf, dbOf, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
 
 const { and, count, desc, eq, gt, inArray, isNull, lt, notInArray, or, sql: q } = orm;
 const { budgets, categories, fees, goals, reimbursements, rules, settings, transactions } = schema;
@@ -25,7 +25,7 @@ function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
     .from(reimbursements)
     .innerJoin(i, eq(i.id, reimbursements.incomeId))
     .where(and(eq(reimbursements.expenseId, t.id), visible(reimbursements, ctx), visible(i, ctx)));
-  const incomeIds = d.select({ id: reimbursements.incomeId }).from(reimbursements).where(visible(reimbursements, ctx));
+  const incomeIds = visibleIncomeIds(d, ctx);
   return d.$with("net").as(
     d
       .select({
@@ -83,9 +83,10 @@ export function money() {
       .update(transactions)
       .set({ categoryId: category, categorySource: "user", categoryConfidence: 1 })
       .where(and(eq(transactions.id, c.req.param("id")), visible(transactions, ctx)))
-      .returning({ counterparty: transactions.counterparty, merchant: transactions.merchant });
+      .returning({ counterparty: transactions.counterparty, merchant: transactions.merchant, privateTo: transactions.privateTo });
     if (!t) return c.json({ error: "not found" }, 404);
-    if (similar) {
+    // A private booking is recategorised alone: a household-wide rule would publish its merchant to the household.
+    if (similar && t.privateTo === null) {
       const pattern = t.merchant ?? merchantKey(String(t.counterparty ?? ""));
       if (pattern) {
         await d
@@ -281,7 +282,7 @@ export function money() {
                 gt(transactions.amount, 0n),
                 q`${transactions.amount} <= ${-r.amount}`,
                 q`${transactions.bookingDate} between ${r.bookingDate}::date and ${r.bookingDate}::date + 60`,
-                notInArray(transactions.id, d.select({ id: reimbursements.incomeId }).from(reimbursements).where(visible(reimbursements, ctx))),
+                notInArray(transactions.id, visibleIncomeIds(d, ctx)),
                 q`coalesce(${transactions.categoryId}, '') not like 'transfer.%'`,
                 q`coalesce(${transactions.categoryId}, '') <> 'income.salary'`,
               ),

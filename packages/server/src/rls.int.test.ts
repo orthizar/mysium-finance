@@ -33,7 +33,7 @@ async function seedHousehold(sql: Sql, key: string, members: string[], presets: 
     await sql`insert into memberships (household_id, user_id, role) values (${h}, ${u!.id}, ${users.length === 1 ? "admin" : "member"})`;
   }
   const U = users[0]!;
-  const file = async (n: string, p: string | null) => (await sql`insert into files (household_id, private_to, sha256, name, mime, size, kind) values (${h}, ${p}, ${key + n}, ${n + ".pdf"}, 'application/pdf', 1, 'statement') returning id`)[0]!.id as string;
+  const file = async (n: string, p: string | null) => (await sql`insert into files (household_id, private_to, uploaded_by, sha256, name, mime, size, kind) values (${h}, ${p}, ${U}, ${key + n}, ${n + ".pdf"}, 'application/pdf', 1, 'statement') returning id`)[0]!.id as string;
   const f1 = await file("f1", null);
   const f2 = await file("f2", U);
   const acct = async (n: string, p: string | null) => (await sql`insert into accounts (household_id, private_to, kind, number) values (${h}, ${p}, 'account', ${key + n}) returning id`)[0]!.id as string;
@@ -68,7 +68,7 @@ async function seedHousehold(sql: Sql, key: string, members: string[], presets: 
 function insertInto(q: Scoped, t: string, h: string, p: string | null, ids: Household["ids"]) {
   const k = crypto.randomUUID().replaceAll("-", "").slice(0, 24);
   switch (t) {
-    case "files": return q`insert into files (household_id, private_to, sha256, name, mime, size, kind) values (${h}, ${p}, ${k}, 'a.pdf', 'application/pdf', 1, 'statement')`;
+    case "files": return q`insert into files (household_id, private_to, uploaded_by, sha256, name, mime, size, kind) values (${h}, ${p}, ${p}, ${k}, 'a.pdf', 'application/pdf', 1, 'statement')`;
     case "accounts": return q`insert into accounts (household_id, private_to, kind, number) values (${h}, ${p}, 'account', ${k})`;
     case "statements": return q`insert into statements (household_id, private_to, account_id, file_id, opening, closing, reconciled) values (${h}, ${p}, ${ids.account}, ${ids.file}, 0, 1, true)`;
     case "transactions": return q`insert into transactions (household_id, private_to, account_id, file_id, booking_date, amount, text, dedupe_key) values (${h}, ${p}, ${ids.account}, ${ids.file}, '2025-02-01', 1, 'x', ${k})`;

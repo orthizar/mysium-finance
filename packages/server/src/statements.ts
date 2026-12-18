@@ -1,5 +1,6 @@
+import { visibleTo } from "./scope";
 import { check, counterparty, normaliseAccount, orm, schema, type Check, type ParsedStatement, type Tx } from "@finance/core";
-const { and, eq, isNull, ne, sql } = orm;
+const { and, eq, isNull, isNotNull, ne, notInArray, sql } = orm;
 
 const { accounts, files, statements, transactions } = schema;
 
@@ -55,15 +56,15 @@ export function coverage(s: Period & { kind: string }, existing: Stored[]): Chec
  * `exceptFile` are ignored. The per-account advisory lock serialises parses of the same
  * account, so two files cannot both pass.
  */
-export async function coverageOf(tx: Tx, householdId: string, account: string, s: Period & { kind: string }, exceptFile: string): Promise<Check> {
+export async function coverageOf(tx: Tx, householdId: string, account: string, s: Period & { kind: string }, exceptFile: string, viewer: string | null): Promise<Check> {
   const number = normaliseAccount(account);
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`statement|${householdId}|${number}`}, 0))`);
   const rows = await tx
     .select({ start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, kind: files.kind })
     .from(statements)
-    .innerJoin(accounts, and(eq(accounts.id, statements.accountId), eq(accounts.householdId, householdId)))
-    .innerJoin(files, and(eq(files.id, statements.fileId), eq(files.householdId, householdId)))
-    .where(and(eq(statements.householdId, householdId), eq(accounts.number, number), ne(statements.fileId, exceptFile)));
+    .innerJoin(accounts, and(eq(accounts.id, statements.accountId), visibleTo(accounts, householdId, viewer)))
+    .innerJoin(files, and(eq(files.id, statements.fileId), visibleTo(files, householdId, viewer)))
+    .where(and(visibleTo(statements, householdId, viewer), eq(accounts.number, number), ne(statements.fileId, exceptFile)));
   return coverage(s, rows.map((x) => ({ ...x, opening: Number(x.opening), closing: Number(x.closing) })));
 }
 
@@ -76,20 +77,48 @@ export function labelChecks(stmts: { account: string; periodStart?: string; peri
   });
 }
 
+/** The check a statement fails when its account number is a housemate's private account: stored nowhere, said generically. */
+export const ACCOUNT_REGISTERED = "this account number is already registered in your household";
+export const accountRegistered = (): Check => check(ACCOUNT_REGISTERED, 0, 1);
+
+/**
+ * Whether the account number already exists in the household as another member's private account.
+ * A file may feed a private account only when its uploader is that account's person; any other file
+ * (another member's, or one with no recorded uploader) may not touch it (no new rows, no change to the account, no re-tagging).
+ */
+export async function foreignAccount(tx: Tx, file: { householdId: string; uploadedBy: string | null }, number: string): Promise<boolean> {
+  const [a] = await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, file.householdId), eq(accounts.number, normaliseAccount(number))));
+  return !!a?.privateTo && a.privateTo !== file.uploadedBy;
+}
+
+/**
+ * Accounts private to somebody other than the file's uploader. A parse leaves the file's existing
+ * statements and bookings in these accounts exactly as they are (it may not write there any more).
+ */
+export async function foreignAccountIds(tx: Tx, file: { householdId: string; uploadedBy: string | null }): Promise<string[]> {
+  const rows = await tx.select({ id: accounts.id, privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, file.householdId), isNotNull(accounts.privateTo)));
+  return rows.filter((a) => a.privateTo !== file.uploadedBy).map((a) => a.id);
+}
+
+/** `col not in ids`, or nothing to filter when there are none. */
+export const outside = (col: Parameters<typeof notInArray>[0], ids: string[]) => (ids.length ? notInArray(col, ids) : undefined);
+
 /** Insert a statement with its bookings; shared by the PDF, XML and CSV parsers. The account is stored without whitespace, upper case. */
-export async function storeStatement(tx: Tx, file: { id: string; householdId: string; privateTo: string | null }, r: ParsedStatement) {
+export async function storeStatement(tx: Tx, file: { id: string; householdId: string; privateTo: string | null; uploadedBy: string | null }, r: ParsedStatement) {
   const { householdId } = file;
   const fileId = file.id;
   const account = normaliseAccount(r.account);
+  if (await foreignAccount(tx, file, account)) throw new Error("account belongs to another member"); // callers check first; never write past it
   // A new account is private when the file is. An existing account keeps its own privacy.
   const [acct] = await tx
     .insert(accounts)
     .values({ householdId, kind: r.kind, number: account, privateTo: file.privateTo })
     .onConflictDoUpdate({ target: [accounts.householdId, accounts.number], set: { kind: r.kind } })
     .returning({ id: accounts.id, privateTo: accounts.privateTo });
-  // The rows carry the account's privacy, else the file's. A file that feeds a private account is
-  // private too (nobody else may read its name, bytes or other rows), whoever uploaded it.
-  const privateTo = acct!.privateTo ?? file.privateTo;
+  // Rows of an account carry THAT account's privacy (null for a shared account), on every parse: never the
+  // file's, which can change between a first parse and a reparse. A file that feeds its uploader's private
+  // account becomes private to them. (Evidence rows without an account take the file's privacy, see parse-job.)
+  const privateTo = acct!.privateTo;
   if (acct!.privateTo && !file.privateTo) await tx.update(files).set({ privateTo: acct!.privateTo }).where(and(eq(files.id, fileId), eq(files.householdId, householdId), isNull(files.privateTo)));
   await tx.insert(statements).values({
     householdId,
