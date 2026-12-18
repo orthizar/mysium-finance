@@ -25,6 +25,24 @@ const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
  * monthly account statement, so this returns evidence: trades and holdings.
  */
 export function parseDep(pdf: PdfText): ParsedEvidence {
+  const r = parseLayout(pdf);
+  const account = depotNumber(wordLines(pdf.words).map(text));
+  return account ? { ...r, account } : r;
+}
+
+/**
+ * The depot number, when a line says "Depot-Nr.: 123.456" (also "Depotnummer", "Depot Nr"),
+ * a token of digits joined by single "." or "-", so a date or number after it is never part of it. "Depotauszug" and "Depotgebühren" never match: a number must follow.
+ */
+export function depotNumber(lines: string[]): string | undefined {
+  for (const l of lines) {
+    const m = /\bDepot[-\s]?(?:Nr\.?|nummer)\s*:?\s*(\d+(?:[.-]\d+)*)(?![\d.-]*\d)/i.exec(l);
+    if (m) return m[1];
+  }
+  return undefined;
+}
+
+function parseLayout(pdf: PdfText): ParsedEvidence {
   const ls = wordLines(pdf.words);
   const lt = ls.map(text);
   const title = lt.find((t) => /^(Transaktionsabrechnung|Ausschüttung|Gebührenbelastung|Depotauszug|E-Steuerauszug)/.test(t)) ?? "";

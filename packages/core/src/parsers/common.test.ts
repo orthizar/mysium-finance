@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { dropOverprint, type Word } from "../pdf";
-import { closeEnough, decimal, joinThousands } from "./common";
+import { closeEnough, decimal, feesOf, joinThousands } from "./common";
 
 const w = (text: string, x0: number, x1 = x0 + text.length * 4, y1 = 100): Word => ({ page: 1, text, x0, x1, y0: y1 - 8, y1 });
 
@@ -35,4 +35,14 @@ test("closeEnough allows only printed-precision rounding", () => {
 test("dropOverprint keeps one of each faked-bold glyph", () => {
   const line = [w("Z", 10), w("Z", 10.3), w("a", 15), w("a", 15.2), w("a", 25)];
   expect(dropOverprint(line).map((x) => `${x.text}@${x.x0}`)).toEqual(["Z@10", "a@15", "a@25"]);
+});
+
+test("feesOf reads commission and custody fees as positive Rappen, and nothing else", () => {
+  const base = { date: "2025-03-01", gross: 10000, commission: 0, tax: 0, total: -10000 };
+  expect(feesOf({ ...base, kind: "buy", isin: "XX0000000001", commission: 150, total: -10150 })).toEqual([
+    { kind: "commission", date: "2025-03-01", isin: "XX0000000001", amount: 150 },
+  ]);
+  expect(feesOf({ ...base, kind: "buy" })).toEqual([]);
+  expect(feesOf({ ...base, kind: "distribution", tax: 350 })).toEqual([]);
+  expect(feesOf({ ...base, kind: "fee", gross: 468, total: -468 })).toEqual([{ kind: "custody", date: "2025-03-01", amount: 468 }]);
 });

@@ -27,7 +27,7 @@ export class RateLimiter {
 }
 
 export const MAX_INGEST = 50 * 1024 * 1024;
-const ACCEPT = /\.(pdf|zip|jpe?g|png|heic|webp)$/i;
+const ACCEPT = /\.(pdf|zip|csv|jpe?g|png|heic|webp)$/i;
 
 export interface TokenDeps {
   /** Owner and id of a live (not revoked) token with this hash. */
