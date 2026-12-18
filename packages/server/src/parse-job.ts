@@ -2,7 +2,7 @@ import { db, extractDocument, orm, parse as parseDoc, parseCamt053, PARSER_VERSI
 const { and, eq, isNull } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
-import { coverageOf, labelChecks, storeStatement } from "./statements";
+import { accountRegistered, coverageOf, foreignAccount, labelChecks, storeStatement } from "./statements";
 import { pathOf } from "./store";
 
 const { files, fees, holdings, parses, statements, trades, transactions } = schema;
@@ -131,7 +131,13 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
     // that does not reconcile creates no account, statement or booking: it waits in review.
     const books = mayBook(r);
     // A bank account may arrive twice (PDF and camt.053); card bills have one source.
-    const cover = books && r.kind === "account" ? await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId) : undefined;
+    // A number that is another member's private account stores nothing and says only that it is taken.
+    const taken = books && (await foreignAccount(tx, file, r.account));
+    const cover = taken
+      ? accountRegistered()
+      : books && r.kind === "account"
+        ? await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId, file.privateTo)
+        : undefined;
     const checks = cover ? [...r.checks, cover] : r.checks;
     await tx.insert(parses).values({
       ...base,
@@ -140,7 +146,7 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
       pages: pdf.pages,
       summary: { account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length },
     });
-    if (books && (cover?.ok ?? true)) await storeStatement(tx, file, r);
+    if (books && !taken && (cover?.ok ?? true)) await storeStatement(tx, file, r);
   });
 }
 
@@ -169,7 +175,8 @@ async function parseCamtFile(sql: Sql, file: FileRow) {
     const perStmt: Check[][] = [];
     for (const s of stmts) {
       // A statement that fails its own balances, or whose period is already booked, creates no bookings.
-      const cover = s.account ? await coverageOf(tx, file.householdId, s.account, { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId) : undefined;
+      const taken = !!s.account && (await foreignAccount(tx, file, s.account));
+      const cover = taken ? accountRegistered() : s.account ? await coverageOf(tx, file.householdId, s.account, { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId, file.privateTo) : undefined;
       perStmt.push(cover ? [...s.checks, cover] : s.checks);
       if (s.reconciled && cover?.ok) await storeStatement(tx, file, s);
     }

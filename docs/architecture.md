@@ -209,7 +209,15 @@ and a token stops working when its user leaves the household).
 
 Writers set `household_id` and copy `private_to`: from the account to its statements and bookings
 (a new account takes the file's), from the file to the evidence rows (trades, holdings, fees). A
-file that feeds a private account becomes private to that person. The worker acts for a household,
+file may feed a private account only when it is private to the same person: otherwise (a shared
+file, or another member's) the parse stores nothing, leaves the account untouched and ends in review
+with the generic check "this account number is already registered in your household". The overlap
+check of a parse sees only the rows its file's viewer may see. A private booking recategorised with
+"similar" changes that booking only (no household rule). A payback link counts for a member only
+when both its expense and its income are visible to them. The classifier trains and is evaluated on
+shared bookings only. Privacy hides contents, not existence, from housemates: uploading bytes that
+already exist in the household answers `{ name, duplicate: true }` whether the existing file is
+shared or private to someone else, and never names it. The worker acts for a household,
 not a person, so parsing and categorising see private rows of that one household
 (`householdOf`); a categorise job's payload is `{ householdId }`, and a job an older backend queued
 with `{ owner }` is resolved once through `households.legacy_owner`. Row-level security and the

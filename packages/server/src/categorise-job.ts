@@ -37,6 +37,7 @@ export async function categoriseHousehold(sql: Sql, householdId: string) {
       category_hint: transactions.categoryHint,
       category_source: transactions.categorySource,
       category_id: transactions.categoryId,
+      private_to: transactions.privateTo,
       month: q<string>`to_char(${transactions.bookingDate}, 'YYYY-MM')`,
     })
     .from(transactions)
@@ -54,9 +55,9 @@ export async function categoriseHousehold(sql: Sql, householdId: string) {
   const threshold = Number(th?.value ?? DEFAULT_THRESHOLD);
 
   const txns = rows.map((r) => {
-    const t: TxnIn & { month: string; source: string | null; current: string | null } = {
+    const t: TxnIn & { month: string; source: string | null; current: string | null; shared: boolean } = {
       id: r.id, amount: Number(r.amount), text: r.text, details: r.details, hint: r.category_hint,
-      counterparty: counterparty(r.text, r.details), month: r.month, source: r.category_source, current: r.category_id,
+      counterparty: counterparty(r.text, r.details), month: r.month, source: r.category_source, current: r.category_id, shared: r.private_to === null,
     };
     return t;
   });
@@ -65,16 +66,20 @@ export async function categoriseHousehold(sql: Sql, householdId: string) {
   const labels = new Map<string, { category: string; source: string; confidence: number }>();
   const clf = new Classifier();
   const holdout: { t: TxnIn; category: string }[] = [];
-  for (const [i, t] of txns.entries()) {
+  // The classifier is shared by the household, so only shared bookings train it and are held out to
+  // evaluate it; private bookings still get labels from the rules and the classifier.
+  let k = 0;
+  for (const t of txns) {
+    const i = t.shared ? k++ : -1;
     if (t.source === "user" && t.current) {
-      clf.train(t, t.current);
+      if (t.shared) clf.train(t, t.current);
       continue;
     }
     let l = ruleLabel(t, rules, ownNames, accountNumbers);
     if (!l && t.amount > 0 && salary.has(merchantKey(t.counterparty))) l = { category: "income.salary", source: "seed", confidence: 0.9 };
     if (l) {
       labels.set(t.id, l);
-      if (l.source !== "transfer") (i % 5 === 0 ? holdout.push({ t, category: l.category }) : clf.train(t, l.category));
+      if (l.source !== "transfer" && t.shared) (i % 5 === 0 ? holdout.push({ t, category: l.category }) : clf.train(t, l.category));
     }
   }
 
