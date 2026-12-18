@@ -150,14 +150,17 @@ export function memberActions(h: Pick<Household, "role" | "members">, m: Member)
 export type Op = "add" | "role" | "remove" | "leave" | "privacy";
 
 /** Stable error codes the backend sends next to `error`. */
-export const CODES = ["unknown_user", "other_household", "already_member", "last_admin", "not_admin", "not_found", "no_change", "invalid"] as const;
+export const CODES = ["unknown_user", "other_household", "already_member", "ambiguous_user", "last_admin", "not_admin", "not_found", "no_change", "invalid"] as const;
 export type ErrorCode = (typeof CODES)[number];
 export const asCode = (v: unknown): ErrorCode | undefined => CODES.find((c) => c === v);
+
+/** Shown after the 401 message as a link. */
+export const SIGN_IN_AGAIN = "Sign in again.";
 
 /** Plain-English message for a failed call (`status` null means the network failed). Codes first, then status. Server text is never shown. */
 export function errorMessage(op: Op, status: number | null, code?: string): string {
   if (status === null) return "Could not reach the server. Check your connection and try again.";
-  if (status === 401) return "You are signed out. Reload the page and sign in again.";
+  if (status === 401) return "Your session has ended.";
   switch (asCode(code)) {
     case "unknown_user":
       return "No one with that username has signed in yet. Ask them to sign in once, then try again.";
@@ -165,6 +168,8 @@ export function errorMessage(op: Op, status: number | null, code?: string): stri
       return "That person already belongs to another household that has data. They need to leave it first.";
     case "already_member":
       return "That person is already a member of your household.";
+    case "ambiguous_user":
+      return "More than one person has that username; ask the administrator.";
     case "last_admin":
       return "A household needs at least one admin. Make someone else an admin first.";
     case "not_admin":

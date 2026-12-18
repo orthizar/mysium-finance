@@ -3,13 +3,14 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { call } from "@/lib/call";
-import { errorMessage, memberActions, type Household, type Member, type Op, type Role } from "@/lib/household";
+import { SIGN_IN_AGAIN, errorMessage, memberActions, type Household, type Member, type Op, type Role } from "@/lib/household";
 
 export function Members({ household }: { household: Household }) {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [newRole, setNewRole] = useState<Role>("member");
   const [error, setError] = useState<string>();
+  const [signedOut, setSignedOut] = useState(false);
   const [done, setDone] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<Member>();
@@ -18,11 +19,13 @@ export function Members({ household }: { household: Household }) {
   async function run(op: Op, method: string, path: string, body?: unknown, success?: string) {
     setBusy(true);
     setError(undefined);
+    setSignedOut(false);
     setDone(undefined);
     const r = await call(method, path, body);
     setBusy(false);
     if (!r.ok) {
       setError(errorMessage(op, r.status, r.code));
+      setSignedOut(r.status === 401);
       return false;
     }
     setDone(success);
@@ -56,6 +59,14 @@ export function Members({ household }: { household: Household }) {
       {error && (
         <p role="alert" className="rounded-lg bg-critical/15 p-3 text-sm">
           {error}
+          {signedOut && (
+            <>
+              {" "}
+              <a href="/signin" className="underline">
+                {SIGN_IN_AGAIN}
+              </a>
+            </>
+          )}
         </p>
       )}
 
@@ -121,7 +132,7 @@ export function Members({ household }: { household: Household }) {
                 id="member-username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                maxLength={255}
+                maxLength={200}
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}

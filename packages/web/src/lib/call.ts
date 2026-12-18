@@ -7,13 +7,20 @@ export interface CallResult {
   code?: string;
 }
 
+/** The same-origin proxy or the sign-in redirect answered "signed out": a 401, or any redirect (never a success). */
+export function isSignedOut(r: { status: number; type?: string; redirected?: boolean }): boolean {
+  return r.status === 401 || r.type === "opaqueredirect" || (r.status >= 300 && r.status < 400) || r.redirected === true;
+}
+
 export async function call(method: string, path: string, body?: unknown): Promise<CallResult> {
   try {
     const r = await fetch(`/api/v1${path}`, {
       method,
       headers: body === undefined ? undefined : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: "manual",
     });
+    if (isSignedOut(r)) return { ok: false, status: 401 };
     let code: string | undefined;
     if (!r.ok) {
       const j: unknown = await r.json().catch(() => null);
