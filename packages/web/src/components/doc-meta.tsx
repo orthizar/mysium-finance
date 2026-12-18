@@ -6,6 +6,8 @@ export interface FileRow {
   job: string | null;
   summary: { periodStart?: string; periodEnd?: string; count?: number; proof?: boolean } | null;
   error: string | null;
+  /** Additive: only its owner can see it. Missing means shared. */
+  private?: boolean;
 }
 
 export const KIND: Record<string, string> = {
