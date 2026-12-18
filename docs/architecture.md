@@ -111,8 +111,13 @@ All amounts are integer Rappen (`bigint`). Floats never touch money.
 `packages/core/src/db/schema.ts` declares every table in Drizzle (v1) and mirrors migrations
 001-006 exactly, including constraint names, defaults, checks and indexes. Money columns are
 `bigint({ mode: "bigint" })`, so a float amount cannot be declared. `finance_app` is declared
-with `.existing()`: ops create the role, no migration does. Queries are not on Drizzle yet
-(RFC 0002 step 2); the schema is the typed reference and the migration generator.
+with `.existing()`: ops create the role, no migration does. The server's queries use the
+typed builder through `db(sql)` (RFC 0002 step 2), and the schema is also the migration generator.
+Raw postgres.js remains only for the job queue, the migration runner, the worker's enqueue and
+the `/health` ping. `packages/server` takes the operators from `orm`, re-exported by
+`@finance/core`, and turns money (`bigint`) into decimal strings with `bigintsToStrings` before
+`c.json`, so API responses keep their format. The `owner` filters stay until row-level security
+(RFC 0001) replaces them.
 
 Migrations are still the append-only `NNN_name.sql` files run by `migrate()` under its advisory
 lock. `bun run db:generate <name>` diffs `schema.ts` against the single committed

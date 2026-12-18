@@ -36,9 +36,15 @@ versions like every other dependency. Target the v1 line (one folder per migrati
 // packages/core/src/db/index.ts
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import * as schema from "./schema";
-export type Db = PostgresJsDatabase<typeof schema>;
-export const db = (sql: Sql): Db => drizzle({ client: sql, schema });
+export type Db = PostgresJsDatabase;
+export const db = (sql: Sql): Db => drizzle({ client: sql });
 ```
+
+Erratum (found while building it): in Drizzle v1 the `schema` option of `drizzle()` expects
+relations, and the query builder needs neither, so the client is `drizzle({ client })`. Wrapping
+the pool leaves raw postgres.js result types unchanged (`Date` objects, `int8` as string), so
+converted and raw queries coexist. The server takes the operators (`eq`, `and`, `sql`, ...) through
+`orm` re-exported from `@finance/core`, so `packages/server` has no direct dependency on drizzle-orm.
 
 The `Sql` from `connect()` stays the single pool. Raw postgres.js remains allowed for the job
 queue (`FOR UPDATE SKIP LOCKED` claim) and the migration runner.
@@ -135,8 +141,11 @@ No new network access; drizzle-kit runs only in development and CI.
 
 ## Migration/rollout
 
-1. Add Drizzle, `schema.ts` mirroring 001–006, baseline snapshot, CI drift job.
-2. Convert queries module by module (`ingest`, `parse-job`, `tokens`, `money`, `backend`),
+1. Add Drizzle, `schema.ts` mirroring 001–006, baseline snapshot, CI drift job. **Done** (#76).
+2. Convert queries module by module (`ingest`, `parse-job`, `tokens`, `money`, `backend`). **Done** for
+   the queries (#88, #89, #90); the raw SQL left is the job queue, the migration runner, the worker's
+   enqueue and the `/health` ping. **Not done:** the RFC 0001 column changes, which this step
+   was to go together with (#2, #3, #4),
    together with the 0001 column changes. Each step keeps the tests green.
 3. Remove the `owner` filters once all routes go through `withCtx`.
 
