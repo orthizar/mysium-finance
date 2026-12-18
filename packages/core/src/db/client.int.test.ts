@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { sql as dsql } from "drizzle-orm";
 import { connect, db, migrate } from "./index";
-import { accounts } from "./schema";
+import { accounts, households } from "./schema";
 
 const url = process.env.DATABASE_URL;
 const run = url ? describe : describe.skip;
@@ -18,7 +18,8 @@ run("db() over the shared pool", () => {
     try {
       await migrate(sql);
       const d = db(sql);
-      await d.insert(accounts).values({ owner: "o1", kind: "account", number: "CH0000000000000000000" });
+      const [h] = await d.insert(households).values({ name: "MUSTER ANNA" }).returning({ id: households.id });
+      await d.insert(accounts).values({ householdId: h!.id, kind: "account", number: "CH0000000000000000000" });
       const viaDrizzle = await d.select().from(accounts);
       const viaRaw = await sql`select number from accounts`;
       expect(viaDrizzle.map((r) => r.number)).toEqual(viaRaw.map((r) => r.number as string));

@@ -1,4 +1,4 @@
-// The database schema as Drizzle declares it. Migrations 001-007 (db/migrations/*.sql) are the
+// The database schema as Drizzle declares it. Migrations 001-008 (db/migrations/*.sql) are the
 // applied history and stay the source of truth for what runs; this file mirrors their result
 // exactly, and `bun run db:generate <name>` turns a change here into the next migration.
 // Constraint names below are the ones Postgres gave the hand-written SQL, so a generated
@@ -24,6 +24,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -33,7 +34,8 @@ export const financeApp = pgRole("finance_app").existing();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const rappen = (name: string) => bigint(name, { mode: "bigint" });
 
-// 007_households (RFC 0001 stage 1: identities and tenancy exist, `owner` still decides what a user sees)
+// 007_households and 008_households_scoping (RFC 0001 stages 1-2: `household_id` and `private_to` are the only
+// scoping; the `owner` columns are unused and dropped in a later release)
 export const users = pgTable(
   "users",
   {
@@ -80,19 +82,19 @@ export const files = pgTable(
   "files",
   {
     id: uuid().primaryKey().defaultRandom(),
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     sha256: text().notNull(),
     name: text().notNull(),
     mime: text().notNull(),
     size: integer().notNull(),
     kind: text().notNull(),
     uploadedAt: timestamp("uploaded_at", { withTimezone: true }).notNull().defaultNow(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
   },
   (t) => [
     foreignKey({ name: "files_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
-    foreignKey({ name: "files_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),unique("files_owner_sha256_key").on(t.owner, t.sha256)],
+    foreignKey({ name: "files_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),unique("files_household_id_sha256_key").on(t.householdId, t.sha256)],
 );
 
 export const parses = pgTable(
@@ -109,7 +111,7 @@ export const parses = pgTable(
     error: text(),
     current: boolean().notNull().default(true),
     createdAt: createdAt(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
   },
   (t) => [
     foreignKey({ name: "parses_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
@@ -123,18 +125,18 @@ export const accounts = pgTable(
   "accounts",
   {
     id: uuid().primaryKey().defaultRandom(),
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     kind: text().notNull(),
     number: text().notNull(),
     name: text(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
   },
   (t) => [
     foreignKey({ name: "accounts_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "accounts_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     check("accounts_kind_check", sql`${t.kind} in ('account', 'card')`),
-    unique("accounts_owner_number_key").on(t.owner, t.number),
+    unique("accounts_household_id_number_key").on(t.householdId, t.number),
   ],
 );
 
@@ -142,7 +144,7 @@ export const statements = pgTable(
   "statements",
   {
     id: uuid().primaryKey().defaultRandom(),
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     accountId: uuid("account_id").notNull(),
     fileId: uuid("file_id").notNull(),
     periodStart: date("period_start", { mode: "string" }),
@@ -150,7 +152,7 @@ export const statements = pgTable(
     opening: rappen("opening").notNull(),
     closing: rappen("closing").notNull(),
     reconciled: boolean().notNull(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
   },
   (t) => [
@@ -166,13 +168,15 @@ export const categories = pgTable(
   "categories",
   {
     id: text().primaryKey(),
-    owner: text().notNull().default("*"),
+    owner: text(), // unused since 008 (null = the HABE preset, see household_id)
     parentId: text("parent_id"),
     name: text().notNull(),
     kind: text().notNull(),
     sort: integer().notNull().default(0),
+    householdId: uuid("household_id"), // null = the HABE preset
   },
   (t) => [
+    foreignKey({ name: "categories_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "categories_parent_id_fkey", columns: [t.parentId], foreignColumns: [t.id] }),
     check("categories_kind_check", sql`${t.kind} in ('expense', 'income', 'transfer', 'savings')`),
   ],
@@ -182,7 +186,7 @@ export const transactions = pgTable(
   "transactions",
   {
     id: uuid().primaryKey().defaultRandom(),
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     accountId: uuid("account_id").notNull(),
     fileId: uuid("file_id").notNull(),
     bookingDate: date("booking_date", { mode: "string" }).notNull(),
@@ -202,7 +206,7 @@ export const transactions = pgTable(
     categoryId: text("category_id"),
     categorySource: text("category_source"),
     categoryConfidence: real("category_confidence"),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
   },
   (t) => [
@@ -215,9 +219,9 @@ export const transactions = pgTable(
       "transactions_category_source_check",
       sql`${t.categorySource} in ('transfer', 'user', 'rule', 'seed', 'model', 'llm')`,
     ),
-    unique("transactions_owner_dedupe_key_key").on(t.owner, t.dedupeKey),
-    index("transactions_date").on(t.owner, t.bookingDate.desc().nullsFirst()),
-    index("transactions_category").on(t.owner, t.categoryId),
+    unique("transactions_household_id_dedupe_key_key").on(t.householdId, t.dedupeKey),
+    index("transactions_date").on(t.householdId, t.bookingDate.desc().nullsFirst()),
+    index("transactions_category").on(t.householdId, t.categoryId),
   ],
 );
 
@@ -237,7 +241,7 @@ export const jobs = pgTable(
     error: text(),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id"), // nullable by design (RFC 0001): a job may be system-wide
   },
   (t) => [
     foreignKey({ name: "jobs_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
@@ -258,7 +262,7 @@ export const trades = pgTable(
   "trades",
   {
     id: uuid().primaryKey().defaultRandom(),
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     fileId: uuid("file_id").notNull(),
     kind: text().notNull(),
     tradeDate: date("trade_date", { mode: "string" }).notNull(),
@@ -272,7 +276,7 @@ export const trades = pgTable(
     total: rappen("total").notNull(),
     box: jsonb(),
     dedupeKey: text("dedupe_key").notNull(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
   },
   (t) => [
@@ -280,8 +284,8 @@ export const trades = pgTable(
     foreignKey({ name: "trades_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "trades_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
     check("trades_kind_check", sql`${t.kind} in ('buy', 'reinvest', 'distribution', 'fee')`),
-    unique("trades_owner_dedupe_key_key").on(t.owner, t.dedupeKey),
-    index("trades_isin").on(t.owner, t.isin, t.tradeDate),
+    unique("trades_household_id_dedupe_key_key").on(t.householdId, t.dedupeKey),
+    index("trades_isin").on(t.householdId, t.isin, t.tradeDate),
   ],
 );
 
@@ -289,7 +293,7 @@ export const holdings = pgTable(
   "holdings",
   {
     id: uuid().primaryKey().defaultRandom(),
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     fileId: uuid("file_id").notNull(),
     asOf: date("as_of", { mode: "string" }).notNull(),
     isin: text().notNull(),
@@ -299,14 +303,14 @@ export const holdings = pgTable(
     price: numeric({ precision: 18, scale: 6 }).notNull(),
     value: rappen("value").notNull(),
     box: jsonb(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
   },
   (t) => [
     foreignKey({ name: "holdings_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "holdings_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "holdings_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
-    unique("holdings_owner_as_of_isin_key").on(t.owner, t.asOf, t.isin),
+    unique("holdings_household_id_as_of_isin_key").on(t.householdId, t.asOf, t.isin),
   ],
 );
 
@@ -315,32 +319,32 @@ export const rules = pgTable(
   "rules",
   {
     id: uuid().primaryKey().defaultRandom(),
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     field: text().notNull(),
     pattern: text().notNull(),
     categoryId: text("category_id").notNull(),
     createdAt: createdAt(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
   },
   (t) => [
     foreignKey({ name: "rules_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "rules_category_id_fkey", columns: [t.categoryId], foreignColumns: [categories.id] }),
     check("rules_field_check", sql`${t.field} in ('merchant', 'counterparty', 'text', 'hint')`),
-    unique("rules_owner_field_pattern_key").on(t.owner, t.field, t.pattern),
+    unique("rules_household_id_field_pattern_key").on(t.householdId, t.field, t.pattern),
   ],
 );
 
 export const budgets = pgTable(
   "budgets",
   {
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     categoryId: text("category_id").notNull(),
     monthlyLimit: rappen("monthly_limit").notNull(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
   },
   (t) => [
     foreignKey({ name: "budgets_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
-    primaryKey({ name: "budgets_pkey", columns: [t.owner, t.categoryId] }),
+    primaryKey({ name: "budgets_pkey", columns: [t.householdId, t.categoryId] }),
     foreignKey({ name: "budgets_category_id_fkey", columns: [t.categoryId], foreignColumns: [categories.id] }),
     check("budgets_monthly_limit_check", sql`${t.monthlyLimit} > 0`),
   ],
@@ -350,13 +354,13 @@ export const goals = pgTable(
   "goals",
   {
     id: uuid().primaryKey().defaultRandom(),
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     name: text().notNull(),
     target: rappen("target").notNull(),
     saved: rappen("saved").notNull().default(sql`0`),
     due: date({ mode: "string" }),
     createdAt: createdAt(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
   },
   (t) => [
     foreignKey({ name: "goals_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),check("goals_target_check", sql`${t.target} > 0`)],
@@ -366,10 +370,10 @@ export const reimbursements = pgTable(
   "reimbursements",
   {
     id: uuid().primaryKey().defaultRandom(),
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     expenseId: uuid("expense_id").notNull(),
     incomeId: uuid("income_id").notNull(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
   },
   (t) => [
     foreignKey({ name: "reimbursements_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
@@ -382,15 +386,16 @@ export const reimbursements = pgTable(
 export const settings = pgTable(
   "settings",
   {
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     key: text().notNull(),
     value: jsonb().notNull(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
     userId: uuid("user_id"),
   },
   (t) => [
     foreignKey({ name: "settings_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
-    foreignKey({ name: "settings_user_id_fkey", columns: [t.userId], foreignColumns: [users.id] }),primaryKey({ name: "settings_pkey", columns: [t.owner, t.key] })],
+    foreignKey({ name: "settings_user_id_fkey", columns: [t.userId], foreignColumns: [users.id] }),uniqueIndex("settings_household_key").on(t.householdId, t.key).where(sql`${t.userId} is null`),
+    uniqueIndex("settings_household_user_key").on(t.householdId, t.userId, t.key).where(sql`${t.userId} is not null`),],
 );
 
 // 004_ingest_tokens
@@ -398,18 +403,18 @@ export const ingestTokens = pgTable(
   "ingest_tokens",
   {
     id: uuid().primaryKey().defaultRandom(),
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     name: text().notNull(),
     tokenHash: text("token_hash").notNull(),
     createdAt: createdAt(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
     userId: uuid("user_id"),
   },
   (t) => [
     foreignKey({ name: "ingest_tokens_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
-    foreignKey({ name: "ingest_tokens_user_id_fkey", columns: [t.userId], foreignColumns: [users.id] }),unique("ingest_tokens_token_hash_key").on(t.tokenHash), index("ingest_tokens_owner").on(t.owner)],
+    foreignKey({ name: "ingest_tokens_user_id_fkey", columns: [t.userId], foreignColumns: [users.id] }),unique("ingest_tokens_token_hash_key").on(t.tokenHash), index("ingest_tokens_household").on(t.householdId)],
 );
 
 // 006_fees
@@ -417,7 +422,7 @@ export const fees = pgTable(
   "fees",
   {
     id: uuid().primaryKey().defaultRandom(),
-    owner: text().notNull(),
+    owner: text(), // unused since 008, dropped in a later release
     fileId: uuid("file_id").notNull(),
     kind: text().notNull(),
     feeDate: date("fee_date", { mode: "string" }).notNull(),
@@ -425,14 +430,16 @@ export const fees = pgTable(
     account: text(),
     amount: rappen("amount").notNull(),
     dedupeKey: text("dedupe_key").notNull(),
-    householdId: uuid("household_id"),
+    householdId: uuid("household_id").notNull(),
+    privateTo: uuid("private_to"), // the file's (an evidence document of a private account)
   },
   (t) => [
+    foreignKey({ name: "fees_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "fees_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "fees_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
     check("fees_kind_check", sql`${t.kind} in ('commission', 'custody')`),
     check("fees_amount_check", sql`${t.amount} > 0`),
-    unique("fees_owner_dedupe_key_key").on(t.owner, t.dedupeKey),
-    index("fees_owner_date").on(t.owner, t.feeDate),
+    unique("fees_household_id_dedupe_key_key").on(t.householdId, t.dedupeKey),
+    index("fees_household_date").on(t.householdId, t.feeDate),
   ],
 );
