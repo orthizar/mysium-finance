@@ -73,6 +73,8 @@ dbTest("008 on a seeded database: stragglers of an old backend are tagged, NOT N
       { legacy_owner: "ben", role: "admin", username: "ben" },
       { legacy_owner: "carl", role: "admin", username: "carl" },
     ]);
+    // The new column exists and legacy files stay null.
+    expect((await sql`select count(*)::int as n from files where uploaded_by is not null`)[0]!.n).toBe(0);
     // Parses follow their file; jobs follow their file or the owner in their payload; tokens get the household's admin.
     expect((await sql`select h.legacy_owner as o, count(*)::int as n from parses p join households h on h.id = p.household_id group by 1 order by 1`).map((r) => ({ ...r }))).toEqual([{ o: "anna", n: 2 }, { o: "ben", n: 1 }, { o: "carl", n: 1 }]);
     expect((await sql`select count(*)::int as n from jobs where household_id is null`)[0]!.n).toBe(0);

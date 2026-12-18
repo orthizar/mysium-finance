@@ -8,6 +8,8 @@
 
 alter table categories add column if not exists household_id uuid constraint categories_household_id_fkey references households(id);
 alter table fees add column if not exists private_to uuid constraint fees_private_to_fkey references users(id);
+-- Who uploaded a file (legacy files stay null): only the uploader may feed a file into their own private account.
+alter table files add column if not exists uploaded_by uuid constraint files_uploaded_by_fkey references users(id);
 
 -- (a) Re-run the stage-1 backfill: an older backend may have written rows (or created owners) since 007.
 do $$

@@ -14,6 +14,9 @@ async function readAndExtract(file: { sha256: string; mime: string }): Promise<E
   return extractDocument(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()), file.mime);
 }
 
+/** Whose rows a parse of this file may compare with: the person the file is private to, else its uploader (nobody for a legacy shared file). */
+export const viewerOf = (f: { privateTo: string | null; uploadedBy: string | null }) => f.privateTo ?? f.uploadedBy;
+
 /** Whether a parse may create an account, a statement and bookings. */
 export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: string }): boolean {
   return r.reconciled && !r.proof && !!r.account;
@@ -25,7 +28,7 @@ export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: str
  */
 export async function parseFile(sql: Sql, fileId: string, extract = readAndExtract, parse = parseDoc) {
   const [file] = await db(sql)
-    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
+    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
     .from(files)
     .where(eq(files.id, fileId));
   if (!file) return;
@@ -136,7 +139,7 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
     const cover = taken
       ? accountRegistered()
       : books && r.kind === "account"
-        ? await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId, file.privateTo)
+        ? await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId, viewerOf(file))
         : undefined;
     const checks = cover ? [...r.checks, cover] : r.checks;
     await tx.insert(parses).values({
@@ -154,6 +157,7 @@ interface FileRow {
   id: string;
   householdId: string;
   privateTo: string | null;
+  uploadedBy: string | null;
   sha256: string;
 }
 
@@ -176,7 +180,7 @@ async function parseCamtFile(sql: Sql, file: FileRow) {
     for (const s of stmts) {
       // A statement that fails its own balances, or whose period is already booked, creates no bookings.
       const taken = !!s.account && (await foreignAccount(tx, file, s.account));
-      const cover = taken ? accountRegistered() : s.account ? await coverageOf(tx, file.householdId, s.account, { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId, file.privateTo) : undefined;
+      const cover = taken ? accountRegistered() : s.account ? await coverageOf(tx, file.householdId, s.account, { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId, viewerOf(file)) : undefined;
       perStmt.push(cover ? [...s.checks, cover] : s.checks);
       if (s.reconciled && cover?.ok) await storeStatement(tx, file, s);
     }

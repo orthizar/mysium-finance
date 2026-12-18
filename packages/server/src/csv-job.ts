@@ -46,7 +46,7 @@ export function pickMapping(text: string, mappings: CsvMapping[]): Pick {
 const rawText = async (sha256: string) => decodeCsv(new Uint8Array(await Bun.file(pathOf(sha256)).arrayBuffer()));
 
 /** Parse a stored CSV by the household's mappings and replace its statement and bookings. Idempotent. */
-export async function parseCsvFile(sql: Sql, file: { id: string; householdId: string; privateTo: string | null; sha256: string }) {
+export async function parseCsvFile(sql: Sql, file: { id: string; householdId: string; privateTo: string | null; uploadedBy: string | null; sha256: string }) {
   const fileId = file.id;
   const mappings = await loadMappings(sql, file.householdId);
   const pick = pickMapping(await rawText(file.sha256), mappings);
@@ -62,7 +62,7 @@ export async function parseCsvFile(sql: Sql, file: { id: string; householdId: st
     const r = pick.statement;
     const cover = (await foreignAccount(tx, file, r.account))
       ? accountRegistered()
-      : await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId, file.privateTo);
+      : await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId, file.privateTo ?? file.uploadedBy);
     const checks = [...r.checks, cover];
     const summary = { account: r.account, kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
     if (!cover.ok) return review(checks, null, summary, "csv:" + pick.mapping.name);

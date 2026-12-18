@@ -37,6 +37,7 @@ export async function ingest(sql: Sql, who: Ctx, name: string, bytes: Uint8Array
     .insert(schema.files)
     .values({
       householdId: who.householdId,
+      uploadedBy: who.userId,
       sha256: sha,
       name,
       mime: MIME[ext] ?? "application/octet-stream",

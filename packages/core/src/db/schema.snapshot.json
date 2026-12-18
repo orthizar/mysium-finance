@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "bf85956c-9b64-4d77-8437-63f3e8aaac37",
+  "id": "3fb926a9-f69f-4490-97a8-7fd6bfbea1e4",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -814,6 +814,29 @@
         "n|col|public.files.household_id",
         "n|col|public.households.id",
         "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "files"
+      ],
+      "writes": [
+        "s|fk|public.files.files_uploaded_by_fkey",
+        "n|fk|public.files.files_uploaded_by_fkey",
+        "e|fk|public.files.files_uploaded_by_fkey",
+        "n|con|public.files.files_uploaded_by_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.files",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.files.uploaded_by",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
       ]
     },
     {
@@ -2149,6 +2172,19 @@
       "schema": "public",
       "table": "files",
       "name": "private_to",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "uploaded_by",
       "type": "uuid",
       "typeSchema": null,
       "notNull": false,
@@ -4358,6 +4394,23 @@
       ],
       "schemaTo": "public",
       "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "files_uploaded_by_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "uploaded_by"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
       "columnsTo": [
         "id"
       ],

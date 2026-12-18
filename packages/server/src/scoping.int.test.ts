@@ -343,7 +343,7 @@ integration("household scoping", (db) => {
         txns: [{ date, amount, text: "Scoping " + account, details: [], boxes: [] }] }) as unknown as ParsedDoc;
     const file = async (priv: string | null, name: string) => {
       const sha = await put(new TextEncoder().encode(name));
-      return (await one(sql`insert into files (household_id, private_to, sha256, name, mime, size, kind) values (${w.A}, ${priv}, ${sha}, ${name}, 'application/pdf', 5, 'rep') returning id`)).id as string;
+      return (await one(sql`insert into files (household_id, private_to, uploaded_by, sha256, name, mime, size, kind) values (${w.A}, ${priv}, ${priv}, ${sha}, ${name}, 'application/pdf', 5, 'rep') returning id`)).id as string;
     };
     const rowsOf = async (fileId: string) => ({
       accounts: (await sql`select distinct a.household_id, a.private_to from accounts a join statements s on s.account_id = a.id where s.file_id = ${fileId}`).map((r) => ({ ...r })),
@@ -410,6 +410,8 @@ integration("household scoping", (db) => {
     expect((await post(benTok, "token bytes ben")).status).toBe(200);
     expect((await sql`select household_id, private_to from files where sha256 = ${await put(new TextEncoder().encode("token bytes bea"))}`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: null }]);
     expect((await sql`select household_id from files where sha256 = ${await put(new TextEncoder().encode("token bytes ben"))}`).map((r) => r.household_id)).toEqual([w.B]);
+    expect((await sql`select uploaded_by from files where sha256 = ${await put(new TextEncoder().encode("token bytes bea"))}`)[0]!.uploaded_by).toBe(w.bea);
+    expect((await sql`select uploaded_by from files where sha256 = ${await put(new TextEncoder().encode("token bytes ben"))}`)[0]!.uploaded_by).toBe(w.ben);
     expect(await sqlDeps(sql).find(hashToken(beaTok))).toEqual({ tokenId: expect.any(String), userId: w.bea, householdId: w.A });
     // The upload is visible to the household's members, not to the other household.
     expect((await client(sql, { userId: w.anna, householdId: w.A })("GET", "/files")).json.files.map((x: any) => x.name)).toContain("tok.pdf");
@@ -474,9 +476,9 @@ integration("household scoping", (db) => {
   const words: Extracted["pdf"] = { pages: [{ width: 1, height: 1 }], words: [{ page: 1, text: "x", x0: 0, y0: 0, x1: 1, y1: 1 }] };
   const extract = async () => ({ pdf: words, ocr: false });
   const REGISTERED = "this account number is already registered in your household";
-  const newFile = async (sql: Sql, household: string, priv: string | null, name: string, kind: string, bytes: string) => {
+  const newFile = async (sql: Sql, household: string, priv: string | null, name: string, kind: string, bytes: string, uploadedBy: string | null = null) => {
     const sha = await put(new TextEncoder().encode(bytes));
-    return (await one(sql`insert into files (household_id, private_to, sha256, name, mime, size, kind) values (${household}, ${priv}, ${sha}, ${name}, 'application/pdf', 5, ${kind}) returning id`)).id as string;
+    return (await one(sql`insert into files (household_id, private_to, uploaded_by, sha256, name, mime, size, kind) values (${household}, ${priv}, ${uploadedBy}, ${sha}, ${name}, 'application/pdf', 5, ${kind}) returning id`)).id as string;
   };
   const camt = (iban: string) =>
     `<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><GrpHdr><MsgId>M1</MsgId></GrpHdr><Stmt><Id>S</Id><Acct><Id><IBAN>${iban}</IBAN></Id></Acct><Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">1000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2025-06-01</Dt></Dt></Bal><Ntry><Amt Ccy="CHF">42.75</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2025-06-10</Dt></BookgDt><ValDt><Dt>2025-06-10</Dt></ValDt><NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Pizzeria Roma</Nm></Cdtr></RltdPties></TxDtls></NtryDtls></Ntry><Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">957.25</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2025-06-30</Dt></Dt></Bal></Stmt></BkToCstmrStmt></Document>`;
@@ -493,8 +495,8 @@ integration("household scoping", (db) => {
     const stBefore = (await sql`select count(*)::int as n from statements where account_id = ${w.acct.private}`)[0]!.n;
     const pdf = (kind: string) => ({ kind, account: IBAN_PRIVATE, reconciled: true, checks: [{ name: "opening + entries = closing", ok: true, expected: 0, actual: 0 }], opening: 100000, closing: 95725, periodStart: "2025-06-01", periodEnd: "2025-06-30",
       txns: [{ date: "2025-06-10", amount: -4275, text: "Pizzeria Roma", details: [], boxes: [] }] }) as unknown as ParsedDoc;
-    const run = async (name: string, kind: string, bytes: string, parse?: () => ParsedDoc, priv: string | null = null) => {
-      const f = await newFile(sql, w.A, priv, name, kind, bytes);
+    const run = async (name: string, kind: string, bytes: string, parse?: () => ParsedDoc, priv: string | null = null, by: string | null = w.bea) => {
+      const f = await newFile(sql, w.A, priv, name, kind, bytes, by);
       await parseFile(sql, f, extract, parse);
       return f;
     };
@@ -522,8 +524,57 @@ integration("household scoping", (db) => {
     // bea still sees her uploads, with their review parse.
     expect((await bea("GET", "/files")).json.files.map((x: any) => x.name)).toEqual(expect.arrayContaining(["fremd.pdf", "fremd.xml", "fremd.csv", "fremd2.pdf"]));
     // anna's own private file into her own private account still books.
-    const own = await run("eigen.pdf", "rep", "fix1 own", () => pdf("account"), w.anna);
+    const own = await run("eigen.pdf", "rep", "fix1 own", () => pdf("account"), w.anna, w.anna);
     expect((await sql`select private_to from transactions where file_id = ${own}`).map((r) => r.private_to)).toEqual([w.anna]);
+    // A legacy file (no recorded uploader) cannot feed a private account, even when it is private to the owner.
+    const legacy = await run("alt.pdf", "rep", "fix1 legacy", () => pdf("account"), w.anna, null);
+    expect({ rows: (await sql`select 1 from transactions where file_id = ${legacy}`).length, status: (await sql`select status from parses where file_id = ${legacy} and current`)[0]!.status }).toEqual({ rows: 0, status: "review" });
+  });
+
+  test("the owner's own upload of a shared file feeds her private account and both become private to her; shared accounts take any member's file", async () => {
+    const { sql } = db();
+    await setup();
+    const bea = client(sql, { userId: w.bea, householdId: w.A });
+    const stmt = (account: string, date: string, opening: number, amount: number) =>
+      ({ kind: "account", account, reconciled: true, checks: [{ name: "opening + entries = closing", ok: true, expected: 0, actual: 0 }], opening, closing: opening + amount, periodStart: date, periodEnd: date,
+        txns: [{ date, amount, text: "Upload " + date, details: [], boxes: [] }] }) as unknown as ParsedDoc;
+    // anna uploads (a shared file, uploaded_by anna) for her private account.
+    const mine = await newFile(sql, w.A, null, "meins.pdf", "rep", "up mine", w.anna);
+    await parseFile(sql, mine, extract, () => stmt(IBAN_PRIVATE, "2025-07-01", 1000, -100));
+    expect((await sql`select private_to from transactions where file_id = ${mine}`).map((r) => r.private_to)).toEqual([w.anna]);
+    expect((await sql`select private_to from statements where file_id = ${mine}`).map((r) => r.private_to)).toEqual([w.anna]);
+    expect((await sql`select private_to from files where id = ${mine}`)[0]!.private_to).toBe(w.anna);
+    expect((await bea("GET", "/files")).json.files.map((x: any) => x.name)).not.toContain("meins.pdf");
+    // bea uploading the same statement is refused and stays visible to her; the account kind is untouched.
+    const theirs = await newFile(sql, w.A, null, "deins.pdf", "rep", "up theirs", w.bea);
+    await parseFile(sql, theirs, extract, () => stmt(IBAN_PRIVATE, "2025-07-02", 900, -100));
+    expect((await sql`select 1 from transactions where file_id = ${theirs}`).length).toBe(0);
+    expect((await sql`select private_to from files where id = ${theirs}`)[0]!.private_to).toBeNull();
+    expect((await bea("GET", "/files")).json.files.map((x: any) => x.name)).toContain("deins.pdf");
+    // A shared account is open to every member and the file stays shared.
+    const open = await newFile(sql, w.A, null, "offen.pdf", "rep", "up open", w.bea);
+    await parseFile(sql, open, extract, () => stmt(IBAN_SHARED, "2025-07-03", 1000, -100));
+    expect((await sql`select private_to from transactions where file_id = ${open}`).map((r) => r.private_to)).toEqual([null]);
+    expect((await sql`select private_to from files where id = ${open}`)[0]!.private_to).toBeNull();
+  });
+
+  test("uploads record their uploader: web upload, zip entries and ingest tokens", async () => {
+    const { sql } = db();
+    await setup();
+    const who = { householdId: w.A, userId: w.bea };
+    const { zipSync } = await import("fflate");
+    const zip = zipSync({ "a.csv": new TextEncoder().encode("nope"), "b.pdf": new TextEncoder().encode("zip entry b"), "c.pdf": new TextEncoder().encode("zip entry c") });
+    const out = await ingest(sql, who, "bundle.zip", zip);
+    const ids = out.filter((o) => o.id).map((o) => o.id!);
+    expect(ids.length).toBe(2);
+    expect((await sql`select uploaded_by from files where id in ${sql(ids)}`).map((r) => r.uploaded_by)).toEqual([w.bea, w.bea]);
+    const form = new FormData();
+    form.append("file", new File(["web upload bytes"], "web.pdf"));
+    const app = new Hono<Env>();
+    app.use("*", async (c, next) => (c.set("userId", w.anna), c.set("householdId", w.A), next()));
+    app.route("/v1", fileRoutes(sql));
+    expect((await app.request("/v1/files", { method: "POST", body: form })).status).toBe(200);
+    expect((await sql`select uploaded_by from files where sha256 = ${await put(new TextEncoder().encode("web upload bytes"))}`)[0]!.uploaded_by).toBe(w.anna);
   });
 
   test("the overlap check considers only statements the file's viewer may see", async () => {
