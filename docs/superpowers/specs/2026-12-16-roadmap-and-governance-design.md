@@ -1,6 +1,6 @@
 # Roadmap and public planning: design
 
-Status: draft for approval · 2026-12-16
+Status: approved · 2026-12-16
 
 ## Intent
 
@@ -88,7 +88,7 @@ concurrency cancel, no checkout unless needed:
 - PR title is a Conventional Commit (squash merge uses it; release-please reads it).
 - PR body links an issue (`Closes #N`) unless label `trivial`.
 - PR touching `packages/core/src/db/migrations/` only adds files (no edits to existing ones).
-- PR touching `packages/core/src/parsers/` bumps `PARSER_VERSION`.
+- (Dropped: `PARSER_VERSION` is derived from the parser sources, so no bump is checked.)
 - PR labelled `needs-rfc` must add or link a file under `docs/rfcs/`.
 - Fixtures guard: PR adding files under fixture paths fails if they contain IBAN-like strings not
   on the synthetic allow-list (best effort; human review remains).

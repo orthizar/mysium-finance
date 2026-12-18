@@ -2,8 +2,10 @@ import { connect, jobs, migrate, PARSER_VERSION } from "@finance/core";
 import { Hono } from "hono";
 import { seedCategories } from "./categorise-job";
 import { ingest } from "./ingest";
+import { csvRoutes } from "./routes/csv";
 import { money } from "./routes/money";
 import { ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
+import { rawHeaders } from "./raw";
 import { pathOf } from "./store";
 
 /**
@@ -68,9 +70,7 @@ app.get("/v1/files/:id", async (c) => {
 app.get("/v1/files/:id/raw", async (c) => {
   const [file] = await sql`select sha256, mime, name from files where id = ${c.req.param("id")} and owner = ${c.get("owner")}`;
   if (!file) return c.json({ error: "not found" }, 404);
-  return new Response(Bun.file(pathOf(file.sha256)), {
-    headers: { "content-type": file.mime, "cache-control": "private, max-age=31536000, immutable" },
-  });
+  return new Response(Bun.file(pathOf(file.sha256)), { headers: rawHeaders(file.mime, file.name) });
 });
 
 app.post("/v1/files/:id/reparse", async (c) => {
@@ -118,6 +118,7 @@ app.get("/v1/summary/monthly", async (c) => {
 });
 
 app.route("/v1", money(sql));
+app.route("/v1", csvRoutes(sql));
 
 app.get("/v1/status", async (c) => {
   const counts = await sql`select requires, status, count(*)::int as n from jobs group by 1, 2`;
