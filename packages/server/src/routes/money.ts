@@ -1,5 +1,6 @@
-import { CATEGORIES, jobs, merchantKey, VALID, type Sql } from "@finance/core";
+import { CATEGORIES, computeAggregates, jobs, merchantKey, VALID, type Sql } from "@finance/core";
 import { Hono } from "hono";
+import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
 
 type Env = { Variables: { owner: string } };
 
@@ -7,6 +8,15 @@ type Env = { Variables: { owner: string } };
 export function money(sql: Sql) {
   const app = new Hono<Env>();
   const recategorise = (owner: string) => jobs.enqueue(sql, "categorise", { owner });
+
+  /** The `net` CTE shared by /spending and /insights: reimbursement income rows are dropped and netted against their expenses. */
+  const netSpending = (owner: string, from: string, to: string) => sql`net as (
+    select t.id, t.booking_date, t.category_id, t.merchant,
+      t.amount + coalesce((select sum(i.amount) from reimbursements r join transactions i on i.id = r.income_id where r.expense_id = t.id), 0) as amount
+    from transactions t
+    where t.owner = ${owner} and t.id not in (select income_id from reimbursements where owner = ${owner})
+      and to_char(t.booking_date, 'YYYY-MM') between ${from} and ${to}
+  )`;
 
   app.get("/categories", (c) => c.json({ categories: CATEGORIES }));
 
@@ -51,13 +61,7 @@ export function money(sql: Sql) {
     const to = c.req.query("to") ?? new Date().toISOString().slice(0, 7);
     const owner = c.get("owner");
     const rows = await sql`
-      with net as (
-        select t.id, t.booking_date, t.category_id, t.merchant,
-          t.amount + coalesce((select sum(i.amount) from reimbursements r join transactions i on i.id = r.income_id where r.expense_id = t.id), 0) as amount
-        from transactions t
-        where t.owner = ${owner} and t.id not in (select income_id from reimbursements where owner = ${owner})
-          and to_char(t.booking_date, 'YYYY-MM') between ${from} and ${to}
-      )
+      with ${netSpending(owner, from, to)}
       select to_char(date_trunc('month', booking_date), 'YYYY-MM') as month, coalesce(category_id, 'other.uncategorised') as category, sum(amount)::bigint as amount, count(*)::int as n
       from net group by 1, 2 order by 1, 2`;
     const merchants = await sql`
@@ -66,6 +70,22 @@ export function money(sql: Sql) {
       where t.owner = ${owner} and k.kind = 'expense' and amount < 0 and to_char(booking_date, 'YYYY-MM') between ${from} and ${to}
       group by 1, 2 order by 3 desc limit 25`;
     return c.json({ from, to, rows, merchants });
+  });
+
+  /**
+   * Computed aggregates and fixed-text facts for one month: all an insight writer may see.
+   * `month` defaults to the last complete month, so a half-finished current month is never
+   * compared with full ones. Pass `month=YYYY-MM` to look at another (including the current) month.
+   */
+  app.get("/insights", async (c) => {
+    const month = c.req.query("month") ?? lastCompleteMonth(new Date());
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must be YYYY-MM" }, 400);
+    const owner = c.get("owner");
+    const rows = await sql`
+      with ${netSpending(owner, insightsWindow(month), month)}
+      select to_char(booking_date, 'YYYY-MM') as month, coalesce(category_id, 'other.uncategorised') as category, sum(amount)::bigint as amount
+      from net group by 1, 2`;
+    return c.json(computeAggregates(toMonthCategories(rows), month));
   });
 
   app.get("/budgets", async (c) => c.json({ budgets: await sql`select category_id, monthly_limit from budgets where owner = ${c.get("owner")}` }));
