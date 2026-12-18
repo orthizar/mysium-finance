@@ -21,6 +21,25 @@ confirmations, fund trade confirmations, interest closings) are kept as **eviden
 never create bookings. Counting them would count the money twice. Fund data goes to `trades`
 and `holdings`.
 
+### Fee ledger
+
+Investment costs go to a separate `fees` table: the commission on a fund purchase and the
+quarterly custody fee, in positive Rappen. Like trades, fees are evidence. The money already
+left the account as a statement booking, so a fee is never a booking and is never added to
+bookings or spending totals; it only says what part of that money was a cost.
+
+- Only a document that reconciles writes fees. A document in *Needs review* writes none.
+- A fee's dedupe key is its trade's key (kind, date, ISIN, units, total), the depot number,
+  the fee kind and a sequence number inside the document, never the file. The same document
+  uploaded twice counts once; two identical fees in one document, or in two depots, stay apart.
+- The depot number is read where a line says `Depot-Nr.` or `Depotnummer`, and stored on the
+  fee. Without one, the same fee on the same day in two different files is taken to be one
+  re-issued document, as trades are.
+- Migration `006_fees.sql` backfills fees from trades already stored, with the same rules.
+
+`GET /v1/fees` returns totals per year and kind (summed as bigint in `totalFees`). Each `amount` is integer Rappen as a string
+(a bigint sum), like the totals of `/v1/summary/monthly`; convert with `Number()` or `BigInt()`.
+
 ## Categorising
 
 | Layer | Source | Confidence |

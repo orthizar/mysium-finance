@@ -1,5 +1,6 @@
 import { CATEGORIES, computeAggregates, jobs, merchantKey, VALID, type Sql } from "@finance/core";
 import { Hono } from "hono";
+import { totalFees } from "../fee-key";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
 
 type Env = { Variables: { owner: string } };
@@ -70,6 +71,15 @@ export function money(sql: Sql) {
       where t.owner = ${owner} and k.kind = 'expense' and amount < 0 and to_char(booking_date, 'YYYY-MM') between ${from} and ${to}
       group by 1, 2 order by 3 desc limit 25`;
     return c.json({ from, to, rows, merchants });
+  });
+
+  /**
+   * What investments cost, per year and kind. Reporting detail from fund documents; never added to bookings.
+   * `amount` is integer Rappen as a string (a bigint sum), like the totals of /summary/monthly.
+   */
+  app.get("/fees", async (c) => {
+    const rows = await sql`select fee_date::text as date, kind, amount::text as amount from fees where owner = ${c.get("owner")}`;
+    return c.json({ fees: totalFees(rows as never) });
   });
 
   /**
