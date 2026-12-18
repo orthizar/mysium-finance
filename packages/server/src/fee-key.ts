@@ -19,6 +19,8 @@ export function feeKey(trade: string, account: string | undefined, kind: ParsedF
 export interface FeeRow extends ParsedFee {
   account?: string;
   dedupeKey: string;
+  /** The key the same fee had before the depot number was known (and in the 006 backfill). */
+  legacyKey: string;
 }
 
 /** The fee-ledger rows of a parsed fund document. Only a reconciled document yields fees. */
@@ -30,7 +32,7 @@ export function feeRows(r: Pick<ParsedEvidence, "reconciled" | "trades" | "accou
       const base = feeKey(tradeKey(t), r.account, f.kind, 0);
       const seq = seen.get(base) ?? 0;
       seen.set(base, seq + 1);
-      return { ...f, account: r.account, dedupeKey: feeKey(tradeKey(t), r.account, f.kind, seq) };
+      return { ...f, account: r.account, dedupeKey: feeKey(tradeKey(t), r.account, f.kind, seq), legacyKey: feeKey(tradeKey(t), undefined, f.kind, seq) };
     }),
   );
 }

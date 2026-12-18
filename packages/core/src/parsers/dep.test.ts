@@ -44,7 +44,14 @@ test("a document without a depot line has no account", () => {
 });
 
 test("depotNumber needs a number after the label", () => {
-  expect(depotNumber(["Depot Nr 12 345"])).toBe("12345");
+  expect(depotNumber(["Depot Nr 12345"])).toBe("12345");
   expect(depotNumber(["Depotnummer: 987.654"])).toBe("987.654");
   expect(depotNumber(["Depotauszug per 31.03.2025", "Depotgebühren", "Depotgebühren inkl. MWST 4.68"])).toBeUndefined();
+});
+
+test("depotNumber stops at a trailing date, text or number", () => {
+  expect(depotNumber(["Depot-Nr. 123.456 14.01.2026"])).toBe("123.456");
+  expect(depotNumber(["Depot-Nr.: 123.456 Datum: 14.01.2026"])).toBe("123.456");
+  expect(depotNumber(["Depot-Nr. 123-456 789"])).toBe("123-456");
+  expect(depotNumber(["Depot-Nr. 123.456."])).toBe("123.456");
 });
