@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "19bcca2f-cd82-4d0f-9ae1-418adda49248",
+  "id": "1abc4e15-fc40-4902-8c4d-d34a3e31dae4",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -149,6 +149,26 @@
       "statementTarget": [
         "table",
         "public",
+        "households"
+      ],
+      "writes": [
+        "s|tbl|public.households",
+        "n|tbl|public.households",
+        "e|tbl|public.households",
+        "n|rel|public.households",
+        "n|type|public.households",
+        "n|rel|public.households_pkey",
+        "n|rel|public.households_legacy_owner_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
         "ingest_tokens"
       ],
       "writes": [
@@ -178,6 +198,25 @@
         "n|rel|public.jobs",
         "n|type|public.jobs",
         "n|rel|public.jobs_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "memberships"
+      ],
+      "writes": [
+        "s|tbl|public.memberships",
+        "n|tbl|public.memberships",
+        "e|tbl|public.memberships",
+        "n|rel|public.memberships",
+        "n|type|public.memberships",
+        "n|rel|public.memberships_pkey"
       ],
       "reads": [
         "n|sch|public"
@@ -340,6 +379,26 @@
       ]
     },
     {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "users"
+      ],
+      "writes": [
+        "s|tbl|public.users",
+        "n|tbl|public.users",
+        "e|tbl|public.users",
+        "n|rel|public.users",
+        "n|type|public.users",
+        "n|rel|public.users_pkey",
+        "n|rel|public.users_oidc_issuer_oidc_subject_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
       "statementType": "create_index",
       "statementTarget": [
         "index",
@@ -490,6 +549,75 @@
       "statementTarget": [
         "table",
         "public",
+        "accounts"
+      ],
+      "writes": [
+        "s|fk|public.accounts.accounts_household_id_fkey",
+        "n|fk|public.accounts.accounts_household_id_fkey",
+        "e|fk|public.accounts.accounts_household_id_fkey",
+        "n|con|public.accounts.accounts_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.accounts.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "accounts"
+      ],
+      "writes": [
+        "s|fk|public.accounts.accounts_private_to_fkey",
+        "n|fk|public.accounts.accounts_private_to_fkey",
+        "e|fk|public.accounts.accounts_private_to_fkey",
+        "n|con|public.accounts.accounts_private_to_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.accounts.private_to",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "budgets"
+      ],
+      "writes": [
+        "s|fk|public.budgets.budgets_household_id_fkey",
+        "n|fk|public.budgets.budgets_household_id_fkey",
+        "e|fk|public.budgets.budgets_household_id_fkey",
+        "n|con|public.budgets.budgets_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.budgets",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.budgets.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
         "budgets"
       ],
       "writes": [
@@ -539,6 +667,29 @@
         "fees"
       ],
       "writes": [
+        "s|fk|public.fees.fees_household_id_fkey",
+        "n|fk|public.fees.fees_household_id_fkey",
+        "e|fk|public.fees.fees_household_id_fkey",
+        "n|con|public.fees.fees_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.fees",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.fees.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "fees"
+      ],
+      "writes": [
         "s|fk|public.fees.fees_file_id_fkey",
         "n|fk|public.fees.fees_file_id_fkey",
         "e|fk|public.fees.fees_file_id_fkey",
@@ -552,6 +703,121 @@
         "n|col|public.fees.file_id",
         "n|col|public.files.id",
         "e|uniqueness|public.files.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "files"
+      ],
+      "writes": [
+        "s|fk|public.files.files_household_id_fkey",
+        "n|fk|public.files.files_household_id_fkey",
+        "e|fk|public.files.files_household_id_fkey",
+        "n|con|public.files.files_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.files",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.files.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "files"
+      ],
+      "writes": [
+        "s|fk|public.files.files_private_to_fkey",
+        "n|fk|public.files.files_private_to_fkey",
+        "e|fk|public.files.files_private_to_fkey",
+        "n|con|public.files.files_private_to_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.files",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.files.private_to",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "goals"
+      ],
+      "writes": [
+        "s|fk|public.goals.goals_household_id_fkey",
+        "n|fk|public.goals.goals_household_id_fkey",
+        "e|fk|public.goals.goals_household_id_fkey",
+        "n|con|public.goals.goals_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.goals",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.goals.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "holdings"
+      ],
+      "writes": [
+        "s|fk|public.holdings.holdings_household_id_fkey",
+        "n|fk|public.holdings.holdings_household_id_fkey",
+        "e|fk|public.holdings.holdings_household_id_fkey",
+        "n|con|public.holdings.holdings_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.holdings",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.holdings.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "holdings"
+      ],
+      "writes": [
+        "s|fk|public.holdings.holdings_private_to_fkey",
+        "n|fk|public.holdings.holdings_private_to_fkey",
+        "e|fk|public.holdings.holdings_private_to_fkey",
+        "n|con|public.holdings.holdings_private_to_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.holdings",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.holdings.private_to",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
       ]
     },
     {
@@ -582,6 +848,144 @@
       "statementTarget": [
         "table",
         "public",
+        "ingest_tokens"
+      ],
+      "writes": [
+        "s|fk|public.ingest_tokens.ingest_tokens_household_id_fkey",
+        "n|fk|public.ingest_tokens.ingest_tokens_household_id_fkey",
+        "e|fk|public.ingest_tokens.ingest_tokens_household_id_fkey",
+        "n|con|public.ingest_tokens.ingest_tokens_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.ingest_tokens",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.ingest_tokens.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "ingest_tokens"
+      ],
+      "writes": [
+        "s|fk|public.ingest_tokens.ingest_tokens_user_id_fkey",
+        "n|fk|public.ingest_tokens.ingest_tokens_user_id_fkey",
+        "e|fk|public.ingest_tokens.ingest_tokens_user_id_fkey",
+        "n|con|public.ingest_tokens.ingest_tokens_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.ingest_tokens",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.ingest_tokens.user_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "jobs"
+      ],
+      "writes": [
+        "s|fk|public.jobs.jobs_household_id_fkey",
+        "n|fk|public.jobs.jobs_household_id_fkey",
+        "e|fk|public.jobs.jobs_household_id_fkey",
+        "n|con|public.jobs.jobs_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.jobs",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.jobs.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "memberships"
+      ],
+      "writes": [
+        "s|fk|public.memberships.memberships_household_id_fkey",
+        "n|fk|public.memberships.memberships_household_id_fkey",
+        "e|fk|public.memberships.memberships_household_id_fkey",
+        "n|con|public.memberships.memberships_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.memberships",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.memberships.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "memberships"
+      ],
+      "writes": [
+        "s|fk|public.memberships.memberships_user_id_fkey",
+        "n|fk|public.memberships.memberships_user_id_fkey",
+        "e|fk|public.memberships.memberships_user_id_fkey",
+        "n|con|public.memberships.memberships_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.memberships",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.memberships.user_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "parses"
+      ],
+      "writes": [
+        "s|fk|public.parses.parses_household_id_fkey",
+        "n|fk|public.parses.parses_household_id_fkey",
+        "e|fk|public.parses.parses_household_id_fkey",
+        "n|con|public.parses.parses_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.parses",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.parses.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
         "parses"
       ],
       "writes": [
@@ -598,6 +1002,29 @@
         "n|col|public.parses.file_id",
         "n|col|public.files.id",
         "e|uniqueness|public.files.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "reimbursements"
+      ],
+      "writes": [
+        "s|fk|public.reimbursements.reimbursements_household_id_fkey",
+        "n|fk|public.reimbursements.reimbursements_household_id_fkey",
+        "e|fk|public.reimbursements.reimbursements_household_id_fkey",
+        "n|con|public.reimbursements.reimbursements_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.reimbursements",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.reimbursements.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
       ]
     },
     {
@@ -654,6 +1081,29 @@
         "rules"
       ],
       "writes": [
+        "s|fk|public.rules.rules_household_id_fkey",
+        "n|fk|public.rules.rules_household_id_fkey",
+        "e|fk|public.rules.rules_household_id_fkey",
+        "n|con|public.rules.rules_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.rules",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.rules.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "rules"
+      ],
+      "writes": [
         "s|fk|public.rules.rules_category_id_fkey",
         "n|fk|public.rules.rules_category_id_fkey",
         "e|fk|public.rules.rules_category_id_fkey",
@@ -667,6 +1117,98 @@
         "n|col|public.rules.category_id",
         "n|col|public.categories.id",
         "e|uniqueness|public.categories.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "settings"
+      ],
+      "writes": [
+        "s|fk|public.settings.settings_household_id_fkey",
+        "n|fk|public.settings.settings_household_id_fkey",
+        "e|fk|public.settings.settings_household_id_fkey",
+        "n|con|public.settings.settings_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.settings",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.settings.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "settings"
+      ],
+      "writes": [
+        "s|fk|public.settings.settings_user_id_fkey",
+        "n|fk|public.settings.settings_user_id_fkey",
+        "e|fk|public.settings.settings_user_id_fkey",
+        "n|con|public.settings.settings_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.settings",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.settings.user_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "statements"
+      ],
+      "writes": [
+        "s|fk|public.statements.statements_household_id_fkey",
+        "n|fk|public.statements.statements_household_id_fkey",
+        "e|fk|public.statements.statements_household_id_fkey",
+        "n|con|public.statements.statements_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.statements",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.statements.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "statements"
+      ],
+      "writes": [
+        "s|fk|public.statements.statements_private_to_fkey",
+        "n|fk|public.statements.statements_private_to_fkey",
+        "e|fk|public.statements.statements_private_to_fkey",
+        "n|con|public.statements.statements_private_to_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.statements",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.statements.private_to",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
       ]
     },
     {
@@ -723,6 +1265,52 @@
         "trades"
       ],
       "writes": [
+        "s|fk|public.trades.trades_household_id_fkey",
+        "n|fk|public.trades.trades_household_id_fkey",
+        "e|fk|public.trades.trades_household_id_fkey",
+        "n|con|public.trades.trades_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.trades",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.trades.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "trades"
+      ],
+      "writes": [
+        "s|fk|public.trades.trades_private_to_fkey",
+        "n|fk|public.trades.trades_private_to_fkey",
+        "e|fk|public.trades.trades_private_to_fkey",
+        "n|con|public.trades.trades_private_to_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.trades",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.trades.private_to",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "trades"
+      ],
+      "writes": [
         "s|fk|public.trades.trades_file_id_fkey",
         "n|fk|public.trades.trades_file_id_fkey",
         "e|fk|public.trades.trades_file_id_fkey",
@@ -736,6 +1324,52 @@
         "n|col|public.trades.file_id",
         "n|col|public.files.id",
         "e|uniqueness|public.files.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "transactions"
+      ],
+      "writes": [
+        "s|fk|public.transactions.transactions_household_id_fkey",
+        "n|fk|public.transactions.transactions_household_id_fkey",
+        "e|fk|public.transactions.transactions_household_id_fkey",
+        "n|con|public.transactions.transactions_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.transactions",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.transactions.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "transactions"
+      ],
+      "writes": [
+        "s|fk|public.transactions.transactions_private_to_fkey",
+        "n|fk|public.transactions.transactions_private_to_fkey",
+        "e|fk|public.transactions.transactions_private_to_fkey",
+        "n|con|public.transactions.transactions_private_to_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.transactions",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.transactions.private_to",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
       ]
     },
     {
@@ -853,6 +1487,12 @@
     },
     {
       "schema": "public",
+      "name": "households",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
       "name": "ingest_tokens",
       "isRlsEnabled": false,
       "entityType": "tables"
@@ -860,6 +1500,12 @@
     {
       "schema": "public",
       "name": "jobs",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "memberships",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
@@ -908,6 +1554,12 @@
     {
       "schema": "public",
       "name": "transactions",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "users",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
@@ -978,6 +1630,32 @@
     },
     {
       "schema": "public",
+      "table": "accounts",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "accounts",
+      "name": "private_to",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "budgets",
       "name": "owner",
       "type": "text",
@@ -1009,6 +1687,19 @@
       "type": "bigint",
       "typeSchema": null,
       "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "budgets",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -1212,6 +1903,19 @@
     },
     {
       "schema": "public",
+      "table": "fees",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "files",
       "name": "id",
       "type": "uuid",
@@ -1316,6 +2020,32 @@
     },
     {
       "schema": "public",
+      "table": "files",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "private_to",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "goals",
       "name": "id",
       "type": "uuid",
@@ -1401,6 +2131,19 @@
       "notNull": true,
       "dimensions": 0,
       "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "goals",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -1550,6 +2293,84 @@
     },
     {
       "schema": "public",
+      "table": "holdings",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "holdings",
+      "name": "private_to",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "households",
+      "name": "id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "gen_random_uuid()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "households",
+      "name": "name",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "households",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "households",
+      "name": "legacy_owner",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "ingest_tokens",
       "name": "id",
       "type": "uuid",
@@ -1631,6 +2452,32 @@
       "table": "ingest_tokens",
       "name": "revoked_at",
       "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "ingest_tokens",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "ingest_tokens",
+      "name": "user_id",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -1797,6 +2644,58 @@
     },
     {
       "schema": "public",
+      "table": "jobs",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "memberships",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "memberships",
+      "name": "user_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "memberships",
+      "name": "role",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "parses",
       "name": "id",
       "type": "uuid",
@@ -1940,6 +2839,19 @@
     },
     {
       "schema": "public",
+      "table": "parses",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "reimbursements",
       "name": "id",
       "type": "uuid",
@@ -1984,6 +2896,19 @@
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "reimbursements",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2070,6 +2995,19 @@
     },
     {
       "schema": "public",
+      "table": "rules",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "schema_migrations",
       "name": "name",
       "type": "text",
@@ -2127,6 +3065,32 @@
       "type": "jsonb",
       "typeSchema": null,
       "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "settings",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "settings",
+      "name": "user_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2244,6 +3208,32 @@
       "type": "boolean",
       "typeSchema": null,
       "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "statements",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "statements",
+      "name": "private_to",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2439,6 +3429,32 @@
       "type": "text",
       "typeSchema": null,
       "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "trades",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "trades",
+      "name": "private_to",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2707,6 +3723,123 @@
     },
     {
       "schema": "public",
+      "table": "transactions",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "transactions",
+      "name": "private_to",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "gen_random_uuid()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "oidc_issuer",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "oidc_subject",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "username",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "display_name",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "last_seen_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "fees",
       "name": "fees_owner_date",
       "nameExplicit": true,
@@ -2889,6 +4022,57 @@
     },
     {
       "schema": "public",
+      "table": "accounts",
+      "name": "accounts_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "accounts",
+      "name": "accounts_private_to_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "private_to"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "budgets",
+      "name": "budgets_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
       "table": "budgets",
       "name": "budgets_category_id_fkey",
       "nameExplicit": true,
@@ -2924,6 +4108,23 @@
     {
       "schema": "public",
       "table": "fees",
+      "name": "fees_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "fees",
       "name": "fees_file_id_fkey",
       "nameExplicit": true,
       "columns": [
@@ -2936,6 +4137,91 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "files_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "files_private_to_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "private_to"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "goals",
+      "name": "goals_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "holdings",
+      "name": "holdings_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "holdings",
+      "name": "holdings_private_to_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "private_to"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
       "entityType": "fks"
     },
     {
@@ -2957,6 +4243,108 @@
     },
     {
       "schema": "public",
+      "table": "ingest_tokens",
+      "name": "ingest_tokens_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "ingest_tokens",
+      "name": "ingest_tokens_user_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "user_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "jobs",
+      "name": "jobs_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "memberships",
+      "name": "memberships_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "memberships",
+      "name": "memberships_user_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "user_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "parses",
+      "name": "parses_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
       "table": "parses",
       "name": "parses_file_id_fkey",
       "nameExplicit": true,
@@ -2970,6 +4358,23 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "reimbursements",
+      "name": "reimbursements_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
       "entityType": "fks"
     },
     {
@@ -3009,6 +4414,23 @@
     {
       "schema": "public",
       "table": "rules",
+      "name": "rules_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "rules",
       "name": "rules_category_id_fkey",
       "nameExplicit": true,
       "columns": [
@@ -3016,6 +4438,74 @@
       ],
       "schemaTo": "public",
       "tableTo": "categories",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "settings",
+      "name": "settings_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "settings",
+      "name": "settings_user_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "user_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "statements",
+      "name": "statements_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "statements",
+      "name": "statements_private_to_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "private_to"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
       "columnsTo": [
         "id"
       ],
@@ -3060,6 +4550,40 @@
     {
       "schema": "public",
       "table": "trades",
+      "name": "trades_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "trades",
+      "name": "trades_private_to_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "private_to"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "trades",
       "name": "trades_file_id_fkey",
       "nameExplicit": true,
       "columns": [
@@ -3072,6 +4596,40 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "transactions",
+      "name": "transactions_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "transactions",
+      "name": "transactions_private_to_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "private_to"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
       "entityType": "fks"
     },
     {
@@ -3132,6 +4690,17 @@
       "columns": [
         "owner",
         "category_id"
+      ],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "memberships",
+      "name": "memberships_pkey",
+      "columns": [
+        "household_id",
+        "user_id"
       ],
       "nameExplicit": true,
       "entityType": "pks"
@@ -3201,6 +4770,16 @@
       "schema": "public",
       "table": "holdings",
       "name": "holdings_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "households",
+      "name": "households_pkey",
       "columns": [
         "id"
       ],
@@ -3299,6 +4878,16 @@
     },
     {
       "schema": "public",
+      "table": "users",
+      "name": "users_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
       "table": "accounts",
       "name": "accounts_owner_number_key",
       "nameExplicit": true,
@@ -3342,6 +4931,17 @@
         "owner",
         "as_of",
         "isin"
+      ],
+      "nullsNotDistinct": false,
+      "entityType": "uniques"
+    },
+    {
+      "schema": "public",
+      "table": "households",
+      "name": "households_legacy_owner_key",
+      "nameExplicit": true,
+      "columns": [
+        "legacy_owner"
       ],
       "nullsNotDistinct": false,
       "entityType": "uniques"
@@ -3407,6 +5007,18 @@
     },
     {
       "schema": "public",
+      "table": "users",
+      "name": "users_oidc_issuer_oidc_subject_key",
+      "nameExplicit": true,
+      "columns": [
+        "oidc_issuer",
+        "oidc_subject"
+      ],
+      "nullsNotDistinct": false,
+      "entityType": "uniques"
+    },
+    {
+      "schema": "public",
       "table": "accounts",
       "name": "accounts_kind_check",
       "value": "\"kind\" in ('account', 'card')",
@@ -3459,6 +5071,13 @@
       "table": "jobs",
       "name": "jobs_status_check",
       "value": "\"status\" in ('queued', 'running', 'done', 'failed')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "memberships",
+      "name": "memberships_role_check",
+      "value": "\"role\" in ('admin', 'member')",
       "entityType": "checks"
     },
     {

@@ -1,4 +1,4 @@
-// The database schema as Drizzle declares it. Migrations 001-006 (db/migrations/*.sql) are the
+// The database schema as Drizzle declares it. Migrations 001-007 (db/migrations/*.sql) are the
 // applied history and stay the source of truth for what runs; this file mirrors their result
 // exactly, and `bun run db:generate <name>` turns a change here into the next migration.
 // Constraint names below are the ones Postgres gave the hand-written SQL, so a generated
@@ -33,6 +33,48 @@ export const financeApp = pgRole("finance_app").existing();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const rappen = (name: string) => bigint(name, { mode: "bigint" });
 
+// 007_households (RFC 0001 stage 1: identities and tenancy exist, `owner` still decides what a user sees)
+export const users = pgTable(
+  "users",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    oidcIssuer: text("oidc_issuer"), // null only for rows migrated from `owner`, until claimed
+    oidcSubject: text("oidc_subject"),
+    username: text().notNull(), // last seen preferred_username; display and claim only, never a key
+    displayName: text("display_name"),
+    createdAt: createdAt(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  },
+  (t) => [unique("users_oidc_issuer_oidc_subject_key").on(t.oidcIssuer, t.oidcSubject)],
+);
+
+export const households = pgTable(
+  "households",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    name: text().notNull(),
+    createdAt: createdAt(),
+    /** Transitional: the `owner` string this household's rows carried; dropped together with `owner`. */
+    legacyOwner: text("legacy_owner"),
+  },
+  (t) => [unique("households_legacy_owner_key").on(t.legacyOwner)],
+);
+
+export const memberships = pgTable(
+  "memberships",
+  {
+    householdId: uuid("household_id").notNull(),
+    userId: uuid("user_id").notNull(),
+    role: text().notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "memberships_pkey", columns: [t.householdId, t.userId] }),
+    foreignKey({ name: "memberships_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }).onDelete("cascade"),
+    foreignKey({ name: "memberships_user_id_fkey", columns: [t.userId], foreignColumns: [users.id] }).onDelete("cascade"),
+    check("memberships_role_check", sql`${t.role} in ('admin', 'member')`),
+  ],
+);
+
 // 001_init
 export const files = pgTable(
   "files",
@@ -45,8 +87,12 @@ export const files = pgTable(
     size: integer().notNull(),
     kind: text().notNull(),
     uploadedAt: timestamp("uploaded_at", { withTimezone: true }).notNull().defaultNow(),
+    householdId: uuid("household_id"),
+    privateTo: uuid("private_to"),
   },
-  (t) => [unique("files_owner_sha256_key").on(t.owner, t.sha256)],
+  (t) => [
+    foreignKey({ name: "files_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "files_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),unique("files_owner_sha256_key").on(t.owner, t.sha256)],
 );
 
 export const parses = pgTable(
@@ -63,8 +109,10 @@ export const parses = pgTable(
     error: text(),
     current: boolean().notNull().default(true),
     createdAt: createdAt(),
+    householdId: uuid("household_id"),
   },
   (t) => [
+    foreignKey({ name: "parses_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "parses_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
     check("parses_status_check", sql`${t.status} in ('ok', 'review', 'failed')`),
     index("parses_file").on(t.fileId).where(sql`${t.current}`),
@@ -79,8 +127,12 @@ export const accounts = pgTable(
     kind: text().notNull(),
     number: text().notNull(),
     name: text(),
+    householdId: uuid("household_id"),
+    privateTo: uuid("private_to"),
   },
   (t) => [
+    foreignKey({ name: "accounts_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "accounts_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     check("accounts_kind_check", sql`${t.kind} in ('account', 'card')`),
     unique("accounts_owner_number_key").on(t.owner, t.number),
   ],
@@ -98,8 +150,12 @@ export const statements = pgTable(
     opening: rappen("opening").notNull(),
     closing: rappen("closing").notNull(),
     reconciled: boolean().notNull(),
+    householdId: uuid("household_id"),
+    privateTo: uuid("private_to"),
   },
   (t) => [
+    foreignKey({ name: "statements_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "statements_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "statements_account_id_fkey", columns: [t.accountId], foreignColumns: [accounts.id] }),
     foreignKey({ name: "statements_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
   ],
@@ -146,8 +202,12 @@ export const transactions = pgTable(
     categoryId: text("category_id"),
     categorySource: text("category_source"),
     categoryConfidence: real("category_confidence"),
+    householdId: uuid("household_id"),
+    privateTo: uuid("private_to"),
   },
   (t) => [
+    foreignKey({ name: "transactions_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "transactions_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "transactions_account_id_fkey", columns: [t.accountId], foreignColumns: [accounts.id] }),
     foreignKey({ name: "transactions_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
     foreignKey({ name: "transactions_category_id_fkey", columns: [t.categoryId], foreignColumns: [categories.id] }),
@@ -177,8 +237,10 @@ export const jobs = pgTable(
     error: text(),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    householdId: uuid("household_id"),
   },
   (t) => [
+    foreignKey({ name: "jobs_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     check("jobs_requires_check", sql`${t.requires} in ('cpu', 'llm')`),
     check("jobs_status_check", sql`${t.status} in ('queued', 'running', 'done', 'failed')`),
     index("jobs_claim").on(t.requires, t.runAfter).where(sql`${t.status} = 'queued'`),
@@ -210,8 +272,12 @@ export const trades = pgTable(
     total: rappen("total").notNull(),
     box: jsonb(),
     dedupeKey: text("dedupe_key").notNull(),
+    householdId: uuid("household_id"),
+    privateTo: uuid("private_to"),
   },
   (t) => [
+    foreignKey({ name: "trades_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "trades_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "trades_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
     check("trades_kind_check", sql`${t.kind} in ('buy', 'reinvest', 'distribution', 'fee')`),
     unique("trades_owner_dedupe_key_key").on(t.owner, t.dedupeKey),
@@ -233,8 +299,12 @@ export const holdings = pgTable(
     price: numeric({ precision: 18, scale: 6 }).notNull(),
     value: rappen("value").notNull(),
     box: jsonb(),
+    householdId: uuid("household_id"),
+    privateTo: uuid("private_to"),
   },
   (t) => [
+    foreignKey({ name: "holdings_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "holdings_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "holdings_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
     unique("holdings_owner_as_of_isin_key").on(t.owner, t.asOf, t.isin),
   ],
@@ -250,8 +320,10 @@ export const rules = pgTable(
     pattern: text().notNull(),
     categoryId: text("category_id").notNull(),
     createdAt: createdAt(),
+    householdId: uuid("household_id"),
   },
   (t) => [
+    foreignKey({ name: "rules_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "rules_category_id_fkey", columns: [t.categoryId], foreignColumns: [categories.id] }),
     check("rules_field_check", sql`${t.field} in ('merchant', 'counterparty', 'text', 'hint')`),
     unique("rules_owner_field_pattern_key").on(t.owner, t.field, t.pattern),
@@ -264,8 +336,10 @@ export const budgets = pgTable(
     owner: text().notNull(),
     categoryId: text("category_id").notNull(),
     monthlyLimit: rappen("monthly_limit").notNull(),
+    householdId: uuid("household_id"),
   },
   (t) => [
+    foreignKey({ name: "budgets_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     primaryKey({ name: "budgets_pkey", columns: [t.owner, t.categoryId] }),
     foreignKey({ name: "budgets_category_id_fkey", columns: [t.categoryId], foreignColumns: [categories.id] }),
     check("budgets_monthly_limit_check", sql`${t.monthlyLimit} > 0`),
@@ -282,8 +356,10 @@ export const goals = pgTable(
     saved: rappen("saved").notNull().default(sql`0`),
     due: date({ mode: "string" }),
     createdAt: createdAt(),
+    householdId: uuid("household_id"),
   },
-  (t) => [check("goals_target_check", sql`${t.target} > 0`)],
+  (t) => [
+    foreignKey({ name: "goals_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),check("goals_target_check", sql`${t.target} > 0`)],
 );
 
 export const reimbursements = pgTable(
@@ -293,8 +369,10 @@ export const reimbursements = pgTable(
     owner: text().notNull(),
     expenseId: uuid("expense_id").notNull(),
     incomeId: uuid("income_id").notNull(),
+    householdId: uuid("household_id"),
   },
   (t) => [
+    foreignKey({ name: "reimbursements_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "reimbursements_expense_id_fkey", columns: [t.expenseId], foreignColumns: [transactions.id] }).onDelete("cascade"),
     foreignKey({ name: "reimbursements_income_id_fkey", columns: [t.incomeId], foreignColumns: [transactions.id] }).onDelete("cascade"),
     unique("reimbursements_income_id_key").on(t.incomeId),
@@ -307,8 +385,12 @@ export const settings = pgTable(
     owner: text().notNull(),
     key: text().notNull(),
     value: jsonb().notNull(),
+    householdId: uuid("household_id"),
+    userId: uuid("user_id"),
   },
-  (t) => [primaryKey({ name: "settings_pkey", columns: [t.owner, t.key] })],
+  (t) => [
+    foreignKey({ name: "settings_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "settings_user_id_fkey", columns: [t.userId], foreignColumns: [users.id] }),primaryKey({ name: "settings_pkey", columns: [t.owner, t.key] })],
 );
 
 // 004_ingest_tokens
@@ -322,8 +404,12 @@ export const ingestTokens = pgTable(
     createdAt: createdAt(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    householdId: uuid("household_id"),
+    userId: uuid("user_id"),
   },
-  (t) => [unique("ingest_tokens_token_hash_key").on(t.tokenHash), index("ingest_tokens_owner").on(t.owner)],
+  (t) => [
+    foreignKey({ name: "ingest_tokens_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "ingest_tokens_user_id_fkey", columns: [t.userId], foreignColumns: [users.id] }),unique("ingest_tokens_token_hash_key").on(t.tokenHash), index("ingest_tokens_owner").on(t.owner)],
 );
 
 // 006_fees
@@ -339,8 +425,10 @@ export const fees = pgTable(
     account: text(),
     amount: rappen("amount").notNull(),
     dedupeKey: text("dedupe_key").notNull(),
+    householdId: uuid("household_id"),
   },
   (t) => [
+    foreignKey({ name: "fees_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "fees_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
     check("fees_kind_check", sql`${t.kind} in ('commission', 'custody')`),
     check("fees_amount_check", sql`${t.amount} > 0`),
