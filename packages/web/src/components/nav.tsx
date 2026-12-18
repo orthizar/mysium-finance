@@ -8,6 +8,7 @@ const ITEMS = [
   { href: "/transactions", label: "Transactions", icon: "M4 6h16M4 12h16M4 18h10" },
   { href: "/upload", label: "Upload", icon: "M12 16V4m0 0l-5 5m5-5l5 5M4 20h16" },
   { href: "/documents", label: "Documents", icon: "M7 3h7l5 5v13H7zM14 3v5h5" },
+  { href: "/accounts", label: "Accounts", icon: "M3 7h18v12H3zM3 11h18M7 15h3" },
   { href: "/settings", label: "Settings", icon: "M12 15a3 3 0 100-6 3 3 0 000 6zM4 12h2m12 0h2M12 4v2m0 12v2M6.3 6.3l1.4 1.4m8.6 8.6l1.4 1.4M6.3 17.7l1.4-1.4m8.6-8.6l1.4-1.4" },
 ];
 

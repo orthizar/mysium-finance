@@ -2,6 +2,8 @@ import Link from "next/link";
 import { backendJson } from "@/lib/api";
 import { KIND, StatusChip, type FileRow } from "@/components/doc-meta";
 import { day } from "@/lib/format";
+import { isPrivate } from "@/lib/household";
+import { PrivateBadge } from "@/components/private-badge";
 
 export const metadata = { title: "Documents" };
 
@@ -35,6 +37,7 @@ export default async function Documents({ searchParams }: { searchParams: Promis
                   {f.error ?? f.name}
                 </p>
               </div>
+              {isPrivate(f) && <PrivateBadge />}
               <StatusChip f={f} />
             </Link>
           </li>
