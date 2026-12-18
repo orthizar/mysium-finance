@@ -4,6 +4,27 @@ import { box, check, isoDate, rappen, sum, text, type ParsedStatement, type Pars
 const DD = /^(\d{2}\.\d{2}\.\d{2})\s+(?:(\d{2}\.\d{2}\.\d{2})\s+)?(.*)$/;
 
 /**
+ * "… USD 12.50": a three-letter currency and an amount as the last two whitespace-separated
+ * tokens. `index` is where the whitespace before the currency starts. Scans from the end; the
+ * equivalent `/\s([A-Z]{3})\s+([\d'.]+\.\d{2})$/` is quadratic on long runs of spaces.
+ */
+export function foreignTail(s: string): { index: number; currency: string; amount: string } | undefined {
+  const space = (c: string | undefined) => c !== undefined && /\s/.test(c);
+  let i = s.length;
+  while (i > 0 && !space(s[i - 1])) i--;
+  const amount = s.slice(i);
+  let j = i;
+  while (j > 0 && space(s[j - 1])) j--;
+  if (j === i || j === 0) return undefined;
+  let k = j;
+  while (k > 0 && !space(s[k - 1])) k--;
+  if (k === 0) return undefined;
+  const currency = s.slice(k, j);
+  if (!/^[A-Z]{3}$/.test(currency) || !/^[\d'.]+\.\d{2}$/.test(amount)) return undefined;
+  return { index: k - 1, currency, amount };
+}
+
+/**
  * PostFinance Visa bill (`KK_Abrechnung_*`). Amounts: credits carry a minus,
  * charges none (the bill's own footnote); we store money out as negative.
  */
@@ -61,7 +82,7 @@ export function parseKk(pdf: PdfText): ParsedStatement {
     const sign = prepaid ? 1 : -1;
     const m = DD.exec(rest);
     if (m && chf !== undefined) {
-      const foreign = /\s([A-Z]{3})\s+([\d'.]+\.\d{2})$/.exec(m[3]!);
+      const foreign = foreignTail(m[3]!);
       cur = {
         date: isoDate(m[1]!)!,
         purchaseDate: m[2] ? isoDate(m[2]) : undefined,
@@ -71,7 +92,7 @@ export function parseKk(pdf: PdfText): ParsedStatement {
         details: [],
         boxes: [box(line)],
       };
-      if (foreign) cur.foreign = { currency: foreign[1]!, amount: rappen(foreign[2]!)! };
+      if (foreign) cur.foreign = { currency: foreign.currency, amount: rappen(foreign.amount)! };
       txns.push(cur);
       if (section === "payments") paymentSet.add(cur);
       continue;
