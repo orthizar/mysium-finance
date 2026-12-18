@@ -1,7 +1,7 @@
 # Example deployment. Put a TLS reverse proxy in front of `web` (port 8080), and optionally
 # route `POST /api/ingest` to `backend` (port 8080) for iOS share-sheet uploads.
 x-server-env: &server-env
-  # finance_app: DML only, bound by row-level security. The backend migrates as finance_owner (below).
+  # finance_app: DML only, bound by row-level security. The one-shot `migrate` service (below) is the only one that migrates, as finance_owner.
   DATABASE_URL: postgres://finance_app@db:5432/finance
   DATABASE_PASSWORD_FILE: /run/secrets/finance_app_password
   FINANCE_INTERNAL_TOKEN_FILE: /run/secrets/internal_token

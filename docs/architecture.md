@@ -254,13 +254,21 @@ filter returns nothing instead of another household's rows.
 
 | Role | Owns tables | BYPASSRLS | Used by |
 |---|---|---|---|
-| `finance_owner` | yes | no | `migrate()` and the category preset, nothing else (`DATABASE_MIGRATE_URL`) |
+| `finance_owner` | yes | no | the one-shot `migrate` service only: `migrate()` and the category preset (`DATABASE_MIGRATE_URL`). The backend and the worker never hold its login |
 | `finance_app` | no | no | backend and worker at run time (`DATABASE_URL`): select, insert, update, delete on the data tables, no DDL, no TRUNCATE |
 
 `compose.yaml` mounts `scripts/postgres-init/10-finance-roles.sh` into the database container; it creates
 both roles (passwords from `FINANCE_OWNER_PASSWORD` and `FINANCE_APP_PASSWORD`, passed as secret files)
 the first time the volume is initialised, and makes `finance_owner` the owner of the database. The
 Postgres superuser (`POSTGRES_USER`) is for administration only.
+
+**Migrating is a separate, one-shot step.** The `migrate` service of `compose.yaml` (`command: ["migrate"]`, `restart: "no"`) runs
+`packages/server/src/migrate-cli.ts` with the same image: it applies the migrations under their advisory lock, seeds the category preset
+and exits 0. It is the only service that gets the `finance_owner` secret and `DATABASE_MIGRATE_URL`. `backend` and `worker` wait for it
+(`depends_on: migrate: condition: service_completed_successfully`), mount no owner secret and read no `DATABASE_MIGRATE_*` variable
+(tests read the sources and `compose.yaml` to keep it so). They only check, at start, that `schema_migrations` holds every migration file the
+image ships (`finance_app` may read that table, not write it). So code running in the backend has no owner login to reach for: it cannot drop a
+policy, turn off `FORCE`, or read what row-level security hides.
 
 **Existing installs** (the volume already holds data, so the init script does not run again). Do these in order:
 
@@ -275,32 +283,41 @@ Postgres superuser (`POSTGRES_USER`) is for administration only.
    create role finance_owner login nosuperuser nobypassrls nocreatedb nocreaterole password :'owner_pw';
    create role finance_app   login nosuperuser nobypassrls nocreatedb nocreaterole password :'app_pw';
    alter database finance owner to finance_owner;                 -- your database name
+   revoke temporary on database finance from public;               -- no temporary tables for the application
+   revoke create on schema public from public;
+   revoke execute on function lo_creat(integer), lo_create(oid), lo_import(text), lo_import(text, oid) from public;
    alter role finance_app set idle_in_transaction_session_timeout = '60s';
    alter role finance_app set statement_timeout = '120s';
    SQL
    ```
    (The same statements the init script runs; with `psql -v` the passwords are visible in the process list for
-   a moment, so run this on the host you trust, or use `\set owner_pw \`cat /path/to/file\`` as the init script does.)
-4. **First start of the new backend: migrate as the OLD superuser.** Migration 009 has to take ownership of the
-   tables, which only a superuser (or their owner) may do. Pull the new `compose.yaml`, add one line to `.env`:
-   `FINANCE_MIGRATE_URL=postgres://finance:<POSTGRES_PASSWORD>@db:5432/finance` (your old superuser; a password in the URL wins
-   over the secret file), and start the backend once (`docker compose up -d backend`). 009 transfers every table to
-   `finance_owner`, enables and forces RLS, creates the policies and grants `finance_app`. **Then delete that line from `.env`**
-   (the default is `finance_owner`) and `docker compose up -d backend` again; from now on the superuser is not used by the
-   application at all. Do not leave the superuser password in `.env`.
-5. **`DATABASE_URL` is `finance_app` for the backend and the worker** (the compose default, password from the
-   `finance_app_password` secret). Start the worker last; it waits for the backend's migration.
+   a moment, so run this on the host you trust, or use `\set owner_pw \`cat /path/to/file\`` as the init script does. The
+   revokes are done here and not in migration 009: 009 runs as `finance_owner`, which cannot revoke on a schema or a catalog function it does not own.)
+4. **Run the `migrate` service once, with the OLD superuser.** Migration 009 has to take ownership of the tables, which only a
+   superuser (or their owner) may do. Pull the new `compose.yaml` and images, then, with your Postgres superuser password
+   (percent-encode special characters in it; nothing is written to `.env`):
+   ```bash
+   docker compose pull
+   read -rs -p 'Postgres superuser password: ' PGPW; echo
+   docker compose run --rm -e DATABASE_MIGRATE_URL="postgres://finance:${PGPW}@db:5432/finance" migrate
+   unset PGPW
+   ```
+   (A password in the URL wins over the secret file.) 009 transfers every table to `finance_owner`, enables and forces RLS, creates the
+   policies and grants `finance_app`; the command prints `[migrate] done` and exits 0. From now on the superuser is not used by the
+   application at all, and every later start of the stack runs `migrate` as `finance_owner` by itself.
+5. **Start the stack:** `docker compose up -d`. `DATABASE_URL` is `finance_app` for the backend and the worker (the compose default, password from
+   the `finance_app_password` secret); `migrate` runs first, the backend and worker start when it has completed.
 
 What fails closed at each wrong step (the process exits, nothing is half-applied, no data is exposed):
 
 | Mistake | What you see |
 |---|---|
-| `DATABASE_URL` is still the old superuser (or any BYPASSRLS role) | backend and worker, before migrating anything: `refusing to start: database role "finance" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Row-level security).` |
+| `DATABASE_URL` is still the old superuser (or any BYPASSRLS role) | backend and worker, before anything else: `refusing to start: database role "finance" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Row-level security).` |
+| The backend or worker starts on a database that was not migrated (step 4 skipped) | `refusing to start: cannot read schema_migrations (permission denied for table schema_migrations); the database is not migrated for this version. Run the migrate service first (docs/architecture.md, Row-level security).` On a partly migrated database: `refusing to start: the database is not fully migrated (missing 009_households_rls.sql). Run the migrate service first (...)`. Compose never starts them without a completed `migrate`. |
 | Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name = '009_households_rls.sql';` as the superuser and redo step 4 (009 is idempotent). |
-| Step 4 with `DATABASE_MIGRATE_URL` = `finance_owner` before the tables were handed over | the backend exits with `permission denied for table jobs` (the first table statement of 009; `permission denied for schema public` if step 3's `alter database` was skipped); 009 rolls back completely. |
+| Step 4 as `finance_owner` before the tables were handed over (the default `migrate` service on an old volume) | `[migrate] failed: permission denied for table jobs` (the first table statement of 009; `permission denied for schema public` if step 3's `alter database` was skipped), exit code 1; 009 rolls back completely and `docker compose up` stops with `service "migrate" didn't complete successfully`. |
+| `DATABASE_MIGRATE_URL` unset in the migrate service | `[migrate] DATABASE_MIGRATE_URL is not set: it names the schema owner (finance_owner), docs/architecture.md, Row-level security`, exit code 1. |
 | `finance_app` does not exist or has another password | `role "finance_app" does not exist` or `password authentication failed for user "finance_app"` from the first query. |
-| The worker starts before the backend has migrated | it logs `[worker] waiting for the backend to migrate the database: refusing to start: no row-level security policy applies ...` every 3 s and retries; after two minutes it exits with that same line and `restart: unless-stopped` starts it again. |
-| `DATABASE_MIGRATE_URL` unset | the backend migrates with `DATABASE_URL` (`finance_app`), which has no DDL rights: `permission denied` as above. Set it. |
 
 **Request bodies are read before the transaction opens.** `inRequest` buffers the whole body (multipart, ZIP, files, JSON) with a size limit
 (200 MB for `POST /v1/files`, 1 MB for every other request; over the limit is `413` with no database connection used) and only then opens
@@ -311,15 +328,14 @@ resolution come first; resolution is one short statement.)
 **Timeouts on `finance_app`** (set per role by the init script and by step 3): `idle_in_transaction_session_timeout = 60s` ends a
 transaction that sits idle, so a hung handler or a lost client cannot hold a pooled connection and its locks for ever; nothing legitimate
 idles that long, since bodies are read before a transaction opens and jobs hold none while they work. `statement_timeout = 120s` stops a
-runaway query. Neither affects `finance_owner` (migrations).
+runaway query. **These are an operational safety net, not a security boundary**: a role may override its own session defaults
+(`alter role finance_app set ...`, or `set statement_timeout` in a session), so anyone who can run SQL as `finance_app` can lift them. They do
+not apply to `finance_owner` (migrations).
 
-**Fail closed.** Backend and worker refuse to start when the role behind `DATABASE_URL` is a
-superuser or has `BYPASSRLS` (one line naming the role), and when no policy applies to it (the roles
-did not exist when 009 ran, or `DATABASE_URL` names another role). The worker never migrates: it waits
-until the backend has. With `DATABASE_MIGRATE_URL` unset, `DATABASE_URL` is used for migrating too, so a
-single-role development database works if that role is `finance_owner`-like; the runtime guard applies either way.
-Migrations that change rows after 009 run as `finance_owner`, which `FORCE` binds as well: they must
-`alter table ... no force row level security` around those statements (or set a context).
+**Fail closed.** Backend and worker refuse to start (one line, exit 1; see the table above) when the role behind `DATABASE_URL` is a
+superuser or has `BYPASSRLS`, when the database is not fully migrated, and when no policy applies to the role. They never migrate. Migrations that
+change rows after 009 run as `finance_owner`, which `FORCE` binds as well: they must `alter table ... no force row level security` around those
+statements (or set a context).
 
 **Jobs hold no connection while they work.** The worker gives `parseFile`, `parseCsvFile` and `categoriseHousehold` a `Run` (a short
 `withCtx` per call): the file row is read in one short transaction, the heavy work (reading the stored file, OCR, parsing, classifier
@@ -365,4 +381,21 @@ returns one live token's id, user and household. The tables themselves are unrea
 - *COPY and TRUNCATE*: `finance_app` has neither TRUNCATE nor REFERENCES nor TRIGGER; COPY follows insert and the policies.
 - *The users table*: unreadable beyond oneself; sign-in goes through the definer function.
 - *Error messages*: a denied write reports `new row violates row-level security policy` with the table name and no data; handlers answer their existing errors.
-- *What RLS does not stop*: a caller that can run arbitrary SQL on the app connection can set another household; the app builds no SQL from request data. Database administrators and `finance_owner` can read everything.
+- *The application holding the owner login*: it does not; only the one-shot `migrate` service does, and tests keep the backend, the worker and their compose services free of it.
+- *Temporary tables, objects in the schema, large objects, role attributes*: revoked or not grantable to `finance_app` (init script and tests); it can still change its own session defaults, which is why the timeouts are a safety net.
+
+### Threat model (row-level security)
+
+The wall protects against **a missing or wrong filter in application code**: a query that forgets `household_id` or `private_to`, a join that
+reaches the other household's rows, a new route written without `visible()`. In those cases Postgres answers with nothing, and the tests prove it
+for every table with the application filters removed.
+
+It does **not** protect against someone who can run **arbitrary SQL as `finance_app`** (a SQL injection, or code execution in the backend or the
+worker). They can set the context settings themselves (`app.household_id`, `app.user_id`, `app.worker`) and so read any household; call
+`resolve_identity` with any username; retarget rows in `jobs`, which has no RLS by design (it holds ids, not finances); and set `private_to` to
+themselves on shared rows they can already see. Nothing here changes that, and nothing claims to. What limits the damage is that `finance_app` cannot
+change the schema, policies or roles, cannot read the migration login (it is not in the backend at all), and that the application builds no SQL
+from request data (a test keeps `sql.raw` and `unsafe(` out of the sources).
+
+`finance_owner`, the Postgres superuser and anyone with access to the database host or its backups see everything, private accounts included. Private
+means hidden from other members of the household, not from administrators.
