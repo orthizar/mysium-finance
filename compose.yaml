@@ -8,7 +8,7 @@ x-server-env: &server-env
 
 services:
   web:
-    image: ghcr.io/orthizar/mysium-finance-web:0.2.2 # x-release-please-version
+    image: ghcr.io/orthizar/mysium-finance-web:0.3.0 # x-release-please-version
     restart: unless-stopped
     environment:
       AUTH_URL: ${AUTH_URL}
@@ -24,7 +24,7 @@ services:
     depends_on: [backend]
 
   backend:
-    image: ghcr.io/orthizar/mysium-finance-server:0.2.2 # x-release-please-version
+    image: ghcr.io/orthizar/mysium-finance-server:0.3.0 # x-release-please-version
     command: ["backend"]
     restart: unless-stopped
     environment: *server-env
@@ -33,7 +33,7 @@ services:
     depends_on: [db]
 
   worker:
-    image: ghcr.io/orthizar/mysium-finance-server:0.2.2 # x-release-please-version
+    image: ghcr.io/orthizar/mysium-finance-server:0.3.0 # x-release-please-version
     command: ["worker"]
     restart: unless-stopped
     environment: *server-env
