@@ -149,7 +149,16 @@ CI runs them in the `postgres integration` job (Postgres service pinned by diges
 ## Security model
 
 - Only `web` is exposed. It talks to `backend` server-side with a shared internal token and
-  the signed-in username; the browser never sees that token.
+  the signed-in identity (`x-finance-iss`, `x-finance-sub`, `x-finance-username`,
+  `x-finance-name`; the legacy `x-finance-user` is still sent for one release). The browser
+  never sees the token or these headers; client components only call `/api/v1/...` on web.
+  Values that are missing, contain control characters or are not printable ASCII are refused
+  with 401, not forwarded.
 - `POST /api/ingest` is the only backend route meant for exposure. It takes per-device
   tokens, which are stored hashed, revocable, rate-limited and size-limited.
-- Sign-in is OpenID Connect with an explicit allow-list (`FINANCE_ALLOWED_USERS`).
+- Sign-in is OpenID Connect with an explicit allow-list (`FINANCE_ALLOWED_USERS`): entries are
+  usernames or `sub:<subject>`. A profile without `sub` or username is refused. The session
+  holds `iss`, `sub`, username and display name; `preferred_username` (or
+  `OIDC_USERNAME_CLAIM`) is display-only and never a key. On the first sign-in after the
+  upgrade, a user whose username matches an unclaimed pre-existing row claims it once, only
+  when the token's issuer equals `OIDC_ISSUER`.

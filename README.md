@@ -49,7 +49,10 @@ Keycloak, Authelia, Zitadel, …).
 
 1. Register an OIDC client with redirect URI `https://<your-host>/api/auth/callback/oidc`.
 2. Copy [`compose.yaml`](compose.yaml) and [`.env.example`](.env.example) to `.env`, then fill
-   it in. `FINANCE_ALLOWED_USERS` is required: with it empty, nobody can sign in.
+   it in. `FINANCE_ALLOWED_USERS` is required: with it empty, nobody can sign in. It lists usernames
+   or `sub:<subject>` entries; the username is display-only, the OIDC subject is the identity.
+   On upgrade, existing data is claimed once by the matching username's first sign-in (the
+   issuer must equal `OIDC_ISSUER`).
 3. `docker compose up -d`, then point your proxy at the `web` service on port 8080. Route
    `POST /api/ingest` to `backend:8080` only if you want share-sheet uploads.
 
