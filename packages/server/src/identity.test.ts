@@ -71,3 +71,13 @@ test("the backend refuses to start without OIDC_ISSUER", () => {
   for (const bad of [undefined, "", "   "]) expect(() => requiredIssuer(bad)).toThrow(/OIDC_ISSUER/);
   expect(requiredIssuer("https://idp.example/")).toBe("https://idp.example/");
 });
+
+test("invisible and bidirectional characters are refused in usernames, and dropped from display names", () => {
+  const classes = ["\u200B", "\u200C", "\u200D", "\u200E", "\u200F", "\u202A", "\u202E", "\u2060", "\u2064", "\u2066", "\u2069", "\uFEFF", "\u0001", "\u0085", "\u2028"];
+  for (const c of classes) {
+    const bad = encodeURIComponent("ann" + c + "a");
+    expect({ c, id: from({ ...base, "x-finance-username": bad }) }).toEqual({ c, id: undefined });
+    expect({ c, id: from({ "x-finance-user": bad }) }).toEqual({ c, id: undefined });
+    expect({ c, name: from({ ...base, "x-finance-name": bad })?.name }).toEqual({ c, name: undefined });
+  }
+});

@@ -90,7 +90,7 @@ integration("identity resolution", (db) => {
 });
 
 dbTest("claiming a migrated user", async () => {
-  const fresh = await migratedDb("claim-a", "claim-b", "claim-c", "claim-d", "claim-e", "Claim-Case");
+  const fresh = await migratedDb("claim-a", "claim-b", "claim-c", "claim-d", "claim-e", "claim-f", "Claim-Case");
   const { sql } = fresh;
   try {
     const owned = async (name: string) => one(sql`select u.id as user_id, m.household_id from users u join memberships m on m.user_id = u.id where u.username = ${name}`);
@@ -133,10 +133,29 @@ dbTest("claiming a migrated user", async () => {
     expect(await one(sql`select oidc_issuer from users where id = ${migCase.user_id}`)).toEqual({ oidc_issuer: null });
     expect((await resolveIdentity(sql, who("s-case", "Claim-Case"), ISS)).userId).toBe(migCase.user_id);
 
-    // The issuer must match exactly too (no trailing-slash tolerance).
+    // One trailing slash of difference (either side) still claims; surrounding whitespace in the setting is ignored.
     const migD = await owned("claim-d");
-    const r4 = await resolveIdentity(sql, { ...who("s-d", "claim-d"), iss: ISS.slice(0, -1) }, ISS);
-    expect(r4.userId).not.toBe(migD.user_id);
+    const r4 = await resolveIdentity(sql, { ...who("s-d", "claim-d"), iss: ISS.slice(0, -1) }, `  ${ISS}  `);
+    expect(r4.userId).toBe(migD.user_id);
+    const migE = await owned("claim-e");
+    expect((await resolveIdentity(sql, who("s-e", "claim-e"), ISS.slice(0, -1))).userId).toBe(migE.user_id);
+
+    // Nothing more lenient: other host, other scheme, other case, two slashes.
+    const migF = await owned("claim-f");
+    const logs: string[] = [];
+    for (const [i, iss] of ["https://other.example/", "http://idp.example/", "https://IDP.example/", ISS + "/"].entries()) {
+      const r5 = await resolveIdentity(sql, { ...who("s-f" + i, "claim-f"), iss }, ISS, (m) => logs.push(m));
+      expect(r5.userId).not.toBe(migF.user_id);
+    }
+    expect(logs).toHaveLength(4); // one per distinct (username, issuer)
+    // The same pair again, with a new subject, logs nothing more; the line names both issuers.
+    await resolveIdentity(sql, { ...who("s-f-again", "claim-f"), iss: "https://other.example/" }, ISS, (m) => logs.push(m));
+    expect(logs).toHaveLength(4);
+    expect(logs[0]).toContain("https://other.example/");
+    expect(logs[0]).toContain(ISS);
+    // No unclaimed user with that name: nothing to warn about.
+    await resolveIdentity(sql, { ...who("s-nobody", "nobody-here"), iss: "https://other.example/" }, ISS, (m) => logs.push(m));
+    expect(logs).toHaveLength(4);
   } finally {
     await fresh.drop();
   }

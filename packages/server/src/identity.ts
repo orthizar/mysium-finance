@@ -30,8 +30,8 @@ export interface Resolved {
 }
 
 const MAX = 255;
-// C0 and C1 controls, DEL, and the Unicode line/paragraph separators.
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+// Control characters (C0, DEL, C1), invisible and bidirectional format characters (zero-width, U+200B-U+200F, U+202A-U+202E, U+2060-U+2064, U+2066-U+2069, U+FEFF) and the line/paragraph separators.
+const CONTROL = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
 /** A header value that must be taken exactly: no surrounding whitespace, no controls, 1..255 chars. */
 function exact(v: string | undefined): string | undefined {
@@ -88,7 +88,19 @@ export function identityFromHeaders(get: (name: string) => string | undefined): 
 export function requiredIssuer(env: string | undefined): string {
   const v = env?.trim();
   if (!v) throw new Error("OIDC_ISSUER is not set: the backend needs it to claim migrated users by their issuer (set it to the same value as the web service)");
-  return env!;
+  return v;
+}
+
+/** Issuers compare equal after dropping one trailing slash; nothing more lenient (no case folding, no scheme changes). */
+const sameIssuer = (a: string, b: string) => a.replace(/\/$/, "") === b.replace(/\/$/, "");
+
+const warned = new Set<string>();
+/** One warning per process per (username, issuer): a migrated user stays unclaimed because the issuer differs. */
+function warnMismatch(log: (m: string) => void, who: Identity, configured: string) {
+  const key = JSON.stringify([who.username, who.iss]);
+  if (warned.has(key) || warned.size >= 1000) return;
+  warned.add(key);
+  log(`[identity] not claiming the migrated user ${JSON.stringify(who.username)}: token issuer ${JSON.stringify(who.iss)} differs from the configured OIDC_ISSUER ${JSON.stringify(configured)}; the sign-in gets a new, empty household. Fix OIDC_ISSUER if both name the same provider.`);
 }
 
 const UNIQUE_VIOLATION = "23505";
@@ -120,7 +132,7 @@ async function createHousehold(q: Q, userId: string, name: string) {
   await q`insert into memberships (household_id, user_id, role) values (${h!.id}, ${userId}, 'admin')`;
 }
 
-async function attempt(sql: Sql, who: Identity, issuer: string | undefined): Promise<Resolved> {
+async function attempt(sql: Sql, who: Identity, issuer: string | undefined, log: (m: string) => void): Promise<Resolved> {
   return sql.begin(async (tx) => {
     const q = tx as unknown as Q;
     if (!who.iss || !who.sub) {
@@ -141,7 +153,11 @@ async function attempt(sql: Sql, who: Identity, issuer: string | undefined): Pro
       where oidc_issuer = ${who.iss} and oidc_subject = ${who.sub} returning id`;
     if (known) return household(q, known.id as string);
     // 2. Claim a migrated, unclaimed user by exact username: once, and only for the configured issuer.
-    if (issuer && who.iss === issuer) {
+    if (issuer && !sameIssuer(who.iss, issuer)) {
+      const [unclaimed] = await q`select 1 as x from users where oidc_issuer is null and normalize(username, nfc) = ${who.username} limit 1`;
+      if (unclaimed) warnMismatch(log, who, issuer);
+    }
+    if (issuer && sameIssuer(who.iss, issuer)) {
       const [claimed] = await q`
         update users set oidc_issuer = ${who.iss}, oidc_subject = ${who.sub}, username = ${who.username},
           display_name = coalesce(${who.name ?? null}, display_name), last_seen_at = now()
@@ -163,11 +179,11 @@ async function attempt(sql: Sql, who: Identity, issuer: string | undefined): Pro
  * violation that rolls the transaction back; the retry then finds the winner's row (step 1) or
  * claims nothing and creates its own.
  */
-export async function resolveIdentity(sql: Sql, who: Identity, issuer = process.env.OIDC_ISSUER): Promise<Resolved> {
-  const configured = issuer?.trim() ? issuer : undefined;
+export async function resolveIdentity(sql: Sql, who: Identity, issuer = process.env.OIDC_ISSUER, log: (m: string) => void = console.warn): Promise<Resolved> {
+  const configured = issuer?.trim() ? issuer.trim() : undefined;
   for (let i = 0; ; i++) {
     try {
-      return await attempt(sql, who, configured);
+      return await attempt(sql, who, configured, log);
     } catch (e) {
       if (!isConflict(e) || i >= 4) throw e;
     }
