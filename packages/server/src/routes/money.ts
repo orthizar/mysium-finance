@@ -1,57 +1,107 @@
-import { CATEGORIES, computeAggregates, jobs, merchantKey, VALID, type Sql } from "@finance/core";
+import { alias, bigintsToStrings, CATEGORIES, computeAggregates, db, jobs, merchantKey, orm, schema, VALID, type Db, type Sql } from "@finance/core";
 import { Hono } from "hono";
 import { totalFees } from "../fee-key";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
 
+const { and, count, desc, eq, gt, isNull, lt, notInArray, or, sql: q } = orm;
+const { budgets, categories, fees, goals, reimbursements, rules, settings, transactions } = schema;
+
 type Env = { Variables: { owner: string } };
+
+/** A `date` column as postgres.js returned it before Drizzle: a `Date` at UTC midnight (JSON: an ISO timestamp). */
+const asDate = (s: string | null): Date | null => (s === null ? null : new Date(s));
+
+/**
+ * The `net` CTE shared by /spending and /insights: reimbursement income rows are dropped and
+ * netted against their expenses, for one owner and the months `from` to `to` (`YYYY-MM`).
+ */
+function netSpending(d: Db, owner: string, from: string, to: string) {
+  const t = alias(transactions, "t");
+  const i = alias(transactions, "i");
+  const paidBack = d.select({ amount: q<string>`sum(${i.amount})` }).from(reimbursements).innerJoin(i, eq(i.id, reimbursements.incomeId)).where(eq(reimbursements.expenseId, t.id));
+  const incomeIds = d.select({ id: reimbursements.incomeId }).from(reimbursements).where(eq(reimbursements.owner, owner));
+  return d.$with("net").as(
+    d
+      .select({
+        id: t.id,
+        booking_date: t.bookingDate,
+        category_id: t.categoryId,
+        merchant: t.merchant,
+        amount: q<string>`${t.amount} + coalesce((${paidBack}), 0)`.as("amount"),
+      })
+      .from(t)
+      .where(and(eq(t.owner, owner), notInArray(t.id, incomeIds), q`to_char(${t.bookingDate}, 'YYYY-MM') between ${from} and ${to}`)),
+  );
+}
 
 /** Categories, rules, the review inbox, budgets, goals, reimbursements and the spending views. */
 export function money(sql: Sql) {
   const app = new Hono<Env>();
+  const d = db(sql);
   const recategorise = (owner: string) => jobs.enqueue(sql, "categorise", { owner });
-
-  /** The `net` CTE shared by /spending and /insights: reimbursement income rows are dropped and netted against their expenses. */
-  const netSpending = (owner: string, from: string, to: string) => sql`net as (
-    select t.id, t.booking_date, t.category_id, t.merchant,
-      t.amount + coalesce((select sum(i.amount) from reimbursements r join transactions i on i.id = r.income_id where r.expense_id = t.id), 0) as amount
-    from transactions t
-    where t.owner = ${owner} and t.id not in (select income_id from reimbursements where owner = ${owner})
-      and to_char(t.booking_date, 'YYYY-MM') between ${from} and ${to}
-  )`;
+  const uncategorised = or(eq(transactions.categoryId, "other.uncategorised"), isNull(transactions.categoryId));
 
   app.get("/categories", (c) => c.json({ categories: CATEGORIES }));
 
   app.get("/review", async (c) => {
-    const rows = await sql`
-      select id, booking_date, amount, text, counterparty, merchant, category_hint, category_id, category_source, category_confidence
-      from transactions where owner = ${c.get("owner")} and (category_id = 'other.uncategorised' or category_id is null)
-      order by booking_date desc limit 200`;
-    const [{ n }] = await sql`select count(*)::int as n from transactions where owner = ${c.get("owner")} and (category_id = 'other.uncategorised' or category_id is null)`;
-    const [ev] = await sql`select value from settings where owner = ${c.get("owner")} and key = 'classifier_eval'`;
-    return c.json({ transactions: rows, total: n, evaluation: ev?.value ?? null });
+    const owner = c.get("owner");
+    const rows = await d
+      .select({
+        id: transactions.id,
+        booking_date: transactions.bookingDate,
+        amount: transactions.amount,
+        text: transactions.text,
+        counterparty: transactions.counterparty,
+        merchant: transactions.merchant,
+        category_hint: transactions.categoryHint,
+        category_id: transactions.categoryId,
+        category_source: transactions.categorySource,
+        category_confidence: transactions.categoryConfidence,
+      })
+      .from(transactions)
+      .where(and(eq(transactions.owner, owner), uncategorised))
+      .orderBy(desc(transactions.bookingDate))
+      .limit(200);
+    const [{ n }] = await d.select({ n: count() }).from(transactions).where(and(eq(transactions.owner, owner), uncategorised));
+    const [ev] = await d.select({ value: settings.value }).from(settings).where(and(eq(settings.owner, owner), eq(settings.key, "classifier_eval")));
+    return c.json({ transactions: bigintsToStrings(rows.map((r) => ({ ...r, booking_date: asDate(r.booking_date) }))), total: n, evaluation: ev?.value ?? null });
   });
 
   /** Set a booking's category; `similar: true` also creates a merchant rule and re-runs the rest. */
   app.post("/transactions/:id/category", async (c) => {
     const { category, similar } = await c.req.json<{ category: string; similar?: boolean }>();
     if (!VALID.has(category)) return c.json({ error: "unknown category" }, 400);
-    const [t] = await sql`update transactions set category_id = ${category}, category_source = 'user', category_confidence = 1
-                          where id = ${c.req.param("id")} and owner = ${c.get("owner")} returning counterparty, merchant`;
+    const owner = c.get("owner");
+    const [t] = await d
+      .update(transactions)
+      .set({ categoryId: category, categorySource: "user", categoryConfidence: 1 })
+      .where(and(eq(transactions.id, c.req.param("id")), eq(transactions.owner, owner)))
+      .returning({ counterparty: transactions.counterparty, merchant: transactions.merchant });
     if (!t) return c.json({ error: "not found" }, 404);
     if (similar) {
       const pattern = t.merchant ?? merchantKey(String(t.counterparty ?? ""));
       if (pattern) {
-        await sql`insert into rules (owner, field, pattern, category_id) values (${c.get("owner")}, 'merchant', ${pattern}, ${category})
-                  on conflict (owner, field, pattern) do update set category_id = excluded.category_id`;
-        await recategorise(c.get("owner"));
+        await d
+          .insert(rules)
+          .values({ owner, field: "merchant", pattern, categoryId: category })
+          .onConflictDoUpdate({ target: [rules.owner, rules.field, rules.pattern], set: { categoryId: q`excluded.category_id` } });
+        await recategorise(owner);
       }
     }
     return c.json({ ok: true });
   });
 
-  app.get("/rules", async (c) => c.json({ rules: await sql`select id, field, pattern, category_id, created_at from rules where owner = ${c.get("owner")} order by created_at desc` }));
+  app.get("/rules", async (c) =>
+    c.json({
+      rules: await d
+        .select({ id: rules.id, field: rules.field, pattern: rules.pattern, category_id: rules.categoryId, created_at: rules.createdAt })
+        .from(rules)
+        .where(eq(rules.owner, c.get("owner")))
+        .orderBy(desc(rules.createdAt)),
+    }),
+  );
   app.delete("/rules/:id", async (c) => {
-    await sql`delete from rules where id = ${c.req.param("id")} and owner = ${c.get("owner")}`;
+    await d.delete(rules).where(and(eq(rules.id, c.req.param("id")), eq(rules.owner, c.get("owner"))));
     await recategorise(c.get("owner"));
     return c.json({ ok: true });
   });
@@ -61,16 +111,32 @@ export function money(sql: Sql) {
     const from = c.req.query("from") ?? new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 7);
     const to = c.req.query("to") ?? new Date().toISOString().slice(0, 7);
     const owner = c.get("owner");
-    const rows = await sql`
-      with ${netSpending(owner, from, to)}
-      select to_char(date_trunc('month', booking_date), 'YYYY-MM') as month, coalesce(category_id, 'other.uncategorised') as category, sum(amount)::bigint as amount, count(*)::int as n
-      from net group by 1, 2 order by 1, 2`;
-    const merchants = await sql`
-      select merchant, category_id as category, -sum(amount)::bigint as spent, count(*)::int as n
-      from transactions t join categories k on k.id = t.category_id
-      where t.owner = ${owner} and k.kind = 'expense' and amount < 0 and to_char(booking_date, 'YYYY-MM') between ${from} and ${to}
-      group by 1, 2 order by 3 desc limit 25`;
-    return c.json({ from, to, rows, merchants });
+    const net = netSpending(d, owner, from, to);
+    const rows = await d
+      .with(net)
+      .select({
+        month: q<string>`to_char(date_trunc('month', ${net.booking_date}), 'YYYY-MM')`,
+        category: q<string>`coalesce(${net.category_id}, 'other.uncategorised')`,
+        amount: q<string>`sum(${net.amount})::bigint`,
+        n: q<number>`count(*)::int`,
+      })
+      .from(net)
+      .groupBy(q`1`, q`2`)
+      .orderBy(q`1`, q`2`);
+    const merchants = await d
+      .select({
+        merchant: transactions.merchant,
+        category: transactions.categoryId,
+        spent: q<string>`-sum(${transactions.amount})::bigint`,
+        n: q<number>`count(*)::int`,
+      })
+      .from(transactions)
+      .innerJoin(categories, eq(categories.id, transactions.categoryId))
+      .where(and(eq(transactions.owner, owner), eq(categories.kind, "expense"), lt(transactions.amount, 0n), q`to_char(${transactions.bookingDate}, 'YYYY-MM') between ${from} and ${to}`))
+      .groupBy(transactions.merchant, transactions.categoryId)
+      .orderBy(q`3 desc`)
+      .limit(25);
+    return c.json({ from, to, rows: bigintsToStrings(rows), merchants: bigintsToStrings(merchants) });
   });
 
   /**
@@ -78,7 +144,10 @@ export function money(sql: Sql) {
    * `amount` is integer Rappen as a string (a bigint sum), like the totals of /summary/monthly.
    */
   app.get("/fees", async (c) => {
-    const rows = await sql`select fee_date::text as date, kind, amount::text as amount from fees where owner = ${c.get("owner")}`;
+    const rows = await d
+      .select({ date: q<string>`${fees.feeDate}::text`, kind: fees.kind, amount: q<string>`${fees.amount}::text` })
+      .from(fees)
+      .where(eq(fees.owner, c.get("owner")));
     return c.json({ fees: totalFees(rows as never) });
   });
 
@@ -90,67 +159,138 @@ export function money(sql: Sql) {
   app.get("/insights", async (c) => {
     const month = c.req.query("month") ?? lastCompleteMonth(new Date());
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must be YYYY-MM" }, 400);
-    const owner = c.get("owner");
-    const rows = await sql`
-      with ${netSpending(owner, insightsWindow(month), month)}
-      select to_char(booking_date, 'YYYY-MM') as month, coalesce(category_id, 'other.uncategorised') as category, sum(amount)::bigint as amount
-      from net group by 1, 2`;
+    const net = netSpending(d, c.get("owner"), insightsWindow(month), month);
+    const rows = await d
+      .with(net)
+      .select({
+        month: q<string>`to_char(${net.booking_date}, 'YYYY-MM')`,
+        category: q<string>`coalesce(${net.category_id}, 'other.uncategorised')`,
+        amount: q<string>`sum(${net.amount})::bigint`,
+      })
+      .from(net)
+      .groupBy(q`1`, q`2`);
     return c.json(computeAggregates(toMonthCategories(rows), month));
   });
 
-  app.get("/budgets", async (c) => c.json({ budgets: await sql`select category_id, monthly_limit from budgets where owner = ${c.get("owner")}` }));
+  app.get("/budgets", async (c) =>
+    c.json({ budgets: bigintsToStrings(await d.select({ category_id: budgets.categoryId, monthly_limit: budgets.monthlyLimit }).from(budgets).where(eq(budgets.owner, c.get("owner")))) }),
+  );
   app.put("/budgets/:category", async (c) => {
     const { limit } = await c.req.json<{ limit: number | null }>();
     const cat = c.req.param("category");
+    const owner = c.get("owner");
     if (!VALID.has(cat)) return c.json({ error: "unknown category" }, 400);
-    if (!limit) await sql`delete from budgets where owner = ${c.get("owner")} and category_id = ${cat}`;
-    else await sql`insert into budgets (owner, category_id, monthly_limit) values (${c.get("owner")}, ${cat}, ${Math.round(limit)})
-                   on conflict (owner, category_id) do update set monthly_limit = excluded.monthly_limit`;
+    if (!limit) await d.delete(budgets).where(and(eq(budgets.owner, owner), eq(budgets.categoryId, cat)));
+    else
+      await d
+        .insert(budgets)
+        .values({ owner, categoryId: cat, monthlyLimit: BigInt(Math.round(limit)) })
+        .onConflictDoUpdate({ target: [budgets.owner, budgets.categoryId], set: { monthlyLimit: q`excluded.monthly_limit` } });
     return c.json({ ok: true });
   });
 
-  app.get("/goals", async (c) => c.json({ goals: await sql`select id, name, target, saved, due from goals where owner = ${c.get("owner")} order by created_at` }));
+  app.get("/goals", async (c) => {
+    const rows = await d
+      .select({ id: goals.id, name: goals.name, target: goals.target, saved: goals.saved, due: goals.due })
+      .from(goals)
+      .where(eq(goals.owner, c.get("owner")))
+      .orderBy(goals.createdAt);
+    return c.json({ goals: bigintsToStrings(rows.map((r) => ({ ...r, due: asDate(r.due) }))) });
+  });
   app.post("/goals", async (c) => {
     const g = await c.req.json<{ name: string; target: number; saved?: number; due?: string }>();
     if (!g.name || !(g.target > 0)) return c.json({ error: "name and target required" }, 400);
-    await sql`insert into goals (owner, name, target, saved, due) values (${c.get("owner")}, ${g.name.slice(0, 80)}, ${Math.round(g.target)}, ${Math.round(g.saved ?? 0)}, ${g.due ?? null})`;
+    await d.insert(goals).values({ owner: c.get("owner"), name: g.name.slice(0, 80), target: BigInt(Math.round(g.target)), saved: BigInt(Math.round(g.saved ?? 0)), due: g.due ?? null });
     return c.json({ ok: true });
   });
   app.patch("/goals/:id", async (c) => {
     const g = await c.req.json<{ saved: number }>();
-    await sql`update goals set saved = ${Math.round(g.saved)} where id = ${c.req.param("id")} and owner = ${c.get("owner")}`;
+    await d.update(goals).set({ saved: BigInt(Math.round(g.saved)) }).where(and(eq(goals.id, c.req.param("id")), eq(goals.owner, c.get("owner"))));
     return c.json({ ok: true });
   });
   app.delete("/goals/:id", async (c) => {
-    await sql`delete from goals where id = ${c.req.param("id")} and owner = ${c.get("owner")}`;
+    await d.delete(goals).where(and(eq(goals.id, c.req.param("id")), eq(goals.owner, c.get("owner"))));
     return c.json({ ok: true });
   });
 
   /** One booking with its reimbursement links and candidate paybacks (money in within 60 days). */
   app.get("/transactions/:id", async (c) => {
     const owner = c.get("owner");
-    const [t] = await sql`select t.*, a.kind as account_kind from transactions t join accounts a on a.id = t.account_id where t.id = ${c.req.param("id")} and t.owner = ${owner}`;
-    if (!t) return c.json({ error: "not found" }, 404);
-    const linked = await sql`select i.id, i.booking_date, i.amount, i.counterparty from reimbursements r join transactions i on i.id = r.income_id where r.expense_id = ${t.id}`;
-    const candidates = t.amount < 0 ? await sql`
-      select id, booking_date, amount, counterparty from transactions
-      where owner = ${owner} and amount > 0 and amount <= ${-t.amount} and booking_date between ${t.booking_date} and ${t.booking_date}::date + 60
-        and id not in (select income_id from reimbursements where owner = ${owner})
-        and coalesce(category_id, '') not like 'transfer.%' and coalesce(category_id, '') <> 'income.salary'
-      order by booking_date limit 30` : [];
-    return c.json({ transaction: t, linked, candidates });
+    const [row] = await d
+      .select({ t: transactions, account_kind: schema.accounts.kind })
+      .from(transactions)
+      .innerJoin(schema.accounts, eq(schema.accounts.id, transactions.accountId))
+      .where(and(eq(transactions.id, c.req.param("id")), eq(transactions.owner, owner)));
+    if (!row) return c.json({ error: "not found" }, 404);
+    const r = row.t;
+    // The booking as `select t.*` returned it: snake_case columns, `date` columns as `Date`.
+    const t = {
+      id: r.id,
+      owner: r.owner,
+      account_id: r.accountId,
+      file_id: r.fileId,
+      booking_date: asDate(r.bookingDate),
+      value_date: asDate(r.valueDate),
+      purchase_date: asDate(r.purchaseDate),
+      amount: r.amount,
+      currency: r.currency,
+      text: r.text,
+      details: r.details,
+      counterparty: r.counterparty,
+      category_hint: r.categoryHint,
+      fx: r.fx,
+      boxes: r.boxes,
+      dedupe_key: r.dedupeKey,
+      merchant: r.merchant,
+      category_id: r.categoryId,
+      category_source: r.categorySource,
+      category_confidence: r.categoryConfidence,
+      account_kind: row.account_kind,
+    };
+    const i = alias(transactions, "i");
+    const linked = await d
+      .select({ id: i.id, booking_date: i.bookingDate, amount: i.amount, counterparty: i.counterparty })
+      .from(reimbursements)
+      .innerJoin(i, eq(i.id, reimbursements.incomeId))
+      .where(eq(reimbursements.expenseId, r.id));
+    const candidates =
+      r.amount < 0n
+        ? await d
+            .select({ id: transactions.id, booking_date: transactions.bookingDate, amount: transactions.amount, counterparty: transactions.counterparty })
+            .from(transactions)
+            .where(
+              and(
+                eq(transactions.owner, owner),
+                gt(transactions.amount, 0n),
+                q`${transactions.amount} <= ${-r.amount}`,
+                q`${transactions.bookingDate} between ${r.bookingDate}::date and ${r.bookingDate}::date + 60`,
+                notInArray(transactions.id, d.select({ id: reimbursements.incomeId }).from(reimbursements).where(eq(reimbursements.owner, owner))),
+                q`coalesce(${transactions.categoryId}, '') not like 'transfer.%'`,
+                q`coalesce(${transactions.categoryId}, '') <> 'income.salary'`,
+              ),
+            )
+            .orderBy(transactions.bookingDate)
+            .limit(30)
+        : [];
+    const dated = (rows: { booking_date: string }[]) => rows.map((x) => ({ ...x, booking_date: asDate(x.booking_date) }));
+    return c.json(bigintsToStrings({ transaction: t, linked: dated(linked), candidates: dated(candidates) }));
   });
   app.post("/transactions/:id/reimbursements", async (c) => {
     const { incomeId } = await c.req.json<{ incomeId: string }>();
     const owner = c.get("owner");
-    const [ok] = await sql`select 1 from transactions e, transactions i where e.id = ${c.req.param("id")} and i.id = ${incomeId}
-                           and e.owner = ${owner} and i.owner = ${owner} and e.amount < 0 and i.amount > 0`;
+    const e = alias(transactions, "e");
+    const i = alias(transactions, "i");
+    const [ok] = await d
+      .select({ one: q<number>`1` })
+      .from(e)
+      .innerJoin(i, q`true`)
+      .where(and(eq(e.id, c.req.param("id")), eq(i.id, incomeId), eq(e.owner, owner), eq(i.owner, owner), lt(e.amount, 0n), gt(i.amount, 0n)));
     if (!ok) return c.json({ error: "invalid pair" }, 400);
-    await sql`insert into reimbursements (owner, expense_id, income_id) values (${owner}, ${c.req.param("id")}, ${incomeId}) on conflict (income_id) do nothing`;
+    await d.insert(reimbursements).values({ owner, expenseId: c.req.param("id"), incomeId }).onConflictDoNothing({ target: reimbursements.incomeId });
     return c.json({ ok: true });
   });
   app.delete("/reimbursements/:incomeId", async (c) => {
-    await sql`delete from reimbursements where income_id = ${c.req.param("incomeId")} and owner = ${c.get("owner")}`;
+    await d.delete(reimbursements).where(and(eq(reimbursements.incomeId, c.req.param("incomeId")), eq(reimbursements.owner, c.get("owner"))));
     return c.json({ ok: true });
   });
 

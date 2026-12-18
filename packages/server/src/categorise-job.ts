@@ -1,12 +1,18 @@
-import { CATEGORIES, Classifier, counterparty, merchantKey, ruleLabel, salarySources, UNCATEGORISED, type Rule, type Sql, type TxnIn } from "@finance/core";
+import { CATEGORIES, Classifier, counterparty, db, merchantKey, orm, ruleLabel, salarySources, schema, UNCATEGORISED, type Rule, type Sql, type TxnIn } from "@finance/core";
+
+const { and, desc, eq, sql: q } = orm;
+const { accounts, categories, rules: rulesTable, settings, transactions } = schema;
 
 export const DEFAULT_THRESHOLD = 0.8;
 
 /** Make sure the preset exists (idempotent; names may change between releases). */
 export async function seedCategories(sql: Sql) {
+  const d = db(sql);
   for (const [i, c] of CATEGORIES.entries()) {
-    await sql`insert into categories (id, parent_id, name, kind, sort) values (${c.id}, ${c.parent ?? null}, ${c.name}, ${c.kind}, ${i})
-              on conflict (id) do update set name = excluded.name, kind = excluded.kind, parent_id = excluded.parent_id, sort = excluded.sort`;
+    await d
+      .insert(categories)
+      .values({ id: c.id, parentId: c.parent ?? null, name: c.name, kind: c.kind, sort: i })
+      .onConflictDoUpdate({ target: categories.id, set: { name: q`excluded.name`, kind: q`excluded.kind`, parentId: q`excluded.parent_id`, sort: q`excluded.sort` } });
   }
 }
 
@@ -18,14 +24,30 @@ export async function seedCategories(sql: Sql) {
  * once inference is wired, the LLM).
  */
 export async function categoriseOwner(sql: Sql, owner: string) {
-  const rows = await sql<{ id: string; amount: string; text: string; details: string[]; category_hint: string | null; category_source: string | null; category_id: string | null; month: string }[]>`
-    select id, amount, text, details, category_hint, category_source, category_id, to_char(booking_date, 'YYYY-MM') as month
-    from transactions where owner = ${owner}`;
-  const rules = await sql<Rule[]>`select field, pattern, category_id from rules where owner = ${owner} order by length(pattern) desc`;
-  const accounts = (await sql`select number from accounts where owner = ${owner}`).map((r) => String(r.number));
-  const [s] = await sql`select value from settings where owner = ${owner} and key = 'own_names'`;
+  const d = db(sql);
+  const rows = await d
+    .select({
+      id: transactions.id,
+      amount: transactions.amount,
+      text: transactions.text,
+      details: transactions.details,
+      category_hint: transactions.categoryHint,
+      category_source: transactions.categorySource,
+      category_id: transactions.categoryId,
+      month: q<string>`to_char(${transactions.bookingDate}, 'YYYY-MM')`,
+    })
+    .from(transactions)
+    .where(eq(transactions.owner, owner));
+  const rules = (await d
+    .select({ field: rulesTable.field, pattern: rulesTable.pattern, category_id: rulesTable.categoryId })
+    .from(rulesTable)
+    .where(eq(rulesTable.owner, owner))
+    .orderBy(desc(q`length(${rulesTable.pattern})`))) as Rule[];
+  const accountNumbers = (await d.select({ number: accounts.number }).from(accounts).where(eq(accounts.owner, owner))).map((r) => String(r.number));
+  const setting = async (key: string) => (await d.select({ value: settings.value }).from(settings).where(and(eq(settings.owner, owner), eq(settings.key, key))))[0];
+  const s = await setting("own_names");
   const ownNames = ((s?.value as string[] | undefined) ?? (process.env.FINANCE_OWN_NAMES ?? "").split(",")).map((n) => n.trim().normalize("NFC").toUpperCase()).filter(Boolean);
-  const [th] = await sql`select value from settings where owner = ${owner} and key = 'auto_threshold'`;
+  const th = await setting("auto_threshold");
   const threshold = Number(th?.value ?? DEFAULT_THRESHOLD);
 
   const txns = rows.map((r) => {
@@ -45,7 +67,7 @@ export async function categoriseOwner(sql: Sql, owner: string) {
       clf.train(t, t.current);
       continue;
     }
-    let l = ruleLabel(t, rules, ownNames, accounts);
+    let l = ruleLabel(t, rules, ownNames, accountNumbers);
     if (!l && t.amount > 0 && salary.has(merchantKey(t.counterparty))) l = { category: "income.salary", source: "seed", confidence: 0.9 };
     if (l) {
       labels.set(t.id, l);
@@ -72,19 +94,22 @@ export async function categoriseOwner(sql: Sql, owner: string) {
     if (p && p.confidence >= threshold) labels.set(t.id, { category: p.category, source: "model", confidence: p.confidence });
   }
 
-  await sql.begin(async (tx) => {
+  await d.transaction(async (tx) => {
     for (const t of txns) {
       if (t.source === "user") {
-        await tx`update transactions set counterparty = ${t.counterparty}, merchant = ${merchantKey(t.counterparty)} where id = ${t.id}`;
+        await tx.update(transactions).set({ counterparty: t.counterparty, merchant: merchantKey(t.counterparty) }).where(eq(transactions.id, t.id));
         continue;
       }
       const l = labels.get(t.id);
-      await tx`update transactions set counterparty = ${t.counterparty}, merchant = ${merchantKey(t.counterparty)},
-                 category_id = ${l?.category ?? UNCATEGORISED}, category_source = ${l?.source ?? null}, category_confidence = ${l?.confidence ?? null}
-               where id = ${t.id}`;
+      await tx
+        .update(transactions)
+        .set({ counterparty: t.counterparty, merchant: merchantKey(t.counterparty), categoryId: l?.category ?? UNCATEGORISED, categorySource: l?.source ?? null, categoryConfidence: l?.confidence ?? null })
+        .where(eq(transactions.id, t.id));
     }
-    await tx`insert into settings (owner, key, value) values (${owner}, 'classifier_eval', ${tx.json(evaluation)})
-             on conflict (owner, key) do update set value = excluded.value`;
+    await tx
+      .insert(settings)
+      .values({ owner, key: "classifier_eval", value: evaluation })
+      .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value: q`excluded.value` } });
   });
   return { total: txns.length, labelled: labels.size, ...evaluation };
 }
