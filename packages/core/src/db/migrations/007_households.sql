@@ -59,6 +59,7 @@ alter table parses add column if not exists household_id uuid constraint parses_
 alter table fees add column if not exists household_id uuid constraint fees_household_id_fkey references households(id);
 alter table jobs add column if not exists household_id uuid constraint jobs_household_id_fkey references households(id);
 
+-- stage 2 must re-run this backfill before enforcing NOT NULL (an older backend may insert untagged rows while it is still running).
 -- Backfill: one unclaimed user (no issuer or subject yet), one household and one admin membership
 -- per distinct owner. The first sign-in of the matching person claims the user (packages/server/src/identity.ts).
 do $$

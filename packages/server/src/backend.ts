@@ -1,7 +1,7 @@
 import { connect, migrate } from "@finance/core";
 import { Hono } from "hono";
 import { seedCategories } from "./categorise-job";
-import { authMiddleware, type Env } from "./identity";
+import { authMiddleware, requiredIssuer, type Env } from "./identity";
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes, MAX_UPLOAD } from "./routes/files";
 import { money } from "./routes/money";
@@ -12,6 +12,7 @@ import { ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
  * shared token and the signed-in username. The reverse proxy routes exactly one path
  * here directly: POST /api/ingest, authenticated by a per-device ingest token.
  */
+const ISSUER = requiredIssuer(process.env.OIDC_ISSUER); // before anything touches the database
 const sql = connect();
 await migrate(sql);
 await seedCategories(sql);
@@ -24,7 +25,7 @@ app.get("/health", async (c) => {
   return c.json({ ok: true });
 });
 
-app.use("/v1/*", authMiddleware(sql, INTERNAL));
+app.use("/v1/*", authMiddleware(sql, INTERNAL, ISSUER));
 
 app.route("/", ingestRoute(sqlDeps(sql)));
 app.route("/v1", tokenRoutes(sql));

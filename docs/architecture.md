@@ -109,7 +109,7 @@ All amounts are integer Rappen (`bigint`). Floats never touch money.
 ## Schema
 
 `packages/core/src/db/schema.ts` declares every table in Drizzle (v1) and mirrors migrations
-001-006 exactly, including constraint names, defaults, checks and indexes. Money columns are
+001-007 exactly, including constraint names, defaults, checks and indexes. Money columns are
 `bigint({ mode: "bigint" })`, so a float amount cannot be declared. `finance_app` is declared
 with `.existing()`: ops create the role, no migration does. The server's queries use the
 typed builder through `db(sql)` (RFC 0002 step 2), and the schema is also the migration generator.
@@ -152,4 +152,17 @@ CI runs them in the `postgres integration` job (Postgres service pinned by diges
   the signed-in username; the browser never sees that token.
 - `POST /api/ingest` is the only backend route meant for exposure. It takes per-device
   tokens, which are stored hashed, revocable, rate-limited and size-limited.
+- Identity (RFC 0001, stage 1): the web app sends `x-finance-iss`, `x-finance-sub`,
+  `x-finance-username` and `x-finance-name` (username and name percent-encoded). The backend
+  resolves them to a `users` row by `(iss, sub)`; the username is display and claim only. A
+  migrated, unclaimed user (migration 007 makes one per old `owner`) is claimed once, on the first
+  sign-in whose issuer equals the backend's `OIDC_ISSUER` and whose username matches exactly
+  (case-sensitive, NFC). **The backend refuses to start without `OIDC_ISSUER`**, since otherwise
+  nothing could be claimed and migrated users would get empty households. Queries still filter by
+  `owner`, which is the household's `legacy_owner`, so a renamed IdP username keeps its data.
+  Known behaviours: a migrated user who never signs in keeps their data under the unclaimed row;
+  the legacy `x-finance-user` header (removed next release) resolves a user without binding, and
+  creates an unbound user for an unknown name.
+- Upgrading to 007: stop the old backend before the new one migrates. Rows an old backend inserts
+  meanwhile have no `household_id`; stage 2 re-runs the backfill before it enforces NOT NULL.
 - Sign-in is OpenID Connect with an explicit allow-list (`FINANCE_ALLOWED_USERS`).

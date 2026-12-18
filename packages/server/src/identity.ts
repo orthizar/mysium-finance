@@ -81,6 +81,16 @@ export function identityFromHeaders(get: (name: string) => string | undefined): 
   return legacy ? { username: legacy } : undefined;
 }
 
+/**
+ * The issuer migrated users may be claimed under. The backend refuses to start without it: with no
+ * known issuer nothing could be claimed, and every migrated user would silently get an empty household.
+ */
+export function requiredIssuer(env: string | undefined): string {
+  const v = env?.trim();
+  if (!v) throw new Error("OIDC_ISSUER is not set: the backend needs it to claim migrated users by their issuer (set it to the same value as the web service)");
+  return env!;
+}
+
 const UNIQUE_VIOLATION = "23505";
 const isConflict = (e: unknown) => (e as { code?: string })?.code === UNIQUE_VIOLATION;
 

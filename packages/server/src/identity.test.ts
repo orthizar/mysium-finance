@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { identityFromHeaders } from "./identity";
+import { identityFromHeaders, requiredIssuer } from "./identity";
 
 const from = (h: Record<string, string>) => identityFromHeaders((n) => h[n]);
 const base = { "x-finance-iss": "https://idp.example/", "x-finance-sub": "sub-1", "x-finance-username": "anna" };
@@ -65,4 +65,9 @@ test("the legacy x-finance-user header is accepted without iss and sub", () => {
   expect(from({ "x-finance-user": "a\nb" })).toBeUndefined();
   expect(from({ "x-finance-user": "a".repeat(256) })).toBeUndefined();
   expect(from({})).toBeUndefined();
+});
+
+test("the backend refuses to start without OIDC_ISSUER", () => {
+  for (const bad of [undefined, "", "   "]) expect(() => requiredIssuer(bad)).toThrow(/OIDC_ISSUER/);
+  expect(requiredIssuer("https://idp.example/")).toBe("https://idp.example/");
 });
