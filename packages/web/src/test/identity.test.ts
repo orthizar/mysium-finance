@@ -31,13 +31,24 @@ describe("identityHeaders", () => {
       "x-finance-sub": "abc123",
       "x-finance-username": "anna",
       "x-finance-user": "anna",
-      "x-finance-name": "Anna Muster",
+      "x-finance-name": "Anna%20Muster",
     });
   });
   test("name is optional and dropped when odd", () => {
     expect(identityHeaders({ ...id, name: undefined })).not.toHaveProperty("x-finance-name");
-    expect(identityHeaders({ ...id, name: "Zoë" })).not.toHaveProperty("x-finance-name");
-    expect(identityHeaders({ ...id, name: "a\r\nx: y" })).not.toHaveProperty("x-finance-name");
+    expect(identityHeaders({ ...id, name: "x".repeat(300) })).not.toHaveProperty("x-finance-name");
+  });
+  test("non-ASCII username and name are percent-encoded", () => {
+    const h = identityHeaders({ ...id, username: "müller", name: "Zoë" })!;
+    expect(h["x-finance-username"]).toBe("m%C3%BCller");
+    expect(h["x-finance-user"]).toBe("m%C3%BCller");
+    expect(h["x-finance-name"]).toBe("Zo%C3%AB");
+    expect(decodeURIComponent(h["x-finance-name"]!)).toBe("Zoë");
+  });
+  test("CR/LF in a name is encoded, never forwarded raw", () => {
+    const h = identityHeaders({ ...id, name: "a\r\nx: y" })!;
+    expect(h["x-finance-name"]).toBe("a%0D%0Ax%3A%20y");
+    expect(Object.values(h).join("")).not.toMatch(/[\r\n]/);
   });
   test("rejects missing or odd iss/sub/username", () => {
     expect(identityHeaders(null)).toBeNull();
@@ -45,7 +56,8 @@ describe("identityHeaders", () => {
     expect(identityHeaders({ ...id, sub: undefined })).toBeNull();
     expect(identityHeaders({ ...id, username: "  " })).toBeNull();
     expect(identityHeaders({ ...id, sub: "a\nb" })).toBeNull();
-    expect(identityHeaders({ ...id, username: "an\rna" })).toBeNull();
+    expect(identityHeaders({ ...id, username: "ü".repeat(100) })).toBeNull(); // encodes to 600
+    expect(identityHeaders({ ...id, username: "a".repeat(256) })).toBeNull();
     expect(identityHeaders({ ...id, sub: "x".repeat(256) })).toBeNull();
   });
 });

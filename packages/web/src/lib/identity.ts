@@ -22,20 +22,39 @@ const SAFE = /^[\x20-\x7e]+$/;
 const MAX = 255;
 const safe = (v: unknown): v is string => typeof v === "string" && v.trim() !== "" && v.length <= MAX && SAFE.test(v);
 
+/** Non-empty text whose percent-encoded form is a valid header value (printable ASCII, 1..255). */
+const enc = (v: unknown): string | null => {
+  if (typeof v !== "string" || v.trim() === "") return null;
+  let e: string;
+  try {
+    e = encodeURIComponent(v); // throws on lone surrogates
+  } catch {
+    return null;
+  }
+  return safe(e) ? e : null;
+};
+
 /**
  * The identity headers the backend trusts (together with the internal token). Returns null when
  * iss, sub or username is missing or odd: the caller answers 401 instead of forwarding it.
- * The display name is optional: if it is not safe printable ASCII it is left out, never forwarded.
+ * Contract: x-finance-iss and x-finance-sub are plain printable ASCII (OIDC limits them to it).
+ * x-finance-username, x-finance-name and the legacy x-finance-user are percent-encoded with
+ * encodeURIComponent so non-ASCII names pass and CR/LF can never appear raw; the backend
+ * decodes with decodeURIComponent and answers 401 on invalid encoding. The encoded value must
+ * be 1..255 characters. The display name is optional: if it cannot be sent it is left out.
  * `x-finance-user` is the legacy header, kept for one release.
  */
 export function identityHeaders(id: Partial<Identity> | undefined | null): Record<string, string> | null {
-  if (!id || !safe(id.iss) || !safe(id.sub) || !safe(id.username)) return null;
+  if (!id || !safe(id.iss) || !safe(id.sub)) return null;
+  const username = enc(id.username);
+  if (!username) return null;
   const h: Record<string, string> = {
     "x-finance-iss": id.iss,
     "x-finance-sub": id.sub,
-    "x-finance-username": id.username,
-    "x-finance-user": id.username,
+    "x-finance-username": username,
+    "x-finance-user": username,
   };
-  if (safe(id.name)) h["x-finance-name"] = id.name;
+  const name = enc(id.name);
+  if (name) h["x-finance-name"] = name;
   return h;
 }

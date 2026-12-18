@@ -152,8 +152,10 @@ CI runs them in the `postgres integration` job (Postgres service pinned by diges
   the signed-in identity (`x-finance-iss`, `x-finance-sub`, `x-finance-username`,
   `x-finance-name`; the legacy `x-finance-user` is still sent for one release). The browser
   never sees the token or these headers; client components only call `/api/v1/...` on web.
-  Values that are missing, contain control characters or are not printable ASCII are refused
-  with 401, not forwarded.
+  `iss` and `sub` are plain printable ASCII; username and name (and the legacy header) are
+  percent-encoded with `encodeURIComponent` and the backend decodes them with
+  `decodeURIComponent`. Missing, odd, over-long (255) or wrongly encoded values get 401, never
+  a forward.
 - `POST /api/ingest` is the only backend route meant for exposure. It takes per-device
   tokens, which are stored hashed, revocable, rate-limited and size-limited.
 - Sign-in is OpenID Connect with an explicit allow-list (`FINANCE_ALLOWED_USERS`): entries are
