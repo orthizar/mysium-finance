@@ -396,10 +396,10 @@ removing or demoting each other cannot leave a household without an admin. `fina
 inspect and one narrow update policy on `ingest_tokens.revoked_at`; they apply to nobody who connects as `finance_app`.
 
 Errors are `{ error, code }` with stable codes (`invalid`, `not_admin`, `not_found`, `unknown_user`, `already_member`, `other_household`,
-`last_admin`, `no_change`, `ambiguous_user`) and never carry an id, a username or a household of anybody else.
+`last_admin`, `no_change`, `ambiguous_user`: 409, two users have the same username) and never carry an id, a username or a household of anybody else.
 
 - **One household per person, roles admin and member.** A household keeps at least one admin; the last one can be neither removed nor demoted.
-- **Adding** is by the exact username (trimmed, NFC, case-sensitive) of a user who has signed in (migrated, unclaimed users count). A user who
+- **Adding** is by the exact username (trimmed, NFC, case-sensitive, at most 200 characters; longer is 400 `invalid`) of a user who has signed in (migrated, unclaimed users count). A user who
   belongs to another household is moved only if that household is empty (no files, accounts, rules, budgets, goals, settings, own categories,
   tokens or jobs) and they are its only member: that household is then deleted. Otherwise the answer is 409 `other_household` and nothing changes.
   Accepted: an admin can probe whether a username exists (404 `unknown_user` against 409 or 201). Usernames are display names from the identity
@@ -411,8 +411,7 @@ Errors are `{ error, code }` with stable codes (`invalid`, `not_admin`, `not_fou
 - **Private accounts.** Only an admin makes a shared account private (to themself); only its owner makes it shared. In one transaction the
   account, its statements and bookings, and the files that feed it change together. A file becomes private only if every account it feeds is
   private to that same person; `files_private_to_only` decides that, because a member cannot see other members' private accounts (a camt file
-  feeding two accounts, one private to each of two admins, stays shared). Making an account shared sends a private file back to shared when its
-  accounts no longer are all that person's. Trades, holdings and fees have no account: they follow their file. Rows and files of other
+  feeding two accounts, one private to each of two admins, stays shared). Making an account shared sends a private file back to shared only when no account it feeds is still private to anyone; while any stays private, the file and its account-less rows stay private. Trades, holdings and fees have no account: they follow their file. Rows and files of other
   accounts are never touched. Private accounts hide data from other members, not from the database operator.
 
 ### Threat model (row-level security)

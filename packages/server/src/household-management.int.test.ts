@@ -342,17 +342,53 @@ integration("household management (migration 010, routes/household.ts, routes/ac
     expect(await privateOf("files", "id", w.F.other)).toEqual([null]);
     expect((await call(w.bea, "GET", `/files/${w.F.camt}`)).status).toBe(404);
 
-    // X shared again: the camt file feeds Y (private) and X (shared): shared. solo is shared. Y's rows stay private.
+    // X shared again: the camt file still feeds private Y, so it stays private; solo feeds no private account: shared. Y's rows stay private.
     const back = await call(w.ann, "PATCH", `/accounts/${w.X}/privacy`, { private: false });
     expect(back.json.account).toMatchObject({ private: false, mine: false, canMakePrivate: true, canMakeShared: false });
-    expect(await privateOf("files", "id", w.F.camt)).toEqual([null]);
+    expect(await privateOf("files", "id", w.F.camt)).toEqual([w.U.ann]);
     expect(await privateOf("files", "id", w.F.solo)).toEqual([null]);
     expect(await privateOf("transactions", "account_id", w.Y)).toEqual([w.U.ann, w.U.ann, w.U.ann]);
     expect(await privateOf("transactions", "account_id", w.X)).toEqual([null, null, null]);
-    for (const t of ["trades", "holdings", "fees"]) expect(await privateOf(t, "file_id", w.F.camt)).toEqual([null]);
+    for (const t of ["trades", "holdings", "fees"]) {
+      expect(await privateOf(t, "file_id", w.F.camt)).toEqual([w.U.ann]);
+      expect(await privateOf(t, "file_id", w.F.solo)).toEqual([null]);
+    }
+    expect((await call(w.bea, "GET", `/files/${w.F.camt}`)).status).toBe(404);
     // Y shared: everything is back to the start.
     expect((await call(w.ann, "PATCH", `/accounts/${w.Y}/privacy`, { private: false })).status).toBe(200);
     expect(await w.state()).toEqual(start);
+  });
+
+  test("unsharing one of two private accounts keeps the file private until the last one is shared", async () => {
+    const { sql } = db();
+    const call = make(sql);
+    const w = await world(sql, call);
+    const priv = async (t: string) => (await sql.unsafe(`select private_to from ${t} where file_id = $1`, [w.F.camt])).map((r) => r.private_to);
+    const fileOwner = async () => (await sql`select private_to from files where id = ${w.F.camt}`)[0]!.private_to;
+    for (const a of [w.X, w.Y]) expect((await call(w.ann, "PATCH", `/accounts/${a}/privacy`, { private: true })).status).toBe(200);
+    expect(await fileOwner()).toBe(w.U.ann);
+    expect((await call(w.ann, "PATCH", `/accounts/${w.X}/privacy`, { private: false })).status).toBe(200);
+    expect(await fileOwner()).toBe(w.U.ann); // Y is still private
+    for (const t of ["trades", "holdings", "fees"]) expect(await priv(t)).toEqual([w.U.ann]);
+    expect((await call(w.bea, "GET", `/files/${w.F.camt}`)).status).toBe(404);
+    expect((await call(w.ann, "PATCH", `/accounts/${w.Y}/privacy`, { private: false })).status).toBe(200);
+    expect(await fileOwner()).toBeNull();
+    for (const t of ["trades", "holdings", "fees"]) expect(await priv(t)).toEqual([null]);
+  });
+
+  test("a file feeding private accounts of two admins is not changed by one admin's unshare", async () => {
+    const { sql } = db();
+    const call = make(sql);
+    const w = await world(sql, call);
+    expect((await call(w.ann, "PATCH", `/household/members/${w.U.bea}`, { role: "admin" })).status).toBe(200);
+    expect((await call(w.bea, "PATCH", `/accounts/${w.Y}/privacy`, { private: true })).status).toBe(200);
+    expect((await call(w.ann, "PATCH", `/accounts/${w.X}/privacy`, { private: true })).status).toBe(200);
+    const fileOwner = async () => (await sql`select private_to from files where id = ${w.F.camt}`)[0]!.private_to;
+    expect(await fileOwner()).toBeNull(); // accounts of two owners: shared
+    expect((await call(w.ann, "PATCH", `/accounts/${w.X}/privacy`, { private: false })).status).toBe(200);
+    expect(await fileOwner()).toBeNull();
+    expect((await sql`select private_to from accounts where id = ${w.Y}`)[0]!.private_to).toBe(w.U.bea);
+    for (const t of ["trades", "holdings", "fees"]) expect((await sql.unsafe(`select private_to from ${t} where file_id = $1`, [w.F.camt])).map((r) => r.private_to)).toEqual([null]);
   });
 
   test("a file that also feeds another admin's private account is not made private by the first admin", async () => {

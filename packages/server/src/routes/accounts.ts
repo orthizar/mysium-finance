@@ -52,7 +52,7 @@ export function accountRoutes() {
    * one transaction: the account, its statements and bookings, and the files that feed it. A file
    * becomes private only if EVERY account it feeds is private to the same person (a definer function
    * answers that, since the caller cannot see other members' private accounts); on making shared, a
-   * file whose accounts are no longer all private to the caller goes back to shared. Trades, holdings
+   * file goes back to shared only when NO account it feeds is still private to anyone. Trades, holdings
    * and fees have no account: they follow their file. Rows and files of other accounts are not touched.
    */
   app.patch("/accounts/:id/privacy", async (c) => {
@@ -83,11 +83,13 @@ export function accountRoutes() {
       await d.update(statements).set({ privateTo: to }).where(and(eq(statements.accountId, id), visible(statements, ctx)));
       await d.update(transactions).set({ privateTo: to }).where(and(eq(transactions.accountId, id), visible(transactions, ctx)));
       if (candidates.length) {
-      const onlyMine = new Set(
-        ((await txOf(c)`select files_private_to_only as id from files_private_to_only(${candidates}::uuid[], ${ctx.userId})`) as unknown as { id: string }[]).map((x) => x.id),
-      );
-      const toPrivate = want ? candidates.filter((f) => onlyMine.has(f)) : [];
-      const toShared = want ? [] : candidates.filter((f) => !onlyMine.has(f));
+      // Making private: the files whose accounts are ALL private to the caller. Making shared: the files
+      // that feed no private account any more (the owner null asks for "every account shared").
+      const ask = async (owner: string | null) =>
+        new Set(((await txOf(c)`select files_private_to_only as id from files_private_to_only(${candidates}::uuid[], ${owner})`) as unknown as { id: string }[]).map((x) => x.id));
+      const ok = await ask(want ? ctx.userId : null);
+      const toPrivate = want ? candidates.filter((f) => ok.has(f)) : [];
+      const toShared = want ? [] : candidates.filter((f) => ok.has(f));
       if (toPrivate.length) await d.update(files).set({ privateTo: ctx.userId }).where(and(inArray(files.id, toPrivate), isNull(files.privateTo), visible(files, ctx)));
       if (toShared.length) await d.update(files).set({ privateTo: null }).where(and(inArray(files.id, toShared), eq(files.privateTo, ctx.userId)));
       for (const [ids, value] of [[toPrivate, ctx.userId], [toShared, null]] as const) {
