@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { openBackendDatabase } from "./database";
+import { openDatabase } from "./database";
 import { authMiddleware, requiredIssuer, type Env } from "./identity";
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes, MAX_UPLOAD } from "./routes/files";
@@ -12,7 +12,7 @@ import { ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
  * here directly: POST /api/ingest, authenticated by a per-device ingest token.
  */
 const ISSUER = requiredIssuer(process.env.OIDC_ISSUER); // before anything touches the database
-const sql = await openBackendDatabase();
+const sql = await openDatabase();
 const INTERNAL = (await Bun.file(process.env.FINANCE_INTERNAL_TOKEN_FILE ?? "/run/secrets/internal_token").text()).trim();
 
 const app = new Hono<Env>();

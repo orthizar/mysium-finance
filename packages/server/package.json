@@ -6,6 +6,7 @@
   "scripts": {
     "backend": "bun run src/backend.ts",
     "worker": "bun run src/worker.ts",
+    "migrate": "bun run src/migrate-cli.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },

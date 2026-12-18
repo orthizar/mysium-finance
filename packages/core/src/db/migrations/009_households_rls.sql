@@ -191,6 +191,8 @@ begin
       budgets, goals, reimbursements, settings, ingest_tokens, parses, categories, jobs to finance_app;
     -- Identity: read what the policies allow; every write goes through resolve_identity.
     grant select on users, households, memberships to finance_app;
+    -- The ledger of applied migrations: the backend and the worker read it at start to check the schema is current (no writes).
+    grant select on schema_migrations to finance_app;
     grant usage, select on all sequences in schema public to finance_app;
     grant execute on function resolve_identity(text, text, text, text, text), find_ingest_token(text) to finance_app;
     grant execute on function app_household(), app_user() to finance_app;

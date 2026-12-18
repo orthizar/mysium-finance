@@ -32,12 +32,10 @@ services:
     environment:
       <<: *server-env
       OIDC_ISSUER: ${OIDC_ISSUER}
-      # Only for the one-off upgrade start of an existing install (docs/architecture.md, Row-level security).
-      DATABASE_MIGRATE_URL: ${FINANCE_MIGRATE_URL:-postgres://finance_owner@db:5432/finance}
-      DATABASE_MIGRATE_PASSWORD_FILE: /run/secrets/finance_owner_password
-    secrets: [internal_token, finance_app_password, finance_owner_password]
+    secrets: [internal_token, finance_app_password]
     volumes: [files:/data/files]
-    depends_on: [db]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
 
   worker:
     image: ghcr.io/orthizar/mysium-finance-server:0.3.0 # x-release-please-version
@@ -46,7 +44,23 @@ services:
     environment: *server-env
     secrets: [internal_token, finance_app_password]
     volumes: [files:/data/files]
-    depends_on: [db]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Applies the migrations and seeds the category preset, then exits. The ONLY holder of the schema
+  # owner's login: the backend and the worker never migrate and have no owner credentials, so code
+  # running in them cannot change policies or read what row-level security hides. An existing install
+  # runs it once with the old superuser: docs/architecture.md, Row-level security.
+  migrate:
+    image: ghcr.io/orthizar/mysium-finance-server:0.3.0 # x-release-please-version
+    command: ["migrate"]
+    restart: "no"
+    environment:
+      DATABASE_MIGRATE_URL: postgres://finance_owner@db:5432/finance
+      DATABASE_MIGRATE_PASSWORD_FILE: /run/secrets/finance_owner_password
+    secrets: [finance_owner_password]
+    depends_on:
+      db: { condition: service_healthy }
 
   db:
     image: postgres:17-alpine
@@ -60,6 +74,11 @@ services:
       # Creates finance_owner and finance_app on a new data directory (an existing one: docs/architecture.md, Row-level security).
       - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
     secrets: [finance_owner_password, finance_app_password]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finance -d finance"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
 
 secrets:
   internal_token:

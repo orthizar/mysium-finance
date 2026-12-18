@@ -1,10 +1,10 @@
 import { jobs } from "@finance/core";
 import { categoriseHousehold, enqueueCategorise, householdOfJob, type CategorisePayload } from "./categorise-job";
-import { openWorkerDatabase } from "./database";
+import { openDatabase } from "./database";
 import { parseFile } from "./parse-job";
 import { workerRun, type Run } from "./scope";
 
-const sql = await openWorkerDatabase();
+const sql = await openDatabase();
 
 /**
  * A job acts for one household (worker flag, no person), so it sees that household's rows, private

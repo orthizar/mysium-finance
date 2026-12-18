@@ -1,6 +1,6 @@
 import { assertPoliciesApply, assertSafeRole, connect, orm, schema, withCtx, type Scoped, type Sql } from "@finance/core";
 import { describe, expect, test } from "bun:test";
-import { freshDb, integration, urlAs, type Db } from "./int-support";
+import { freshDb, integration, migrateBefore, urlAs, type Db } from "./int-support";
 import { parseFile } from "./parse-job";
 import { workerRun } from "./scope";
 import { hashToken } from "./routes/tokens";
@@ -340,23 +340,37 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     await expect(assertPoliciesApply(db().owner)).rejects.toThrow(/no row-level security policy applies/);
   });
 
-  test("f) the backend and worker start-up refuse a superuser DATABASE_URL, and start on finance_app", async () => {
-    const { openBackendDatabase, openWorkerDatabase } = await import("./database");
-    const keep = { u: process.env.DATABASE_URL, m: process.env.DATABASE_MIGRATE_URL };
+  test("f) the backend and worker start-up (openDatabase) refuse a superuser, an unmigrated database and a role no policy reaches, and start on finance_app", async () => {
+    const { openDatabase } = await import("./database");
+    const keep = process.env.DATABASE_URL;
+    const as = (url: string) => (process.env.DATABASE_URL = url);
     try {
-      process.env.DATABASE_URL = db().url; // the superuser
-      delete process.env.DATABASE_MIGRATE_URL;
-      await expect(openBackendDatabase()).rejects.toThrow(/superuser or has BYPASSRLS/);
-      await expect(openWorkerDatabase(0)).rejects.toThrow(/superuser or has BYPASSRLS/);
-      process.env.DATABASE_URL = db().appUrl;
-      process.env.DATABASE_MIGRATE_URL = db().ownerUrl;
-      const backend = await openBackendDatabase();
-      await expect(assertSafeRole(backend)).resolves.toBeUndefined();
-      await backend.end({ timeout: 5 });
-      const worker = await openWorkerDatabase(0);
-      await worker.end({ timeout: 5 });
+      as(db().url); // the superuser
+      await expect(openDatabase()).rejects.toThrow(/superuser or has BYPASSRLS/);
+      as(db().ownerUrl); // not a bypass role, but no policy of the app applies to it
+      await expect(openDatabase()).rejects.toThrow(/no row-level security policy applies/);
+      as(db().appUrl);
+      const sql = await openDatabase();
+      await expect(assertSafeRole(sql)).resolves.toBeUndefined();
+      await sql.end({ timeout: 5 });
+      // A migration this build ships is missing from the ledger: one line, naming it and the fix.
+      await db().sql`delete from schema_migrations where name = '009_households_rls.sql'`;
+      try {
+        await expect(openDatabase()).rejects.toThrow(/refusing to start: the database is not fully migrated \(missing 009_households_rls\.sql\)\. Run the migrate service first/);
+      } finally {
+        await db().sql`insert into schema_migrations (name) values ('009_households_rls.sql')`;
+      }
+      // The database a 0.3 install has (nothing of 009: finance_app cannot even read the ledger).
+      const old = await freshDb({ migrate: false });
+      try {
+        await migrateBefore(old.sql, "009");
+        as(old.appUrl);
+        await expect(openDatabase()).rejects.toThrow(/refusing to start: cannot read schema_migrations/);
+      } finally {
+        await old.drop();
+      }
     } finally {
-      for (const [k, v] of [["DATABASE_URL", keep.u], ["DATABASE_MIGRATE_URL", keep.m]] as const) v === undefined ? delete process.env[k] : (process.env[k] = v);
+      keep === undefined ? delete process.env.DATABASE_URL : (process.env.DATABASE_URL = keep);
     }
   });
 
@@ -371,7 +385,9 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     expect(await code(app`truncate files`)).toBe("42501");
     expect(await code(app`create function leak() returns int language sql as 'select 1'`)).toBe("42501");
     expect(await code(app`set role finance_owner`)).toBe("42501");
-    expect(await code(app`select * from schema_migrations`)).toBe("42501");
+    expect(await code(app`select count(*) from schema_migrations`)).toBe("ok"); // read-only: the startup check
+    expect(await code(app`insert into schema_migrations (name) values ('x')`)).toBe("42501");
+    expect(await code(app`delete from schema_migrations`)).toBe("42501");
     expect(await code(app`insert into users (username) values ('x')`)).toBe("42501");
     expect(await code(app`update memberships set role = 'admin'`)).toBe("42501");
     expect(await code(app`delete from households`)).toBe("42501");
@@ -438,7 +454,7 @@ integration("row-level security (finance_app, no application filters)", (db) => 
       select c.relname, c.relrowsecurity rls, c.relforcerowsecurity forced,
         (select count(*)::int from pg_policy p where p.polrelid = c.oid) policies,
         exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attname = 'household_id' and not a.attisdropped) has_household,
-        has_table_privilege('finance_app', c.oid, 'select,insert,update,delete') app_dml,
+        (has_table_privilege('finance_app', c.oid, 'insert') or has_table_privilege('finance_app', c.oid, 'update') or has_table_privilege('finance_app', c.oid, 'delete')) app_dml,
         has_table_privilege('finance_app', c.oid, 'truncate') app_truncate
       from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') order by 1`;
     const bad: string[] = [];
