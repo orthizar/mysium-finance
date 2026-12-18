@@ -1,0 +1,471 @@
+import "./int-env";
+import { categoriseHousehold, enqueueCategorise, householdOfJob } from "./categorise-job";
+import { counterparty, merchantKey, type Extracted, type ParsedDoc, type Sql } from "@finance/core";
+import { expect, test } from "bun:test";
+import { Hono } from "hono";
+import { authMiddleware, resolveIdentity, type Env } from "./identity";
+import { integration } from "./int-support";
+import { parseFile } from "./parse-job";
+import { csvRoutes } from "./routes/csv";
+import { fileRoutes } from "./routes/files";
+import { money } from "./routes/money";
+import { hashToken, ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
+import { put } from "./store";
+
+// RFC 0001 stage 2: household_id and private_to are the only scoping. Two households (A with the members
+// anna and bea, B with ben) and a private account of anna's, against a real database, through every route
+// and job. Synthetic data only.
+const IBAN_PRIVATE = "CH9300762011623852957";
+const IBAN_SHARED = "CH5604835012345678009";
+
+interface World {
+  A: string;
+  B: string;
+  anna: string;
+  bea: string;
+  ben: string;
+  f: { shared: string; private: string; ben: string };
+  acct: { shared: string; private: string; ben: string };
+  t: Record<"s1" | "s2" | "s3" | "s4" | "s5" | "p1" | "p2" | "p3" | "p4" | "p5" | "p6" | "b1", string>;
+  rule: { a: string; ben: string };
+  goal: { a: string; ben: string };
+  token: { anna: string; bea: string; ben: string };
+}
+
+const one = async (q: Promise<any[]>) => (await q)[0]!;
+
+/**
+ * Household A: a shared file with a shared account (S1 expense, S2 its payback, S3 uncategorised, S4 expense,
+ * S5 unlinked income) and a private file with a private account (P1 expense, P2 payback, P3 uncategorised, P4 a
+ * private payback of the shared S4, P5 uncategorised private booking inside the shared file, P6 unlinked private
+ * income), a shared fee and a private one, trades and holdings of both, rules, budgets, goals, a CSV mapping.
+ * Household B holds the same bytes, account number and dedupe keys as A's shared rows, plus one booking of its own.
+ */
+async function world(sql: Sql): Promise<World> {
+  const user = async (name: string) => (await one(sql`insert into users (username) values (${name}) returning id`)).id as string;
+  const household = async (name: string) => (await one(sql`insert into households (name, legacy_owner) values (${name}, ${name}) returning id`)).id as string;
+  const [anna, bea, ben] = [await user("anna"), await user("bea"), await user("ben")];
+  const [A, B] = [await household("hh-a"), await household("hh-b")];
+  await sql`insert into memberships (household_id, user_id, role) values (${A}, ${anna}, 'admin'), (${A}, ${bea}, 'member'), (${B}, ${ben}, 'admin')`;
+
+  const sharedSha = await put(new TextEncoder().encode("scoping shared bytes"));
+  const privateSha = await put(new TextEncoder().encode("scoping private bytes"));
+  const file = async (h: string, sha: string, name: string, kind: string, priv: string | null) =>
+    (await one(sql`insert into files (household_id, private_to, sha256, name, mime, size, kind) values (${h}, ${priv}, ${sha}, ${name}, 'application/pdf', 5, ${kind}) returning id`)).id as string;
+  const f = { shared: await file(A, sharedSha, "gemeinsam.pdf", "rep", null), private: await file(A, privateSha, "privat.pdf", "rep", anna), ben: await file(B, sharedSha, "gemeinsam.pdf", "rep", null) };
+  const account = async (h: string, number: string, priv: string | null) =>
+    (await one(sql`insert into accounts (household_id, private_to, kind, number) values (${h}, ${priv}, 'account', ${number}) returning id`)).id as string;
+  const acct = { shared: await account(A, IBAN_SHARED, null), private: await account(A, IBAN_PRIVATE, anna), ben: await account(B, IBAN_SHARED, null) };
+  for (const [h, a, fl, priv] of [[A, acct.shared, f.shared, null], [A, acct.private, f.private, anna], [B, acct.ben, f.ben, null]] as const)
+    await sql`insert into statements (household_id, private_to, account_id, file_id, opening, closing, reconciled) values (${h}, ${priv}, ${a}, ${fl}, 0, 100, true)`;
+  await sql`insert into parses (household_id, file_id, parser, parser_version, status) values (${A}, ${f.shared}, 'p', '1', 'ok'), (${A}, ${f.private}, 'p', '1', 'ok'), (${B}, ${f.ben}, 'p', '1', 'ok')`;
+
+  const txn = async (h: string, priv: string | null, a: string, fl: string, date: string, amount: number, text: string, cat: string | null, key: string) =>
+    (await one(sql`insert into transactions (household_id, private_to, account_id, file_id, booking_date, amount, text, counterparty, merchant, category_id, dedupe_key)
+                   values (${h}, ${priv}, ${a}, ${fl}, ${date}, ${amount}, ${text}, ${text}, ${text.toLowerCase()}, ${cat}, ${key}) returning id`)).id as string;
+  const t = {
+    s1: await txn(A, null, acct.shared, f.shared, "2025-03-05", -5000, "Pizzeria Roma", "food.restaurants", "k-s1"),
+    s2: await txn(A, null, acct.shared, f.shared, "2025-03-10", 1000, "Rueckzahlung Anna", "income.received", "k-s2"),
+    s3: await txn(A, null, acct.shared, f.shared, "2025-03-11", -300, "Kiosk", null, "k-s3"),
+    s4: await txn(A, null, acct.shared, f.shared, "2025-03-07", -9000, "Velo Shop", "food.groceries", "k-s4"),
+    s5: await txn(A, null, acct.shared, f.shared, "2025-03-12", 400, "Gutschrift Muster AG", "income.received", "k-s5"),
+    p1: await txn(A, anna, acct.private, f.private, "2025-03-06", -7000, "Geheim AG", "food.groceries", "k-p1"),
+    p2: await txn(A, anna, acct.private, f.private, "2025-03-12", 2000, "Geheim Rueckzahlung", "income.received", "k-p2"),
+    p3: await txn(A, anna, acct.private, f.private, "2025-03-13", -400, "Privat Kiosk", null, "k-p3"),
+    p4: await txn(A, anna, acct.private, f.private, "2025-03-08", 3000, "Geheim Velo Gutschrift", "income.received", "k-p4"),
+    p5: await txn(A, anna, acct.private, f.shared, "2025-03-14", -50, "Privat im gemeinsamen File", null, "k-p5"),
+    p6: await txn(A, anna, acct.private, f.private, "2025-03-15", 500, "Geheim Gutschrift", "income.received", "k-p6"),
+    // Household B: the same dedupe key and account number as S1, its own booking.
+    b1: await txn(B, null, acct.ben, f.ben, "2025-03-05", -111, "Ben Kiosk", "food.restaurants", "k-s1"),
+  };
+  await sql`insert into reimbursements (household_id, expense_id, income_id) values (${A}, ${t.s1}, ${t.s2}), (${A}, ${t.p1}, ${t.p2}), (${A}, ${t.s4}, ${t.p4})`;
+
+  await sql`insert into trades (household_id, private_to, file_id, kind, trade_date, isin, gross, total, dedupe_key) values
+    (${A}, null, ${f.shared}, 'buy', '2025-03-14', 'CH0000000001', 1, 1, 't1'), (${A}, ${anna}, ${f.private}, 'buy', '2025-03-15', 'CH0000000002', 2, 2, 't2'), (${B}, null, ${f.ben}, 'buy', '2025-03-14', 'CH0000000001', 1, 1, 't1')`;
+  await sql`insert into holdings (household_id, private_to, file_id, as_of, isin, name, currency, units, price, value) values
+    (${A}, null, ${f.shared}, '2025-03-31', 'CH0000000001', 'Muster Fonds', 'CHF', 1, 1, 1), (${A}, ${anna}, ${f.private}, '2025-03-31', 'CH0000000002', 'Geheim Fonds', 'CHF', 1, 1, 2), (${B}, null, ${f.ben}, '2025-03-31', 'CH0000000001', 'Muster Fonds', 'CHF', 1, 1, 1)`;
+  await sql`insert into fees (household_id, private_to, file_id, kind, fee_date, amount, dedupe_key) values
+    (${A}, null, ${f.shared}, 'commission', '2025-03-14', 150, 'f1'), (${A}, ${anna}, ${f.private}, 'custody', '2025-03-31', 2000, 'f2'), (${B}, null, ${f.ben}, 'commission', '2025-03-14', 150, 'f1')`;
+  const rule = async (h: string, pattern: string) => (await one(sql`insert into rules (household_id, field, pattern, category_id) values (${h}, 'merchant', ${pattern}, 'food.restaurants') returning id`)).id as string;
+  const goal = async (h: string, name: string) => (await one(sql`insert into goals (household_id, name, target) values (${h}, ${name}, 1000) returning id`)).id as string;
+  await sql`insert into budgets (household_id, category_id, monthly_limit) values (${A}, 'food.groceries', 40000), (${B}, 'food.groceries', 100)`;
+  await sql`insert into settings (household_id, key, value) values
+    (${A}, 'csv_mappings', ${sql.json([{ name: "Konto A" }] as never)}), (${B}, 'csv_mappings', ${sql.json([{ name: "Konto B" }] as never)}), (${A}, 'classifier_eval', ${sql.json({ holdout: 3 } as never)})`;
+  const token = async (h: string, u: string, name: string) => (await one(sql`insert into ingest_tokens (household_id, user_id, name, token_hash) values (${h}, ${u}, ${name}, ${"hash-" + name}) returning id`)).id as string;
+  return {
+    A, B, anna, bea, ben, f, acct, t,
+    rule: { a: await rule(A, "pizzeria roma"), ben: await rule(B, "ben kiosk") },
+    goal: { a: await goal(A, "Ferien"), ben: await goal(B, "Velo") },
+    token: { anna: await token(A, anna, "annas"), bea: await token(A, bea, "beas"), ben: await token(B, ben, "bens") },
+  };
+}
+
+/** Every route, as a person of a household. The context is injected where the auth middleware would set it. */
+function client(sql: Sql, who: { userId: string; householdId: string }) {
+  const app = new Hono<Env>();
+  app.use("*", async (c, next) => (c.set("userId", who.userId), c.set("householdId", who.householdId), next()));
+  app.route("/v1", fileRoutes(sql));
+  app.route("/v1", tokenRoutes(sql));
+  app.route("/v1", money(sql));
+  app.route("/v1", csvRoutes(sql));
+  return async (method: string, path: string, body?: unknown) => {
+    const res = await app.request(`/v1${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const isJson = (res.headers.get("content-type") ?? "").includes("json");
+    return { status: res.status, json: (isJson ? await res.json() : null) as any, res };
+  };
+}
+
+/** Everything a household owns, as JSON: equal before and after means nothing of it changed. */
+async function fingerprint(sql: Sql, household: string) {
+  const out: unknown[] = [];
+  for (const t of ["files", "accounts", "statements", "transactions", "trades", "holdings", "fees", "rules", "budgets", "goals", "reimbursements", "settings", "ingest_tokens", "parses"])
+    out.push(await sql.unsafe(`select to_jsonb(x) as j from ${t} x where household_id = $1 order by to_jsonb(x)::text`, [household]));
+  return JSON.stringify(out);
+}
+
+const ids = (rows: { id: string }[]) => rows.map((r) => r.id).sort();
+const code = async (p: Promise<unknown>) => {
+  try {
+    await p;
+    return "ok";
+  } catch (e) {
+    return (e as { code?: string }).code ?? String(e);
+  }
+};
+
+integration("household scoping", (db) => {
+  // The first test builds the world once; the others read it, and the mutating ones run last (bun runs tests in order).
+  let w: World;
+  const setup = async () => (w ??= await world(db().sql));
+
+  test("a second household sees none of the first household's rows on any read route", async () => {
+    const { sql } = db();
+    await setup();
+    const ben = client(sql, { userId: w.ben, householdId: w.B });
+    expect((await ben("GET", "/files")).json.files.map((x: any) => x.name)).toEqual(["gemeinsam.pdf"]);
+    expect((await ben("GET", "/files")).json.files.map((x: any) => x.id)).toEqual([w.f.ben]);
+    const txns = (await ben("GET", "/transactions")).json.transactions;
+    expect(txns.map((x: any) => x.text)).toEqual(["Ben Kiosk"]);
+    expect((await ben("GET", "/transactions?q=Geheim")).json.transactions).toEqual([]);
+    expect((await ben("GET", "/rules")).json.rules.map((x: any) => x.id)).toEqual([w.rule.ben]);
+    expect((await ben("GET", "/budgets")).json.budgets).toEqual([{ category_id: "food.groceries", monthly_limit: "100" }]);
+    expect((await ben("GET", "/goals")).json.goals.map((x: any) => x.id)).toEqual([w.goal.ben]);
+    expect((await ben("GET", "/csv-mappings")).json.mappings).toEqual([{ name: "Konto B" }]);
+    expect((await ben("GET", "/tokens")).json.tokens.map((x: any) => x.id)).toEqual([w.token.ben]);
+    expect((await ben("GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "150", n: 1 }]);
+    expect((await ben("GET", "/review")).json).toMatchObject({ transactions: [], total: 0, evaluation: null });
+    const spending = (await ben("GET", "/spending?from=2025-03&to=2025-03")).json;
+    expect(spending.rows).toEqual([{ month: "2025-03", category: "food.restaurants", amount: "-111", n: 1 }]);
+    expect(spending.merchants).toEqual([{ merchant: "ben kiosk", category: "food.restaurants", spent: "111", n: 1 }]);
+    expect((await ben("GET", "/summary/monthly")).json.months).toEqual([{ month: "2025-03", income: null, spending: "111", saved: null }]);
+    const insights = JSON.stringify((await ben("GET", "/insights?month=2025-03")).json);
+    for (const secret of ["Pizzeria", "Geheim", "Velo Shop", "5000", "9000", "7000"]) expect(insights).not.toContain(secret);
+  });
+
+  test("a second household cannot read, update, delete or link the first household's rows", async () => {
+    const { sql } = db();
+    await setup();
+    const before = await fingerprint(sql, w.A);
+    const ben = client(sql, { userId: w.ben, householdId: w.B });
+    for (const f of [w.f.shared, w.f.private]) {
+      expect((await ben("GET", `/files/${f}`)).status).toBe(404);
+      expect((await ben("GET", `/files/${f}/raw`)).status).toBe(404);
+      expect((await ben("POST", `/files/${f}/reparse`)).status).toBe(404);
+    }
+    for (const id of [w.t.s1, w.t.p1]) {
+      expect((await ben("GET", `/transactions/${id}`)).status).toBe(404);
+      expect((await ben("POST", `/transactions/${id}/category`, { category: "food.groceries" })).status).toBe(404);
+    }
+    expect((await ben("POST", `/transactions/${w.t.s1}/reimbursements`, { incomeId: w.t.s5 })).status).toBe(400);
+    expect((await ben("POST", `/transactions/${w.t.b1}/reimbursements`, { incomeId: w.t.s5 })).status).toBe(400);
+    expect((await ben("DELETE", `/reimbursements/${w.t.s2}`)).status).toBe(200); // not an error, but it removes nothing
+    expect((await ben("DELETE", `/rules/${w.rule.a}`)).status).toBe(200);
+    expect((await ben("PATCH", `/goals/${w.goal.a}`, { saved: 999 })).status).toBe(200);
+    expect((await ben("DELETE", `/goals/${w.goal.a}`)).status).toBe(200);
+    expect((await ben("PUT", "/budgets/food.groceries", { limit: null })).status).toBe(200); // deletes ben's own limit only
+    expect((await ben("DELETE", `/tokens/${w.token.anna}`)).status).toBe(404);
+    expect((await ben("DELETE", `/csv-mappings/${encodeURIComponent("Konto A")}`)).status).toBe(200);
+    expect((await ben("PUT", "/csv-mappings", { name: "x" })).status).toBe(400); // invalid mapping: refused, nothing stored
+    expect(await fingerprint(sql, w.A)).toBe(before);
+    // ben's own limit went away, A's stayed.
+    expect((await sql`select count(*)::int as n from budgets where household_id = ${w.B}`)[0]!.n).toBe(0);
+    expect((await sql`select count(*)::int as n from budgets where household_id = ${w.A}`)[0]!.n).toBe(1);
+    // The queue depth is the household's own: A's categorise job is not B's.
+    await sql`insert into jobs (kind, payload, household_id) values ('categorise', ${sql.json({ householdId: w.A })}, ${w.A}), ('categorise', ${sql.json({ householdId: w.B })}, ${w.B}), ('categorise', ${sql.json({ householdId: w.B })}, ${w.B})`;
+    expect((await ben("GET", "/status")).json.jobs).toEqual([{ requires: "cpu", status: "queued", n: 3 }]); // the two above and the one ben's DELETE /rules queued
+    await sql`delete from jobs`;
+  });
+
+  test("the same sha256, account number and dedupe keys coexist across households and collide inside one", async () => {
+    const { sql } = db();
+    await setup();
+    // The world already holds them twice (S1's key, the shared bytes and the shared number in A and B).
+    expect((await sql`select count(*)::int as n from files where sha256 = (select sha256 from files where id = ${w.f.shared})`)[0]!.n).toBe(2);
+    expect((await sql`select count(*)::int as n from accounts where number = ${IBAN_SHARED}`)[0]!.n).toBe(2);
+    expect((await sql`select count(*)::int as n from transactions where dedupe_key = 'k-s1'`)[0]!.n).toBe(2);
+    const [sha] = await sql`select sha256 from files where id = ${w.f.shared}`;
+    expect(await code(sql`insert into files (household_id, sha256, name, mime, size, kind) values (${w.A}, ${sha!.sha256}, 'dup', 'x', 1, 'rep')`)).toBe("23505");
+    expect(await code(sql`insert into accounts (household_id, kind, number) values (${w.A}, 'account', ${IBAN_SHARED})`)).toBe("23505");
+    expect(await code(sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, dedupe_key) values (${w.A}, ${w.acct.shared}, ${w.f.shared}, '2025-03-05', 1, 'x', 'k-s1')`)).toBe("23505");
+    expect(await code(sql`insert into trades (household_id, file_id, kind, trade_date, gross, total, dedupe_key) values (${w.A}, ${w.f.shared}, 'buy', '2025-03-14', 1, 1, 't1')`)).toBe("23505");
+    expect(await code(sql`insert into holdings (household_id, file_id, as_of, isin, name, currency, units, price, value) values (${w.A}, ${w.f.shared}, '2025-03-31', 'CH0000000001', 'x', 'CHF', 1, 1, 1)`)).toBe("23505");
+    expect(await code(sql`insert into fees (household_id, file_id, kind, fee_date, amount, dedupe_key) values (${w.A}, ${w.f.shared}, 'commission', '2025-03-14', 1, 'f1')`)).toBe("23505");
+    expect(await code(sql`insert into rules (household_id, field, pattern, category_id) values (${w.A}, 'merchant', 'pizzeria roma', 'food.groceries')`)).toBe("23505");
+    // Through the upload path: the same bytes land once per household.
+    const upload = async (who: { userId: string; householdId: string }, bytes: string) => {
+      const app = new Hono<Env>();
+      app.use("*", async (c, next) => (c.set("userId", who.userId), c.set("householdId", who.householdId), next()));
+      app.route("/v1", fileRoutes(sql));
+      const form = new FormData();
+      form.append("file", new File([bytes], "same.pdf"));
+      return (await (await app.request("/v1/files", { method: "POST", body: form })).json()) as any;
+    };
+    const a1 = await upload({ userId: w.anna, householdId: w.A }, "upload bytes");
+    const b1 = await upload({ userId: w.ben, householdId: w.B }, "upload bytes");
+    const a2 = await upload({ userId: w.bea, householdId: w.A }, "upload bytes");
+    expect([!!a1.results[0].id, !!b1.results[0].id, a2.results[0]]).toEqual([true, true, { name: "same.pdf", duplicate: true }]);
+    expect((await sql`select household_id, private_to from files where id in (${a1.results[0].id}, ${b1.results[0].id}) order by household_id = ${w.A} desc`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: null }, { household_id: w.B, private_to: null }]);
+    // And the job each upload queued belongs to the household.
+    expect((await sql`select household_id from jobs where payload->>'fileId' = ${a1.results[0].id}`)[0]!.household_id).toBe(w.A);
+    expect((await sql`select household_id from jobs where payload->>'fileId' = ${b1.results[0].id}`)[0]!.household_id).toBe(w.B);
+    await sql`delete from jobs`;
+    await sql`delete from files where id in (${a1.results[0].id}, ${b1.results[0].id})`;
+  });
+
+  test("two members of one household: a private account's rows are invisible to the other member on every route", async () => {
+    const { sql } = db();
+    await setup();
+    const anna = client(sql, { userId: w.anna, householdId: w.A });
+    const bea = client(sql, { userId: w.bea, householdId: w.A });
+    const shared = [w.t.s1, w.t.s2, w.t.s3, w.t.s4, w.t.s5].sort();
+    const all = [...shared, w.t.p1, w.t.p2, w.t.p3, w.t.p4, w.t.p5, w.t.p6].sort();
+
+    // Files: names, detail, raw bytes, reparse.
+    expect((await anna("GET", "/files")).json.files.map((x: any) => x.name).sort()).toEqual(["gemeinsam.pdf", "privat.pdf"]);
+    expect((await bea("GET", "/files")).json.files.map((x: any) => x.name)).toEqual(["gemeinsam.pdf"]);
+    expect((await anna("GET", `/files/${w.f.private}`)).status).toBe(200);
+    expect((await anna("GET", `/files/${w.f.private}/raw`)).status).toBe(200);
+    expect(await (await anna("GET", `/files/${w.f.private}/raw`)).res.text()).toBe("scoping private bytes");
+    expect((await bea("GET", `/files/${w.f.private}`)).status).toBe(404);
+    expect((await bea("GET", `/files/${w.f.private}/raw`)).status).toBe(404);
+    expect((await bea("POST", `/files/${w.f.private}/reparse`)).status).toBe(404);
+    expect((await anna("POST", `/files/${w.f.private}/reparse`)).status).toBe(200);
+    // The shared file holds one private booking (P5): its detail shows it to anna only.
+    expect(ids((await anna("GET", `/files/${w.f.shared}`)).json.transactions)).toEqual([...shared, w.t.p5].sort());
+    expect(ids((await bea("GET", `/files/${w.f.shared}`)).json.transactions)).toEqual(shared);
+    expect((await bea("GET", `/files/${w.f.shared}`)).json.parse).not.toBeNull();
+
+    // Bookings: list, search, one by id.
+    expect(ids((await anna("GET", "/transactions")).json.transactions)).toEqual(all);
+    expect(ids((await bea("GET", "/transactions")).json.transactions)).toEqual(shared);
+    expect((await bea("GET", "/transactions?q=Geheim")).json.transactions).toEqual([]);
+    expect((await bea("GET", "/transactions?q=Privat")).json.transactions).toEqual([]);
+    expect((await anna("GET", "/transactions?q=Geheim")).json.transactions.length).toBe(4);
+    for (const p of [w.t.p1, w.t.p2, w.t.p3, w.t.p4, w.t.p5, w.t.p6]) {
+      expect([(await anna("GET", `/transactions/${p}`)).status, (await bea("GET", `/transactions/${p}`)).status]).toEqual([200, 404]);
+    }
+    // Linked paybacks and candidates: S4's payback is private (P4), S1's candidates exclude the private P6.
+    expect((await anna("GET", `/transactions/${w.t.s4}`)).json.linked.map((x: any) => x.id)).toEqual([w.t.p4]);
+    expect((await bea("GET", `/transactions/${w.t.s4}`)).json.linked).toEqual([]);
+    expect((await anna("GET", `/transactions/${w.t.s1}`)).json.candidates.map((x: any) => x.id).sort()).toEqual([w.t.s5, w.t.p6].sort());
+    expect((await bea("GET", `/transactions/${w.t.s1}`)).json.candidates.map((x: any) => x.id)).toEqual([w.t.s5]);
+    expect((await bea("GET", `/transactions/${w.t.s1}`)).json.transaction).not.toHaveProperty("owner");
+
+    // Review inbox.
+    expect(ids((await anna("GET", "/review")).json.transactions)).toEqual([w.t.s3, w.t.p3, w.t.p5].sort());
+    expect(ids((await bea("GET", "/review")).json.transactions)).toEqual([w.t.s3]);
+    expect([(await anna("GET", "/review")).json.total, (await bea("GET", "/review")).json.total]).toEqual([3, 1]);
+
+    // Aggregates: spending (net of paybacks the caller may see), merchants, summary, fees, insights.
+    const rowsOf = (j: any) => Object.fromEntries(j.rows.map((r: any) => [r.category, r.amount]));
+    const sp = "/spending?from=2025-03&to=2025-03";
+    expect(rowsOf((await anna("GET", sp)).json)).toEqual({ "food.restaurants": "-4000", "food.groceries": "-11000", "income.received": "900", "other.uncategorised": "-750" });
+    expect(rowsOf((await bea("GET", sp)).json)).toEqual({ "food.restaurants": "-4000", "food.groceries": "-9000", "income.received": "400", "other.uncategorised": "-300" });
+    expect((await bea("GET", sp)).json.merchants.map((m: any) => m.merchant)).toEqual(["velo shop", "pizzeria roma"]);
+    expect((await anna("GET", sp)).json.merchants.map((m: any) => m.merchant)).toEqual(["velo shop", "geheim ag", "pizzeria roma"]);
+    // summary/monthly: spending 4000 + 9000 + 300 (bea) against 4000 + 6000 + 5000 + 300 + 400 + 50 (anna: all paybacks netted); income is S5, plus P6 for anna.
+    expect((await bea("GET", "/summary/monthly")).json.months).toEqual([{ month: "2025-03", income: "400", spending: "13300", saved: null }]);
+    expect((await anna("GET", "/summary/monthly")).json.months).toEqual([{ month: "2025-03", income: "900", spending: "15750", saved: null }]);
+    expect((await anna("GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "150", n: 1 }, { year: 2025, kind: "custody", amount: "2000", n: 1 }]);
+    expect((await bea("GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "150", n: 1 }]);
+    const bi = (await bea("GET", "/insights?month=2025-03")).json;
+    const ai = (await anna("GET", "/insights?month=2025-03")).json;
+    expect(JSON.stringify(bi)).not.toContain("110.00"); // 11000 Rappen of groceries is anna's total, not bea's
+    expect(JSON.stringify(ai)).not.toEqual(JSON.stringify(bi));
+
+    // Household-level data is shared: rules, budgets, goals, CSV mappings, the classifier evaluation.
+    for (const who of [anna, bea]) {
+      expect((await who("GET", "/rules")).json.rules.map((x: any) => x.id)).toEqual([w.rule.a]);
+      expect((await who("GET", "/budgets")).json.budgets).toEqual([{ category_id: "food.groceries", monthly_limit: "40000" }]);
+      expect((await who("GET", "/goals")).json.goals.map((x: any) => x.id)).toEqual([w.goal.a]);
+      expect((await who("GET", "/csv-mappings")).json.mappings).toEqual([{ name: "Konto A" }]);
+      expect((await who("GET", "/review")).json.evaluation).toEqual({ holdout: 3 });
+    }
+    // Tokens are personal.
+    expect((await anna("GET", "/tokens")).json.tokens.map((x: any) => x.id)).toEqual([w.token.anna]);
+    expect((await bea("GET", "/tokens")).json.tokens.map((x: any) => x.id)).toEqual([w.token.bea]);
+    expect((await bea("DELETE", `/tokens/${w.token.anna}`)).status).toBe(404);
+  });
+
+  test("a member cannot change, link or unlink another member's private bookings", async () => {
+    const { sql } = db();
+    await setup();
+    const bea = client(sql, { userId: w.bea, householdId: w.A });
+    const anna = client(sql, { userId: w.anna, householdId: w.A });
+    const before = await fingerprint(sql, w.A);
+    expect((await bea("POST", `/transactions/${w.t.p1}/category`, { category: "food.restaurants", similar: true })).status).toBe(404);
+    expect((await bea("POST", `/transactions/${w.t.s1}/reimbursements`, { incomeId: w.t.p6 })).status).toBe(400);
+    expect((await bea("POST", `/transactions/${w.t.p1}/reimbursements`, { incomeId: w.t.s5 })).status).toBe(400);
+    expect((await bea("DELETE", `/reimbursements/${w.t.p2}`)).status).toBe(200); // both bookings private
+    expect((await bea("DELETE", `/reimbursements/${w.t.p4}`)).status).toBe(200); // the expense is shared, the payback is not
+    expect(await fingerprint(sql, w.A)).toBe(before);
+    // The owner of the private account can: link a private payback to the shared expense, then unlink S4's payback.
+    expect((await anna("POST", `/transactions/${w.t.s1}/reimbursements`, { incomeId: w.t.p6 })).status).toBe(200);
+    expect((await anna("DELETE", `/reimbursements/${w.t.p6}`)).status).toBe(200);
+    expect((await anna("POST", `/transactions/${w.t.p3}/category`, { category: "food.restaurants" })).status).toBe(200);
+    expect((await sql`select category_id, category_source from transactions where id = ${w.t.p3}`)[0]).toMatchObject({ category_id: "food.restaurants", category_source: "user" });
+    expect((await sql`select count(*)::int as n from reimbursements where household_id = ${w.A}`)[0]!.n).toBe(3);
+    // Back to the original state for the tests below.
+    await sql`update transactions set category_id = null, category_source = null where id = ${w.t.p3}`;
+  });
+
+  test("a parse writes household_id and copies private_to from the file or the account, and a file feeding a private account becomes private", async () => {
+    const { sql } = db();
+    await setup();
+    const anna = client(sql, { userId: w.anna, householdId: w.A });
+    const bea = client(sql, { userId: w.bea, householdId: w.A });
+    const words: Extracted["pdf"] = { pages: [{ width: 1, height: 1 }], words: [{ page: 1, text: "x", x0: 0, y0: 0, x1: 1, y1: 1 }] };
+    const extract = async () => ({ pdf: words, ocr: false });
+    const statement = (account: string, date: string, opening: number, amount: number) =>
+      ({ kind: "account", account, reconciled: true, checks: [{ name: "opening + entries = closing", ok: true, expected: 0, actual: 0 }], opening, closing: opening + amount, periodStart: date, periodEnd: date,
+        txns: [{ date, amount, text: "Scoping " + account, details: [], boxes: [] }] }) as unknown as ParsedDoc;
+    const file = async (priv: string | null, name: string) => {
+      const sha = await put(new TextEncoder().encode(name));
+      return (await one(sql`insert into files (household_id, private_to, sha256, name, mime, size, kind) values (${w.A}, ${priv}, ${sha}, ${name}, 'application/pdf', 5, 'rep') returning id`)).id as string;
+    };
+    const rowsOf = async (fileId: string) => ({
+      accounts: (await sql`select distinct a.household_id, a.private_to from accounts a join statements s on s.account_id = a.id where s.file_id = ${fileId}`).map((r) => ({ ...r })),
+      statements: (await sql`select household_id, private_to from statements where file_id = ${fileId}`).map((r) => ({ ...r })),
+      transactions: (await sql`select household_id, private_to from transactions where file_id = ${fileId}`).map((r) => ({ ...r })),
+    });
+
+    // A shared file into a new account: everything shared.
+    const f1 = await file(null, "scoping-f1");
+    await parseFile(sql, f1, extract, () => statement("CH0000000011", "2025-04-01", 1000, -100));
+    expect(await rowsOf(f1)).toEqual({ accounts: [{ household_id: w.A, private_to: null }], statements: [{ household_id: w.A, private_to: null }], transactions: [{ household_id: w.A, private_to: null }] });
+    // A private file into a new account: the account and its rows are private to the same person.
+    const f2 = await file(w.anna, "scoping-f2");
+    await parseFile(sql, f2, extract, () => statement("CH0000000012", "2025-04-02", 1000, -200));
+    const priv = { household_id: w.A, private_to: w.anna };
+    expect(await rowsOf(f2)).toEqual({ accounts: [priv], statements: [priv], transactions: [priv] });
+    // A shared file into anna's private account: its rows are private, and so is the file from now on.
+    const f3 = await file(null, "scoping-f3");
+    await parseFile(sql, f3, extract, () => statement(IBAN_PRIVATE, "2025-04-03", 1000, -300));
+    expect(await rowsOf(f3)).toEqual({ accounts: [priv], statements: [priv], transactions: [priv] });
+    expect((await sql`select private_to from files where id = ${f3}`)[0]!.private_to).toBe(w.anna);
+    // Re-parsing keeps it all private.
+    await parseFile(sql, f3, extract, () => statement(IBAN_PRIVATE, "2025-04-03", 1000, -300));
+    expect(await rowsOf(f3)).toEqual({ accounts: [priv], statements: [priv], transactions: [priv] });
+    // The other member sees f1 only.
+    const names = (await bea("GET", "/files")).json.files.map((x: any) => x.name);
+    expect(names).toContain("scoping-f1");
+    expect(names).not.toContain("scoping-f2");
+    expect(names).not.toContain("scoping-f3");
+    expect((await anna("GET", "/files")).json.files.map((x: any) => x.name)).toEqual(expect.arrayContaining(["scoping-f1", "scoping-f2", "scoping-f3"]));
+    expect((await bea("GET", "/transactions?q=Scoping")).json.transactions.map((x: any) => x.text)).toEqual(["Scoping CH0000000011"]);
+
+    // Evidence of a private file: trades, holdings and fees are private; of a shared file: shared.
+    const evidence = (isin: string) =>
+      ({ kind: "evidence", doc: "dep", date: "2025-04-30", account: "DEPOT 9", fields: {}, boxes: [], reconciled: true, txns: [], checks: [{ name: "totals", ok: true, expected: 1, actual: 1 }],
+        trades: [{ kind: "buy", date: "2025-04-30", isin, name: "Muster Fonds", units: 1, price: 1, gross: 100000, commission: 150, tax: 0, total: -100150 }],
+        holdings: [{ date: "2025-04-30", isin, name: "Muster Fonds", currency: "CHF", units: 1, price: 1, value: 100000 }] }) as unknown as ParsedDoc;
+    const e1 = await file(w.anna, "scoping-e1");
+    const e2 = await file(null, "scoping-e2");
+    await parseFile(sql, e1, extract, () => evidence("CH0000000091"));
+    await parseFile(sql, e2, extract, () => evidence("CH0000000092"));
+    for (const [fl, who] of [[e1, w.anna], [e2, null]] as const)
+      for (const t of ["trades", "holdings", "fees"]) expect({ t, rows: (await sql.unsafe(`select household_id, private_to from ${t} where file_id = $1`, [fl])).map((r) => ({ household_id: r.household_id, private_to: r.private_to })) }).toEqual({ t, rows: [{ household_id: w.A, private_to: who }] });
+    // Parses carry the household; the other member's /fees counts the shared evidence fee only.
+    expect((await sql`select household_id from parses where file_id in (${f1}, ${f2}, ${f3}, ${e1}, ${e2})`).every((r) => r.household_id === w.A)).toBe(true);
+    expect((await bea("GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "300", n: 2 }]);
+  });
+
+  test("ingest tokens upload into the token's household, as the token's user, and die with the membership", async () => {
+    const { sql } = db();
+    await setup();
+    const app = ingestRoute(sqlDeps(sql));
+    const mint = async (user: string, household: string, name: string) => {
+      const token = `mf_${name}`;
+      await sql`insert into ingest_tokens (household_id, user_id, name, token_hash) values (${household}, ${user}, ${name}, ${hashToken(token)})`;
+      return token;
+    };
+    const post = (token: string, bytes: string) => {
+      const form = new FormData();
+      form.append("file", new File([bytes], "tok.pdf"));
+      return app.fetch(new Request("http://x/api/ingest", { method: "POST", body: form, headers: { authorization: `Bearer ${token}` } }));
+    };
+    const [beaTok, benTok] = [await mint(w.bea, w.A, "tok-bea"), await mint(w.ben, w.B, "tok-ben")];
+    expect((await post(beaTok, "token bytes bea")).status).toBe(200);
+    expect((await post(benTok, "token bytes ben")).status).toBe(200);
+    expect((await sql`select household_id, private_to from files where sha256 = ${await put(new TextEncoder().encode("token bytes bea"))}`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: null }]);
+    expect((await sql`select household_id from files where sha256 = ${await put(new TextEncoder().encode("token bytes ben"))}`).map((r) => r.household_id)).toEqual([w.B]);
+    expect(await sqlDeps(sql).find(hashToken(beaTok))).toEqual({ tokenId: expect.any(String), userId: w.bea, householdId: w.A });
+    // The upload is visible to the household's members, not to the other household.
+    expect((await client(sql, { userId: w.anna, householdId: w.A })("GET", "/files")).json.files.map((x: any) => x.name)).toContain("tok.pdf");
+    expect((await client(sql, { userId: w.ben, householdId: w.B })("GET", "/files")).json.files.filter((x: any) => x.name === "tok.pdf").length).toBe(1);
+    // bea leaves household A: her token stops working at once.
+    await sql`delete from memberships where household_id = ${w.A} and user_id = ${w.bea}`;
+    expect((await post(beaTok, "token bytes bea 2")).status).toBe(401);
+    await sql`insert into memberships (household_id, user_id, role) values (${w.A}, ${w.bea}, 'member')`;
+    expect((await post(beaTok, "token bytes bea 3")).status).toBe(200);
+  });
+
+  test("categorise: a household job covers all of its bookings (private ones too) and no other household's; old {owner} payloads resolve once", async () => {
+    const { sql } = db();
+    await setup();
+    // A rule for the private kiosk, and an unlabelled booking in each household.
+    const kiosk = merchantKey(counterparty("Privat Kiosk", []));
+    await sql`insert into rules (household_id, field, pattern, category_id) values (${w.A}, 'merchant', ${kiosk}, 'food.restaurants')`;
+    const before = await sql`select id, category_id, category_source from transactions where household_id = ${w.B} order by id`;
+    const r = await categoriseHousehold(sql, w.A);
+    expect(r.total).toBe(14); // A: 11 from the world and 3 parsed above (all private ones included)
+    expect((await sql`select category_id, category_source from transactions where id = ${w.t.p3}`)[0]).toMatchObject({ category_id: "food.restaurants", category_source: "rule" });
+    expect(await sql`select id, category_id, category_source from transactions where household_id = ${w.B} order by id`).toEqual(before);
+    expect((await sql`select household_id, user_id from settings where key = 'classifier_eval' order by household_id`).map((x) => ({ ...x }))).toEqual([{ household_id: w.A, user_id: null }]);
+    expect((await sql`select count(*)::int as n from settings where key = 'classifier_eval' and household_id = ${w.A}`)[0]!.n).toBe(1);
+    await sql`update transactions set category_id = null, category_source = null where id = ${w.t.p3}`;
+
+    // Payloads: new and old, resolved to a household once.
+    expect(await householdOfJob(sql, { householdId: w.A })).toBe(w.A);
+    expect(await householdOfJob(sql, { owner: "hh-b" })).toBe(w.B);
+    await expect(householdOfJob(sql, { owner: "nobody" })).rejects.toThrow("no known household");
+    await expect(householdOfJob(sql, {})).rejects.toThrow("no known household");
+    await categoriseHousehold(sql, await householdOfJob(sql, { owner: "hh-a" })); // an {owner} job queued before 008
+    expect((await sql`select category_id from transactions where id = ${w.t.p3}`)[0]!.category_id).toBe("food.restaurants");
+    // One pending categorise per household, deduplicated on the household id.
+    await enqueueCategorise(sql, w.A);
+    await enqueueCategorise(sql, w.A);
+    await enqueueCategorise(sql, w.B);
+    expect((await sql`select household_id, payload from jobs where kind = 'categorise' order by household_id = ${w.A} desc`).map((j) => ({ h: j.household_id, p: j.payload }))).toEqual([
+      { h: w.A, p: { householdId: w.A } },
+      { h: w.B, p: { householdId: w.B } },
+    ]);
+    await sql`delete from jobs`;
+  });
+
+  test("the middleware refuses a user who belongs to no household", async () => {
+    const { sql } = db();
+    const ISS = "https://idp.example/";
+    const app = new Hono<Env>();
+    app.use("/v1/*", authMiddleware(sql, "scoping-token", ISS));
+    app.get("/v1/me", (c) => c.json({ userId: c.get("userId"), householdId: c.get("householdId") }));
+    const headers = { authorization: "Bearer scoping-token", "x-finance-iss": ISS, "x-finance-sub": "s-nohouse", "x-finance-username": "nohouse" };
+    const first = await app.request("/v1/me", { headers });
+    expect(first.status).toBe(200);
+    const me = await resolveIdentity(sql, { iss: ISS, sub: "s-nohouse", username: "nohouse" }, ISS);
+    await sql`delete from memberships where user_id = ${me.userId}`;
+    const refused = await app.request("/v1/me", { headers });
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toEqual({ error: "unauthorized" });
+  });
+});
