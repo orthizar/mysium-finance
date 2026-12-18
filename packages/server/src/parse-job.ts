@@ -1,5 +1,6 @@
 import { counterparty, extractWords, parse, PARSER_VERSION, type Sql } from "@finance/core";
 import { parseCsvFile } from "./csv-job";
+import { overlapping } from "./statement-guard";
 import { pathOf } from "./store";
 
 /** Parse one stored file and replace its statement and bookings. Idempotent. */
@@ -43,11 +44,14 @@ export async function parseFile(sql: Sql, fileId: string) {
       }
       return;
     }
+    // A CSV export of the same account and period may already be booked; its texts differ, so keep this one as evidence.
+    const csv = !r.proof && r.account && r.kind === "account" ? await overlapping(tx as unknown as Sql, file.owner, r.account, r.periodStart, r.periodEnd, fileId, true) : undefined;
+    const checks = csv ? [...r.checks, csv] : r.checks;
     await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary)
-             values (${fileId}, ${file.kind}, ${PARSER_VERSION}, ${status}, ${tx.json(r.checks as never)}, ${tx.json(pdf.pages)},
+             values (${fileId}, ${file.kind}, ${PARSER_VERSION}, ${csv && !csv.ok ? "review" : status}, ${tx.json(checks as never)}, ${tx.json(pdf.pages)},
                      ${tx.json({ account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length })})`;
     // A booking confirmation duplicates a statement row; it is kept as evidence only.
-    if (r.proof || !r.account) return;
+    if (r.proof || !r.account || (csv && !csv.ok)) return;
     const [acct] = await tx`
       insert into accounts (owner, kind, number) values (${file.owner}, ${r.kind}, ${r.account})
       on conflict (owner, number) do update set kind = excluded.kind returning id`;

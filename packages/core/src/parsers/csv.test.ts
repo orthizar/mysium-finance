@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import example from "../../mappings/example-bank.csv.json";
-import { csvDate, csvRappen, decodeCsv, parseCsv, type CsvMapping } from "./csv";
+import { cleanMapping, csvDate, csvRappen, decodeCsv, normaliseAccount, parseCsv, type CsvMapping } from "./csv";
 
 const mapping = example as CsvMapping;
 /** Names of the checks that failed. */
@@ -245,6 +245,24 @@ test("a UTF-8 BOM is ignored and encodings decode", () => {
   expect(decodeCsv(new TextEncoder().encode("Zürich"))).toBe("Zürich");
   expect(decodeCsv(Uint8Array.from([0x5a, 0xfc, 0x72]))).toBe("Zür"); // Windows-1252
   expect(decodeCsv(Uint8Array.from([0xff, 0xfe, 0x41, 0x00]))).toBe("A"); // UTF-16LE
+});
+
+test("the account is stored the way the PDF parsers store it: no spaces, upper case", () => {
+  const s = parseCsv(good, { ...mapping, account: "ch00 0000 0000 0000 0000 0" });
+  expect(s.reconciled).toBe(true);
+  expect(s.account).toBe("CH0000000000000000000");
+  expect(normaliseAccount(" ch00 0000 ")).toBe("CH000000");
+  expect(failed(parseCsv(good, { ...mapping, account: "  " }))[0]).toMatch(/account must not be empty/);
+});
+
+test("digits as separators, oversized mappings and unknown fields", () => {
+  expect(failed(parseCsv(good, { ...mapping, number: { thousands: "'", decimal: "5" } }))[0]).toMatch(/must not be digits/);
+  expect(failed(parseCsv(good, { ...mapping, number: { thousands: "0", decimal: "." } }))[0]).toMatch(/must not be digits/);
+  expect(failed(parseCsv(good, { ...mapping, name: "x".repeat(9000) }))[0]).toMatch(/larger than 8 KB/);
+  const clean = cleanMapping({ ...mapping, account: "ch00 1", evil: "x", columns: { ...mapping.columns, extra: 1 } } as never);
+  expect(JSON.stringify(clean)).not.toContain("evil");
+  expect(JSON.stringify(clean)).not.toContain("extra");
+  expect(clean.account).toBe("CH001");
 });
 
 test("formula-looking text is kept as plain text, never evaluated or altered", () => {

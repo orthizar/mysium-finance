@@ -69,6 +69,34 @@ export interface CsvMapping {
   order: "oldest-first" | "newest-first";
 }
 
+/** The account as the PDF parsers store it: no whitespace, upper case. Used for every store and compare. */
+export const normaliseAccount = (a: string) => a.replace(/\s+/g, "").toUpperCase();
+
+/** A mapping reduced to its known fields (a stored mapping never carries unknown keys). */
+export function cleanMapping(m: CsvMapping): CsvMapping {
+  const cell = (a?: { line: number; column: number }) => (a ? { line: a.line, column: a.column } : undefined);
+  const c = m.columns;
+  const out: CsvMapping = {
+    name: m.name.trim(),
+    account: normaliseAccount(m.account),
+    columns: { date: c.date, text: [...c.text], balance: c.balance },
+    dateFormat: m.dateFormat,
+    number: { decimal: m.number.decimal, ...(m.number.thousands !== undefined ? { thousands: m.number.thousands } : {}) },
+    sign: m.sign,
+    openingBalance: cell(m.openingBalance)!,
+    closingBalance: cell(m.closingBalance)!,
+    order: m.order,
+  };
+  for (const k of ["valueDate", "amount", "debit", "credit"] as const) if (c[k] !== undefined) out.columns[k] = c[k];
+  if (m.accountAnchor) out.accountAnchor = cell(m.accountAnchor);
+  if (m.currency) out.currency = m.currency;
+  if (m.delimiter !== undefined) out.delimiter = m.delimiter;
+  if (m.skipLines !== undefined) out.skipLines = m.skipLines;
+  if (m.footerLines !== undefined) out.footerLines = m.footerLines;
+  if (m.header !== undefined) out.header = m.header;
+  return out;
+}
+
 /**
  * RFC 4180 CSV: quoted fields, doubled quotes, newlines inside quotes. One entry
  * per record, blank lines included (so record numbers match the file), except
@@ -201,6 +229,8 @@ export function validateMapping(input: unknown): string | undefined {
   const m = input as Partial<CsvMapping> | null;
   if (!m || typeof m !== "object") return "mapping must be an object";
   if (typeof m.name !== "string" || typeof m.account !== "string") return "name and account must be strings";
+  if (normaliseAccount(m.account) === "") return "account must not be empty";
+  if (JSON.stringify(m).length > 8192) return "mapping larger than 8 KB";
   const c = m.columns;
   if (!c || typeof c !== "object") return "columns are required";
   if (!isCol(c.date) || !isCol(c.balance)) return "date and balance columns are required (header name or non-negative index)";
@@ -219,6 +249,7 @@ export function validateMapping(input: unknown): string | undefined {
   const n = m.number;
   if (!n || typeof n !== "object" || typeof n.decimal !== "string" || n.decimal.length !== 1) return "number.decimal must be one character";
   if (n.thousands !== undefined && typeof n.thousands !== "string") return "number.thousands must be a string";
+  if (/\d/.test(n.decimal) || /\d/.test(n.thousands ?? "")) return "number separators must not be digits";
   if (n.thousands === n.decimal) return "number.thousands and number.decimal must differ";
   if (m.currency !== undefined && m.currency !== "CHF") return "only CHF is supported until multi-currency exists";
   if (!isCell(m.openingBalance) || !isCell(m.closingBalance)) return "openingBalance and closingBalance are both required ({line, column} integers): one anchor only catches truncation on its own side";
@@ -344,13 +375,13 @@ function parseCsvUnsafe(src: string, mapping: CsvMapping): ParsedStatement {
   if (expectedOpening !== undefined) checks.push(check("opening balance matches the statement's", expectedOpening, opening));
   if (expectedClosing !== undefined) checks.push(check("closing balance matches the statement's", expectedClosing, closing));
   if (mapping.accountAnchor) {
-    const norm = (t: string | undefined) => (t ?? "").replace(/\s+/g, "");
+    const norm = (t: string | undefined) => normaliseAccount(t ?? "");
     checks.push(check("account matches the file's", 1, norm(anchorCell(mapping.accountAnchor)) === norm(mapping.account) && norm(mapping.account) !== "" ? 1 : 0));
   }
   const dates = chrono.map((r) => r.txn.date).sort();
   return {
     kind: "account",
-    account: mapping.account,
+    account: normaliseAccount(mapping.account),
     periodStart: dates[0],
     periodEnd: dates.at(-1),
     opening,

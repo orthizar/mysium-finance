@@ -1,4 +1,5 @@
 import { counterparty, decodeCsv, PARSER_VERSION, parseCsv, validateMapping, type Check, type CsvMapping, type ParsedStatement, type Sql } from "@finance/core";
+import { overlapping } from "./statement-guard";
 import { pathOf } from "./store";
 
 /** A CSV may only be a few MB of text; anything larger is not a bank export. */
@@ -47,28 +48,24 @@ export async function parseCsvFile(sql: Sql, file: { id: string; owner: string; 
   const mappings = await loadMappings(sql, file.owner);
   const pick = pickMapping(await rawText(file.sha256), mappings);
   await sql.begin(async (tx) => {
+    // Existing bookings are replaced only by a parse that reconciles and is not already covered:
+    // a deleted or edited mapping must not wipe good data, so otherwise they stay and only a review parse is recorded.
+    const review = async (checks: Check[], error: string | null, summary: object = {}, parser = "csv") => {
+      await tx`update parses set current = false where file_id = ${fileId}`;
+      await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary, error)
+               values (${fileId}, ${parser}, ${PARSER_VERSION}, 'review', ${tx.json(checks as never)}, ${tx.json([])}, ${tx.json(summary as never)}, ${error})`;
+    };
+    if (!pick.ok) return review(pick.checks, pick.reason);
+    const r = pick.statement;
+    const cover = await overlapping(tx as unknown as Sql, file.owner, r.account, r.periodStart, r.periodEnd, fileId, false);
+    const checks = [...r.checks, cover];
+    const summary = { account: r.account, kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
+    if (!cover.ok) return review(checks, null, summary, "csv:" + pick.mapping.name);
     await tx`update parses set current = false where file_id = ${fileId}`;
     await tx`delete from transactions where file_id = ${fileId}`;
     await tx`delete from statements where file_id = ${fileId}`;
-    if (!pick.ok) {
-      await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, error)
-               values (${fileId}, 'csv', ${PARSER_VERSION}, 'review', ${tx.json(pick.checks as never)}, ${tx.json([])}, ${pick.reason})`;
-      return;
-    }
-    const r = pick.statement;
-    // Another file (a PDF or camt.053 of the same month) words its bookings differently, so the
-    // per-booking dedupe key cannot catch it: any overlapping statement keeps this one as evidence only.
-    await tx`select pg_advisory_xact_lock(hashtextextended(${`statement|${file.owner}|${r.account}`}, 0))`;
-    const [{ n }] = await tx`select count(*)::int as n from statements s join accounts a on a.id = s.account_id
-                             where s.owner = ${file.owner} and a.number = ${r.account}
-                               and coalesce(s.period_start, '0001-01-01') <= ${r.periodEnd ?? "9999-12-31"}::date
-                               and coalesce(s.period_end, '9999-12-31') >= ${r.periodStart ?? "0001-01-01"}::date`;
-    const covered = n > 0;
-    const checks = [...r.checks, { name: "period not already booked from another statement", expected: 0, actual: n, ok: !covered }];
     await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary)
-             values (${fileId}, ${"csv:" + pick.mapping.name}, ${PARSER_VERSION}, ${covered ? "review" : "ok"}, ${tx.json(checks as never)}, ${tx.json([])},
-                     ${tx.json({ account: r.account, kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length })})`;
-    if (covered) return;
+             values (${fileId}, ${"csv:" + pick.mapping.name}, ${PARSER_VERSION}, 'ok', ${tx.json(checks as never)}, ${tx.json([])}, ${tx.json(summary as never)})`;
     const [acct] = await tx`
       insert into accounts (owner, kind, number) values (${file.owner}, ${r.kind}, ${r.account})
       on conflict (owner, number) do update set kind = excluded.kind returning id`;
