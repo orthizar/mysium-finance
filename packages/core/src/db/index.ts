@@ -6,13 +6,16 @@ export type Sql = postgres.Sql;
 
 /** The typed query builder over the same pool as `Sql` (RFC 0002). Raw `Sql` keeps working beside it. */
 export type Db = PostgresJsDatabase;
-export const db = (sql: Sql): Db => drizzle({ client: sql });
+/** A pool, or a transaction (what `withCtx` hands out). */
+export type Runner = Sql | postgres.TransactionSql;
+export const db = (sql: Runner): Db => drizzle({ client: sql as Sql });
 /** What a `Db` transaction callback receives. */
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-export function connect(url = process.env.DATABASE_URL): Sql {
+/** `passwordFile` defaults to DATABASE_PASSWORD_FILE; the migration connection passes DATABASE_MIGRATE_PASSWORD_FILE (a different role). */
+export function connect(url = process.env.DATABASE_URL, passwordFile = process.env.DATABASE_PASSWORD_FILE): Sql {
   if (!url) throw new Error("DATABASE_URL is not set");
-  const pwFile = process.env.DATABASE_PASSWORD_FILE;
+  const pwFile = passwordFile;
   const password = pwFile ? require("node:fs").readFileSync(pwFile, "utf8").trim() : undefined;
   return postgres(url, { max: 5, password, transform: { undefined: null } });
 }
