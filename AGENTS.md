@@ -59,6 +59,11 @@ The full pipeline (independent review, parallel agents, token budget) is in
 - **Never push to `main`.** Work on a branch and open a PR; humans merge (squash, CI required).
 - **Disclose.** Fill in the "AI assistance" section of the PR template: which agent, and that
   a human reviewed it. Never hide agent authorship.
+- **Keep issues and the roadmap current.** Every change that is not trivial has an issue, and
+  the PR links it (`Fixes #N`). When work starts, ends, changes scope or turns up a gap, update
+  the issue (labels, milestone, a comment) and, if a milestone's theme or the non-goals change,
+  [ROADMAP.md](ROADMAP.md) in the same PR. Open an issue for every gap you leave open. Details:
+  [docs/agent-workflow.md](docs/agent-workflow.md).
 - **Keep PRs small**: one concern, reviewable in minutes. Split unrelated changes.
 - **Say so when touching** `.github/`, Dockerfiles, `compose.yaml`, dependencies, secrets or
   anything auth-related, in the PR description. These are owned by CODEOWNERS.

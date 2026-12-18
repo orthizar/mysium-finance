@@ -25,7 +25,8 @@ discussing, share an anonymised `dump.ts` excerpt.
 
 ## Flow
 
-1. For anything larger than a small fix, open an issue or discussion first. Changes to the data
+1. For anything larger than a small fix, open an issue or discussion first, and keep the issue
+   current as the work changes (maintainers and agents update it, and ROADMAP.md, with the PR). Changes to the data
    model, security, a public API or a new dependency need an [RFC](docs/rfcs/README.md). See
    the [ROADMAP](ROADMAP.md) for where the project is going.
 2. Fork or branch, keep the PR to one concern, and fill in the PR template.

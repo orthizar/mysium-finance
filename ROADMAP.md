@@ -23,7 +23,7 @@ The individual items live as issues, on the
 | [0.4 Any bank](https://github.com/orthizar/mysium-finance/milestone/2) | ISO 20022 camt.053, CSV mappings per bank, more PDF parsers from contributions | no |
 | [0.5 Investments](https://github.com/orthizar/mysium-finance/milestone/3) | Prices for funds and crypto, fee ledger, Revolut crypto | no |
 | [0.6 Swiss documents](https://github.com/orthizar/mysium-finance/milestone/4) | eCH-0196 e-tax statement, salary certificate, Pillar 3a, insurer benefit statements | no |
-| [0.7 Inference, any provider](https://github.com/orthizar/mysium-finance/milestone/5) | Provider adapters (OpenAI-compatible, Anthropic, Ollama), receipts, model fallback for unknown layouts, always with a review step | optional |
+| [0.7 Inference, any provider](https://github.com/orthizar/mysium-finance/milestone/5) | OCR for photos and image-only PDFs, provider adapters (OpenAI-compatible, Anthropic, Ollama), receipts, model fallback for unknown layouts, always with a review step | optional |
 | [0.8 Insights](https://github.com/orthizar/mysium-finance/milestone/6) | Model-written insights fed only computed aggregates; claims citing numbers outside the evidence are discarded | optional |
 
 ## Non-goals
