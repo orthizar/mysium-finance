@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { counterparty, stripCountry } from "./counterparty";
-import { foreignTail } from "./parsers/kk";
+import { bookingLine, foreignTail } from "./parsers/kk";
 import { isStatementHeader } from "./parsers/rep";
 import { ruleLabel } from "./categorise";
 
 /** The regexes these functions replaced, kept here as the reference for equivalence. */
 const oldHeader = (s: string) => /^Datum\b.*Gutschrift.*Lastschrift/.test(s);
 const oldForeign = (s: string) => /\s([A-Z]{3})\s+([\d'.]+\.\d{2})$/.exec(s);
+const oldBooking = (s: string) => /^(\d{2}\.\d{2}\.\d{2})\s+(?:(\d{2}\.\d{2}\.\d{2})\s+)?(.*)$/.exec(s);
 const oldStrip = (s: string) => s.replace(/\s+\((CH|DE|FR|IT|AT)\)$/i, "");
 
 const headers = [
@@ -52,6 +53,34 @@ test("the foreign-currency tail matches the old regex, including the cut positio
   }
 });
 
+const lines = [
+  "01.02.26 Pizzeria Roma",
+  "01.02.26   03.02.26   Pizzeria Roma USD 12.50",
+  "01.02.26 03.02.26",
+  "01.02.26 03.02.26 ",
+  "01.02.26\t03.02.26\tShop",
+  "01.02.26",
+  "01.02.26 ",
+  "1.02.26 Shop",
+  "01.02.2026 Shop",
+  "01.02.26 99.99.99 Shop",
+  "01.02.26 03.02.26x Shop",
+  "01.02.26 03.02.26Shop",
+  "01.02.26 Shop\nmore",
+  "01.02.26 \n Shop",
+  "01.02.26 Shop\u2028x",
+  " 01.02.26 Shop",
+  "",
+];
+test("the booking line scan matches the old regex, groups included", () => {
+  for (const l of lines) {
+    const o = oldBooking(l);
+    const n = bookingLine(l);
+    expect(n === undefined).toBe(o === null);
+    if (o && n) expect([n[1], n[2], n[3]]).toEqual([o[1]!, o[2], o[3]!]);
+  }
+});
+
 const names = ["Muster AG (CH)", "Muster AG   (de)", "Muster AG(CH)", "(CH)", " (CH)", "Muster (ES)", "Muster AG (CH) ", "Muster\t(AT)", "Muster (CH) (DE)", ""];
 test("the country suffix strip matches the old regex", () => {
   for (const n of names) expect(stripCountry(n)).toBe(oldStrip(n));
@@ -79,5 +108,7 @@ test("adversarial input stays linear", () => {
   expect(time(() => foreignTail("x" + " ".repeat(n) + "!"))).toBeLessThan(FAST_MS);
   expect(time(() => foreignTail("A" + " ".repeat(n) + "ABC".repeat(n)))).toBeLessThan(FAST_MS);
   expect(time(() => stripCountry("A" + " ".repeat(n) + "(x)"))).toBeLessThan(FAST_MS);
+  expect(time(() => bookingLine("01.02.26" + " ".repeat(n) + "03.02.26" + " ".repeat(n) + "\n"))).toBeLessThan(FAST_MS);
+  expect(time(() => bookingLine("01.02.26" + " ".repeat(n) + "x\n"))).toBeLessThan(FAST_MS);
   expect(time(() => counterparty("A" + " ".repeat(n) + "(", []))).toBeLessThan(FAST_MS);
 });
