@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isSignedOut } from "../lib/call";
+import { sameOriginAllowed } from "../lib/csrf";
 import {
   CODES,
   ContractError,
@@ -147,5 +149,48 @@ describe("browser boundary for the household pages", () => {
     expect(call).toMatch(/fetch\(`\/api\/v1\$\{path\}`/);
     expect(call).not.toMatch(/https?:\/\//);
     for (const f of client.filter((f) => /household|accounts/.test(f))) expect(readFileSync(f, "utf8"), f).not.toMatch(/fetch\(\s*["'`]https?:/);
+  });
+});
+
+describe("signed-out detection", () => {
+  test("a 401 or any redirect is never success", () => {
+    expect(isSignedOut({ status: 401 })).toBe(true);
+    expect(isSignedOut({ status: 0, type: "opaqueredirect" })).toBe(true);
+    expect(isSignedOut({ status: 307 })).toBe(true);
+    expect(isSignedOut({ status: 200, redirected: true })).toBe(true);
+    expect(isSignedOut({ status: 200 })).toBe(false);
+    expect(isSignedOut({ status: 409 })).toBe(false);
+  });
+  test("the message says the session ended; ambiguous_user has its own", () => {
+    expect(errorMessage("add", 401)).toBe("Your session has ended.");
+    expect(errorMessage("add", 409, "ambiguous_user")).toContain("More than one person");
+  });
+});
+
+describe("same-origin check for writes", () => {
+  const base = { method: "POST", secFetchSite: null, origin: null, host: "finance.example.com" };
+  test("cross-site and same-site POST are refused", () => {
+    expect(sameOriginAllowed({ ...base, secFetchSite: "cross-site" })).toBe(false);
+    expect(sameOriginAllowed({ ...base, secFetchSite: "same-site" })).toBe(false);
+  });
+  test("same-origin and direct navigation are allowed", () => {
+    expect(sameOriginAllowed({ ...base, secFetchSite: "same-origin" })).toBe(true);
+    expect(sameOriginAllowed({ ...base, secFetchSite: "none" })).toBe(true);
+  });
+  test("without Sec-Fetch-Site, Origin must match the host", () => {
+    expect(sameOriginAllowed({ ...base, origin: "https://finance.example.com" })).toBe(true);
+    expect(sameOriginAllowed({ ...base, origin: "https://evil.example.net" })).toBe(false);
+    expect(sameOriginAllowed({ ...base, origin: "https://finance.example.com.evil.net" })).toBe(false);
+    expect(sameOriginAllowed({ ...base, origin: "null" })).toBe(false);
+  });
+  test("a write with neither header is refused", () => {
+    expect(sameOriginAllowed(base)).toBe(false);
+    expect(sameOriginAllowed({ ...base, secFetchSite: "cross-site", origin: "https://finance.example.com" })).toBe(false);
+    expect(sameOriginAllowed({ ...base, origin: "https://finance.example.com", host: null })).toBe(false);
+  });
+  test("GET and HEAD are not checked", () => {
+    expect(sameOriginAllowed({ ...base, method: "GET", secFetchSite: "cross-site" })).toBe(true);
+    expect(sameOriginAllowed({ ...base, method: "HEAD" })).toBe(true);
+    for (const m of ["PUT", "PATCH", "DELETE"]) expect(sameOriginAllowed({ ...base, method: m })).toBe(false);
   });
 });

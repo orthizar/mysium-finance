@@ -3,13 +3,14 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { call } from "@/lib/call";
-import { errorMessage, numberLabel, privacyAction, type Account } from "@/lib/household";
+import { SIGN_IN_AGAIN, errorMessage, numberLabel, privacyAction, type Account } from "@/lib/household";
 
 export function PrivacyToggle({ account }: { account: Account }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [signedOut, setSignedOut] = useState(false);
   const action = privacyAction(account);
   if (!action) return null;
   const toPrivate = action === "make-private";
@@ -17,10 +18,14 @@ export function PrivacyToggle({ account }: { account: Account }) {
   async function confirm() {
     setBusy(true);
     setError(undefined);
+    setSignedOut(false);
     const r = await call("PATCH", `/accounts/${encodeURIComponent(account.id)}/privacy`, { private: toPrivate });
     setBusy(false);
     setOpen(false);
-    if (!r.ok) return setError(errorMessage("privacy", r.status, r.code));
+    if (!r.ok) {
+      setSignedOut(r.status === 401);
+      return setError(errorMessage("privacy", r.status, r.code));
+    }
     router.refresh();
   }
 
@@ -33,6 +38,14 @@ export function PrivacyToggle({ account }: { account: Account }) {
       {error && (
         <p role="alert" className="text-sm text-critical">
           {error}
+          {signedOut && (
+            <>
+              {" "}
+              <a href="/signin" className="underline">
+                {SIGN_IN_AGAIN}
+              </a>
+            </>
+          )}
         </p>
       )}
       <ConfirmDialog
