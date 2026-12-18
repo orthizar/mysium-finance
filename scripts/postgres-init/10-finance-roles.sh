@@ -23,7 +23,8 @@ select current_database() as db \gset
 alter database :"db" owner to finance_owner;
 -- Safety net for the application role (docs/architecture.md, Row-level security): a transaction stuck
 -- idle (a hung handler, a lost client) is ended instead of holding a pooled connection and its locks,
--- and no single statement runs for ever. Jobs and requests keep their transactions short.
-alter role finance_app set idle_in_transaction_session_timeout = '300s';
+-- and no single statement runs for ever. Requests read their body before their transaction opens
+-- and jobs hold none while they work, so a transaction that idles for a minute is a bug, not a slow client.
+alter role finance_app set idle_in_transaction_session_timeout = '60s';
 alter role finance_app set statement_timeout = '120s';
 SQL

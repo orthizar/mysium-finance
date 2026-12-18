@@ -156,6 +156,6 @@ export function authMiddleware(sql: Sql, internalToken: string, issuer?: string)
     if (!r.userId || !r.householdId) return c.json({ error: "unauthorized" }, 401);
     c.set("userId", r.userId);
     c.set("householdId", r.householdId);
-    await inRequest(sql, c, next);
+    return inRequest(sql, c, next);
   };
 }

@@ -3,9 +3,10 @@ import { Hono } from "hono";
 import { ingest } from "../ingest";
 import { rawHeaders } from "../raw";
 import { categoriesOf, ctxOf, dbOf, txOf, visible, visibleIncomeIds } from "../scope";
+import { MAX_UPLOAD } from "../request";
 import { pathOf } from "../store";
 
-export const MAX_UPLOAD = 200 * 1024 * 1024;
+export { MAX_UPLOAD };
 
 import type { Env } from "../identity";
 const { and, asc, desc, eq, ilike, notInArray, or, sql: q } = orm;

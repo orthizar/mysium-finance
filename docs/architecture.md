@@ -275,7 +275,7 @@ Postgres superuser (`POSTGRES_USER`) is for administration only.
    create role finance_owner login nosuperuser nobypassrls nocreatedb nocreaterole password :'owner_pw';
    create role finance_app   login nosuperuser nobypassrls nocreatedb nocreaterole password :'app_pw';
    alter database finance owner to finance_owner;                 -- your database name
-   alter role finance_app set idle_in_transaction_session_timeout = '300s';
+   alter role finance_app set idle_in_transaction_session_timeout = '60s';
    alter role finance_app set statement_timeout = '120s';
    SQL
    ```
@@ -302,10 +302,16 @@ What fails closed at each wrong step (the process exits, nothing is half-applied
 | The worker starts before the backend has migrated | it logs `[worker] waiting for the backend to migrate the database: refusing to start: no row-level security policy applies ...` every 3 s and retries; after two minutes it exits with that same line and `restart: unless-stopped` starts it again. |
 | `DATABASE_MIGRATE_URL` unset | the backend migrates with `DATABASE_URL` (`finance_app`), which has no DDL rights: `permission denied` as above. Set it. |
 
-**Timeouts on `finance_app`** (set per role by the init script and by step 3): `idle_in_transaction_session_timeout = 300s` ends a
-transaction that sits idle, so a hung handler or a lost client cannot hold a pooled connection and its locks for ever (five
-minutes, not less, because a 200 MB upload is read while the request's transaction is open and idle; the worker's transactions
-are milliseconds); `statement_timeout = 120s` stops a runaway query. Neither affects `finance_owner` (migrations).
+**Request bodies are read before the transaction opens.** `inRequest` buffers the whole body (multipart, ZIP, files, JSON) with a size limit
+(200 MB for `POST /v1/files`, 1 MB for every other request; over the limit is `413` with no database connection used) and only then opens
+`withCtx`; handlers read the buffered body with `c.req.parseBody()` / `c.req.json()`. A client that uploads slowly or stalls mid-body
+therefore holds its own socket and nothing in the pool, so a few slow uploads cannot starve the backend. (The 401 check and the identity
+resolution come first; resolution is one short statement.)
+
+**Timeouts on `finance_app`** (set per role by the init script and by step 3): `idle_in_transaction_session_timeout = 60s` ends a
+transaction that sits idle, so a hung handler or a lost client cannot hold a pooled connection and its locks for ever; nothing legitimate
+idles that long, since bodies are read before a transaction opens and jobs hold none while they work. `statement_timeout = 120s` stops a
+runaway query. Neither affects `finance_owner` (migrations).
 
 **Fail closed.** Backend and worker refuse to start when the role behind `DATABASE_URL` is a
 superuser or has `BYPASSRLS` (one line naming the role), and when no policy applies to it (the roles

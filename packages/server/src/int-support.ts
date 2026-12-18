@@ -157,7 +157,7 @@ export const ownerMiddleware = (sql: Sql, header = "x-owner"): MiddlewareHandler
   const r = await asOwner(sql, c.req.header(header) ?? "");
   c.set("userId", r.userId);
   c.set("householdId", r.householdId);
-  await inRequest(appOf(sql), c, next);
+  return inRequest(appOf(sql), c, next);
 };
 
 /** Store bytes and register them as an owner's file. Returns the file id. */
