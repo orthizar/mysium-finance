@@ -21,6 +21,12 @@ create role finance_owner login nosuperuser nobypassrls nocreatedb nocreaterole 
 create role finance_app login nosuperuser nobypassrls nocreatedb nocreaterole password :'app_pw';
 select current_database() as db \gset
 alter database :"db" owner to finance_owner;
+-- Hardening: the application role gets no temporary tables, no objects in the schema and no large objects.
+-- Done here, as the superuser: migration 009 runs as finance_owner, who cannot revoke on a schema or
+-- a catalog function it does not own. (Postgres 15+ already withholds CREATE on schema public from PUBLIC.)
+revoke temporary on database :"db" from public;
+revoke create on schema public from public;
+revoke execute on function lo_creat(integer), lo_create(oid), lo_import(text), lo_import(text, oid) from public;
 -- Safety net for the application role (docs/architecture.md, Row-level security): a transaction stuck
 -- idle (a hung handler, a lost client) is ended instead of holding a pooled connection and its locks,
 -- and no single statement runs for ever. Requests read their body before their transaction opens

@@ -31,7 +31,7 @@ test("the application connection never takes the migration credentials, whatever
     process.env.DATABASE_MIGRATE_PASSWORD_FILE = ownerFile;
     const app = open(); // what the backend and the worker open at run time
     expect({ user: app.options.user, pass: app.options.pass }).toEqual({ user: "finance_app", pass: "app-secret" });
-    // The migration connection is a separate call with its own URL and file, and only the backend makes it.
+    // The migration connection is a separate call with its own URL and file, and only the migrate service makes it.
     const migrate = open(process.env.DATABASE_MIGRATE_URL, process.env.DATABASE_MIGRATE_PASSWORD_FILE);
     expect({ user: migrate.options.user, pass: migrate.options.pass }).toEqual({ user: "finance", pass: "superuser-secret" });
   } finally {
@@ -42,10 +42,8 @@ test("the application connection never takes the migration credentials, whatever
   }
 });
 
-test("only the backend's startup reads DATABASE_MIGRATE_*; the worker never does", () => {
+test("nothing but migrate-cli.ts reads DATABASE_MIGRATE_*", () => {
   const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
-  expect(src("./worker.ts")).not.toMatch(/MIGRATE/);
-  expect(src("./database.ts").match(/DATABASE_MIGRATE/g)!.length).toBeGreaterThan(0);
-  const worker = src("./database.ts").slice(src("./database.ts").indexOf("export async function openWorkerDatabase"));
-  expect(worker).not.toMatch(/MIGRATE|migrate\(/);
+  for (const f of ["./backend.ts", "./worker.ts", "./database.ts"]) expect({ f, reads: /DATABASE_MIGRATE/.test(src(f).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "")) }).toEqual({ f, reads: false });
+  expect(src("./migrate-cli.ts")).toMatch(/DATABASE_MIGRATE_URL/);
 });

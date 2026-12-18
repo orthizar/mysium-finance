@@ -42,3 +42,11 @@ test("compose: a one-shot migrate service is the only holder of the owner secret
     expect(dep.migrate).toEqual({ condition: "service_completed_successfully" });
   }
 });
+
+test("the init script applies exactly the hardening the integration harness tests against", async () => {
+  const { HARDENING } = await import("./int-support");
+  const script = read("../../../scripts/postgres-init/10-finance-roles.sh").replace(/\s+/g, " ");
+  for (const stmt of HARDENING("@DB@").split(";").map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean)) {
+    expect(script).toContain(stmt.replace("@DB@", ':"db"'));
+  }
+});

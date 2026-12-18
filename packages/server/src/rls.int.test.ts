@@ -206,6 +206,35 @@ async function violations(db: Db, A: Household, B: Household): Promise<string[]>
   // The worker flag with no household sees nothing.
   const noHousehold = await rawCtx(app, { "app.worker": "on" }, async (tx) => (await tx`select (select count(*)::int from files) + (select count(*)::int from transactions) as n`)[0]!.n as number);
   if (noHousehold !== 0) out.push(`worker flag with no household sees rows: ${noHousehold}`);
+  // The worker policy REQUIRES app.worker = 'on': a household with no user and no worker flag is not the worker, so it sees that
+  // household's shared rows only, never a private one.
+  for (const t of NAMES) {
+    const kind = TABLES[t]!;
+    const want = (
+      await (kind === "private"
+        ? sql`select count(*)::int n from ${sql(t)} where household_id = ${A.h} and private_to is null`
+        : kind === "personal"
+          ? sql`select count(*)::int n from ${sql(t)} where household_id = ${A.h} and user_id is null`
+          : kind === "categories"
+            ? sql`select count(*)::int n from ${sql(t)} where household_id = ${A.h} or household_id is null`
+            : sql`select count(*)::int n from ${sql(t)} where household_id = ${A.h}`)
+    )[0]!.n as number;
+    const got = await rawCtx(app, { "app.household_id": A.h }, async (tx) => (await tx`select count(*)::int n from ${tx(t)}`)[0]!.n as number);
+    if (got !== want) out.push(`${t} household-only context (no user, no worker flag): got ${got}, want ${want}`);
+    if (kind === "private" || kind === "personal") {
+      const col = kind === "private" ? "private_to" : "user_id";
+      const priv = await rawCtx(app, { "app.household_id": A.h }, async (tx) => (await tx`select count(*)::int n from ${tx(t)} where ${tx(col)} is not null`)[0]!.n as number);
+      if (priv !== 0) out.push(`${t} household-only context sees ${priv} private rows`);
+    }
+  }
+  // Execute privileges: the helpers behind sign-in are not callable by finance_app or PUBLIC; only the two entry points are.
+  const fns = await sql`
+    select p.proname, has_function_privilege('finance_app', p.oid, 'execute') app, has_function_privilege('public', p.oid, 'execute') pub
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'`;
+  const callable = new Set(["resolve_identity", "find_ingest_token", "app_household", "app_user"]);
+  for (const f of fns) if ((f.app || f.pub) && !callable.has(f.proname as string)) out.push(`function ${f.proname} is executable by ${f.pub ? "PUBLIC" : "finance_app"}`);
+  for (const n of callable) if (!fns.some((f) => f.proname === n && f.app)) out.push(`function ${n} is not executable by finance_app`);
+  for (const n of ["resolve_identity", "find_ingest_token"]) if (fns.some((f) => f.proname === n && f.pub)) out.push(`function ${n} is executable by PUBLIC`);
   return out;
 }
 
@@ -238,6 +267,8 @@ integration("row-level security (finance_app, no application filters)", (db) => 
       ["no household policy on transactions", (s) => s`drop policy household on transactions`, /^transactions /],
       ["household policy without the private half on files", (s) => s`alter policy household on files using (household_id = app_household()) with check (household_id = app_household())`, /^files/],
       ["worker policy without the household condition on accounts", (s) => s`alter policy worker on accounts using (app_user() is null and current_setting('app.worker', true) = 'on') with check (app_user() is null and current_setting('app.worker', true) = 'on')`, /^accounts/],
+      ["the worker policy without the app.worker check on files", (s) => s`alter policy worker on files using (household_id = app_household() and app_user() is null) with check (household_id = app_household() and app_user() is null)`, /^files household-only/],
+      ["a sign-in helper executable by PUBLIC", (s) => s`grant execute on function finance_new_household(uuid, text) to public`, /^function finance_new_household is executable by PUBLIC/],
       ["RLS disabled on goals", (s) => s`alter table goals disable row level security`, /^goals/],
       ["a policy for everybody on ingest_tokens", (s) => s`create policy leak on ingest_tokens for all to finance_app using (true) with check (true)`, /^ingest_tokens/],
       ["the preset writable", (s) => s`create policy leak on categories for all to finance_app using (household_id is null) with check (household_id is null)`, /^categories/],
@@ -385,6 +416,19 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     expect(await code(app`truncate files`)).toBe("42501");
     expect(await code(app`create function leak() returns int language sql as 'select 1'`)).toBe("42501");
     expect(await code(app`set role finance_owner`)).toBe("42501");
+    // Temporary tables, objects in the schema, large objects and privileged role attributes are all out of reach.
+    expect(await code(app`create temp table leak (x int)`)).toBe("42501");
+    expect(await code(app`create schema leak`)).toBe("42501");
+    expect(await code(app`select lo_creat(-1)`)).toBe("42501");
+    expect(await code(app`alter role finance_app superuser`)).toBe("42501");
+    expect(await code(app`alter role finance_app bypassrls`)).toBe("42501");
+    expect(await code(app`alter role finance_app createrole`)).toBe("42501");
+    expect(await code(app`create role leak`)).toBe("42501");
+    expect(await code(app`create extension pgcrypto`)).toBe("42501");
+    const [priv] = await app`select has_database_privilege(current_user, current_database(), 'temporary') temp, has_database_privilege(current_user, current_database(), 'create') db_create, has_schema_privilege(current_user, 'public', 'create') schema_create`;
+    expect({ ...priv }).toEqual({ temp: false, db_create: false, schema_create: false });
+    // It CAN override its own session defaults (statement_timeout and friends): those are an operational safety net, not a boundary.
+    expect(await code(app`alter role finance_app set statement_timeout = '120s'`)).toBe("ok");
     expect(await code(app`select count(*) from schema_migrations`)).toBe("ok"); // read-only: the startup check
     expect(await code(app`insert into schema_migrations (name) values ('x')`)).toBe("42501");
     expect(await code(app`delete from schema_migrations`)).toBe("42501");

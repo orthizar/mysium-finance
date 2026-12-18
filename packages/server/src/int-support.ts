@@ -90,6 +90,12 @@ export const urlAs = (base: string, role: keyof typeof PASSWORDS) => {
   return u.toString();
 };
 
+/** What the init script revokes: no temp tables for the application, no objects in the schema for PUBLIC, no large objects. */
+export const HARDENING = (db: string) => `
+  revoke temporary on database ${db} from public;
+  revoke create on schema public from public;
+  revoke execute on function lo_creat(integer), lo_create(oid), lo_import(text), lo_import(text, oid) from public;`;
+
 /** A new database owned by finance_owner on the server DATABASE_URL points to: migrated by finance_owner and seeded unless `migrate: false`. */
 export async function freshDb(opts: { migrate?: boolean } = {}): Promise<Db> {
   const admin = connect(DATABASE_URL);
@@ -102,6 +108,8 @@ export async function freshDb(opts: { migrate?: boolean } = {}): Promise<Db> {
   const appUrl = urlAs(url, "finance_app");
   const ownerUrl = urlAs(url, "finance_owner");
   const sql = connect(url);
+  // The hardening scripts/postgres-init/10-finance-roles.sh applies (a test checks they match).
+  await sql.unsafe(HARDENING(name));
   const owner = connect(ownerUrl);
   const app = connect(appUrl);
   appPools.set(sql, app);
