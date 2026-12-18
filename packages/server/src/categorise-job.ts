@@ -47,7 +47,9 @@ export async function categoriseHousehold(sql: Sql, householdId: string) {
     .from(rulesTable)
     .where(householdOf(rulesTable, householdId))
     .orderBy(desc(q`length(${rulesTable.pattern})`))) as Rule[];
-  const accountNumbers = (await d.select({ number: accounts.number }).from(accounts).where(householdOf(accounts, householdId))).map((r) => String(r.number));
+  const acctRows = await d.select({ number: accounts.number, privateTo: accounts.privateTo }).from(accounts).where(householdOf(accounts, householdId));
+  const accountNumbers = acctRows.map((r) => String(r.number));
+  const sharedAccountNumbers = acctRows.filter((r) => r.privateTo === null).map((r) => String(r.number));
   const setting = async (key: string) => (await d.select({ value: settings.value }).from(settings).where(and(householdOf(settings, householdId), isNull(settings.userId), eq(settings.key, key))))[0];
   const s = await setting("own_names");
   const ownNames = ((s?.value as string[] | undefined) ?? (process.env.FINANCE_OWN_NAMES ?? "").split(",")).map((n) => n.trim().normalize("NFC").toUpperCase()).filter(Boolean);
@@ -61,7 +63,9 @@ export async function categoriseHousehold(sql: Sql, householdId: string) {
     };
     return t;
   });
-  const salary = salarySources(txns.filter((t) => !/TWINT/i.test(t.text)));
+  // A shared booking is labelled from shared data only (shared accounts, shared payroll); a private booking may use the whole household.
+  const salaryAll = salarySources(txns.filter((t) => !/TWINT/i.test(t.text)));
+  const salaryShared = salarySources(txns.filter((t) => t.shared && !/TWINT/i.test(t.text)));
 
   const labels = new Map<string, { category: string; source: string; confidence: number }>();
   const clf = new Classifier();
@@ -75,8 +79,8 @@ export async function categoriseHousehold(sql: Sql, householdId: string) {
       if (t.shared) clf.train(t, t.current);
       continue;
     }
-    let l = ruleLabel(t, rules, ownNames, accountNumbers);
-    if (!l && t.amount > 0 && salary.has(merchantKey(t.counterparty))) l = { category: "income.salary", source: "seed", confidence: 0.9 };
+    let l = ruleLabel(t, rules, ownNames, t.shared ? sharedAccountNumbers : accountNumbers);
+    if (!l && t.amount > 0 && (t.shared ? salaryShared : salaryAll).has(merchantKey(t.counterparty))) l = { category: "income.salary", source: "seed", confidence: 0.9 };
     if (l) {
       labels.set(t.id, l);
       if (l.source !== "transfer" && t.shared) (i % 5 === 0 ? holdout.push({ t, category: l.category }) : clf.train(t, l.category));

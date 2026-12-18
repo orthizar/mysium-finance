@@ -2,7 +2,8 @@ import { db, extractDocument, orm, parse as parseDoc, parseCamt053, PARSER_VERSI
 const { and, eq, isNull } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
-import { accountRegistered, coverageOf, foreignAccount, labelChecks, storeStatement } from "./statements";
+import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
+import { visibleTo } from "./scope";
 import { pathOf } from "./store";
 
 const { files, fees, holdings, parses, statements, trades, transactions } = schema;
@@ -61,8 +62,10 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
   await db(sql).transaction(async (tx) => {
     const hid = file.householdId;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
-    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
+    // Rows in an account that is now private to somebody else stay as they are.
+    const kept = await foreignAccountIds(tx, file);
+    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
+    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
     await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
     await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
     await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
@@ -116,7 +119,7 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
       // Only reconciled documents write fees; the key is the document's, not the file's, so the same document twice adds its fees once.
       for (const f of feeRows(r)) {
         // A row stored without a depot (006 backfill, or an older parse) is the same fee: drop it, or /fees counts it twice.
-        if (f.account) await tx.delete(fees).where(and(eq(fees.householdId, hid), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account)));
+        if (f.account) await tx.delete(fees).where(and(visibleTo(fees, hid, viewerOf(file)), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account)));
         await tx
           .insert(fees)
           .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
@@ -174,8 +177,9 @@ async function parseCamtFile(sql: Sql, file: FileRow) {
   await db(sql).transaction(async (tx) => {
     const hid = file.householdId;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
-    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
+    const kept = await foreignAccountIds(tx, file);
+    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
+    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
     const perStmt: Check[][] = [];
     for (const s of stmts) {
       // A statement that fails its own balances, or whose period is already booked, creates no bookings.

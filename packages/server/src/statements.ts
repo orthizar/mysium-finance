@@ -1,6 +1,6 @@
 import { visibleTo } from "./scope";
 import { check, counterparty, normaliseAccount, orm, schema, type Check, type ParsedStatement, type Tx } from "@finance/core";
-const { and, eq, isNull, ne, sql } = orm;
+const { and, eq, isNull, isNotNull, ne, notInArray, sql } = orm;
 
 const { accounts, files, statements, transactions } = schema;
 
@@ -91,6 +91,18 @@ export async function foreignAccount(tx: Tx, file: { householdId: string; upload
   return !!a?.privateTo && a.privateTo !== file.uploadedBy;
 }
 
+/**
+ * Accounts private to somebody other than the file's uploader. A parse leaves the file's existing
+ * statements and bookings in these accounts exactly as they are (it may not write there any more).
+ */
+export async function foreignAccountIds(tx: Tx, file: { householdId: string; uploadedBy: string | null }): Promise<string[]> {
+  const rows = await tx.select({ id: accounts.id, privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, file.householdId), isNotNull(accounts.privateTo)));
+  return rows.filter((a) => a.privateTo !== file.uploadedBy).map((a) => a.id);
+}
+
+/** `col not in ids`, or nothing to filter when there are none. */
+export const outside = (col: Parameters<typeof notInArray>[0], ids: string[]) => (ids.length ? notInArray(col, ids) : undefined);
+
 /** Insert a statement with its bookings; shared by the PDF, XML and CSV parsers. The account is stored without whitespace, upper case. */
 export async function storeStatement(tx: Tx, file: { id: string; householdId: string; privateTo: string | null; uploadedBy: string | null }, r: ParsedStatement) {
   const { householdId } = file;
@@ -103,8 +115,10 @@ export async function storeStatement(tx: Tx, file: { id: string; householdId: st
     .values({ householdId, kind: r.kind, number: account, privateTo: file.privateTo })
     .onConflictDoUpdate({ target: [accounts.householdId, accounts.number], set: { kind: r.kind } })
     .returning({ id: accounts.id, privateTo: accounts.privateTo });
-  // The rows carry the account's privacy, else the file's. A file that feeds its uploader's private account becomes private to them.
-  const privateTo = acct!.privateTo ?? file.privateTo;
+  // Rows of an account carry THAT account's privacy (null for a shared account), on every parse: never the
+  // file's, which can change between a first parse and a reparse. A file that feeds its uploader's private
+  // account becomes private to them. (Evidence rows without an account take the file's privacy, see parse-job.)
+  const privateTo = acct!.privateTo;
   if (acct!.privateTo && !file.privateTo) await tx.update(files).set({ privateTo: acct!.privateTo }).where(and(eq(files.id, fileId), eq(files.householdId, householdId), isNull(files.privateTo)));
   await tx.insert(statements).values({
     householdId,

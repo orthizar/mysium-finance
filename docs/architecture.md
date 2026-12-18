@@ -222,9 +222,18 @@ shared bookings only. Privacy hides contents, not existence, from housemates: up
 already exist in the household answers `{ name, duplicate: true }` whether the existing file is
 shared or private to someone else, and never names it.
 
-Known limit: a payback income can be linked once. If anna links a shared income to her private
-expense, bea's later attempt to link that income to a shared expense is accepted but is a silent
-no-op, because the link is unique on the income and hidden from her. The worker acts for a household,
+Rows of an account take `private_to` from that account on every parse; only evidence rows with no
+account (trades, holdings, fees) take it from the file. A parse that is refused for an account
+private to somebody else leaves that file's existing statements and bookings there untouched. A
+shared booking is labelled from shared data only (shared account numbers, shared payroll).
+
+Known limits (accepted): privacy hides contents, not existence.
+- The generic "already registered in your household" check reveals that a private account number exists.
+- A payback income can be linked once: if anna links a shared income to her private expense, bea's
+  later attempt to link it to a shared expense is accepted but is a silent no-op.
+- Any member's private upload can claim an IBAN first.
+- Evidence rows share household-wide unique keys: an identical trade, fee or holding recorded
+  privately by one member makes another member's identical shared row a silent no-op. The worker acts for a household,
 not a person, so parsing and categorising see private rows of that one household
 (`householdOf`); a categorise job's payload is `{ householdId }`, and a job an older backend queued
 with `{ owner }` is resolved once through `households.legacy_owner`. Row-level security and the
