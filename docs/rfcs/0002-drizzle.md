@@ -9,7 +9,7 @@
 Adopt Drizzle ORM on the existing postgres.js driver. The schema, including RLS policies, lives
 in TypeScript in `packages/core/src/db/schema.ts`. Money columns use `bigint({ mode: 'bigint' })`.
 Migrations stay append-only `NNN_name.sql` files run by today's runner under its advisory lock:
-`drizzle-kit generate` writes the SQL, a script renames it to the next number. 001–004 are the
+`drizzle-kit generate` writes the SQL, a script renames it to the next number. 001–006 (everything that existed when step 1 landed) are the
 baseline and are never regenerated.
 
 ## Motivation
@@ -109,7 +109,7 @@ migration, run `drizzle-kit generate --name <name>` against it, move the new `mi
 and any journal are not. Drizzle's own migrator is not used; `migrate()` and its
 `schema_migrations` table and lock stay.
 
-**Baseline.** `schema.ts` is first written to match 001–004 exactly. `db:generate --baseline`
+**Baseline.** `schema.ts` is first written to match 001–006 exactly. `db:generate --baseline`
 produces the initial snapshot and discards its SQL. A CI job, run only when `packages/core/src/
 db/**` changes (including the drizzle schema and `db/schema.snapshot.json`), applies all migrations to a fresh Postgres service and runs `drizzle-kit check`
 plus a `pull`-and-diff against `schema.ts`; any drift fails. Policies, functions and roles that
@@ -135,7 +135,7 @@ No new network access; drizzle-kit runs only in development and CI.
 
 ## Migration/rollout
 
-1. Add Drizzle, `schema.ts` mirroring 001–004, baseline snapshot, CI drift job.
+1. Add Drizzle, `schema.ts` mirroring 001–006, baseline snapshot, CI drift job.
 2. Convert queries module by module (`ingest`, `parse-job`, `tokens`, `money`, `backend`),
    together with the 0001 column changes. Each step keeps the tests green.
 3. Remove the `owner` filters once all routes go through `withCtx`.

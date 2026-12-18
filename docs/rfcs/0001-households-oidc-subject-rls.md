@@ -25,7 +25,7 @@ transaction.
 
 ## Design
 
-### Tables (migration `005_households.sql`)
+### Tables (migration `007_households.sql`)
 
 ```sql
 create table users (
@@ -133,10 +133,10 @@ household; invitation links are out of scope for 0.3. The 0.3 UI shows one house
 
 ## Migration/rollout
 
-1. `005_households.sql`: create the new tables and nullable `household_id`/`private_to`. For
+1. `007_households.sql`: create the new tables and nullable `household_id`/`private_to`. For
    each distinct `owner` across all tables, insert an unclaimed user (`oidc_issuer` null,
    `username = owner`), a household and an admin membership; backfill `household_id`.
-2. `006_households_enforce.sql`: set `household_id not null`, swap unique keys, enable RLS and
+2. `008_households_enforce.sql`: set `household_id not null`, swap unique keys, enable RLS and
    policies, create `finance_app` grants. `owner` columns stay, unused, for one release.
 3. First sign-in after upgrade: a user whose `preferred_username` equals an unclaimed row and
    whose issuer equals `OIDC_ISSUER` claims it (binds `iss`/`sub`). Claiming happens once, only

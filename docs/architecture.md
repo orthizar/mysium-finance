@@ -106,6 +106,20 @@ endpoint (for example, a laptop) is offline, without blocking anything else.
 
 All amounts are integer Rappen (`bigint`). Floats never touch money.
 
+## Schema
+
+`packages/core/src/db/schema.ts` declares every table in Drizzle (v1) and mirrors migrations
+001-006 exactly, including constraint names, defaults, checks and indexes. Money columns are
+`bigint({ mode: "bigint" })`, so a float amount cannot be declared. `finance_app` is declared
+with `.existing()`: ops create the role, no migration does. Queries are not on Drizzle yet
+(RFC 0002 step 2); the schema is the typed reference and the migration generator.
+
+Migrations are still the append-only `NNN_name.sql` files run by `migrate()` under its advisory
+lock. `bun run db:generate <name>` diffs `schema.ts` against the single committed
+`db/schema.snapshot.json`, writes the next `NNN_name.sql` and replaces the snapshot. The
+`schema drift` CI job applies all migrations to a fresh Postgres and compares the result with
+what `schema.ts` produces; it runs only when `packages/core/src/db/**` changes.
+
 ## Integration tests (real Postgres)
 
 The unit tests use fakes for the database. `packages/server/src/*.int.test.ts` run the real

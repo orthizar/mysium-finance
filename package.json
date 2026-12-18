@@ -6,6 +6,7 @@
     "packages/*"
   ],
   "scripts": {
+    "db:generate": "cd packages/core && bun scripts/db-generate.ts",
     "test": "bun test packages",
     "typecheck": "cd packages/core && ./node_modules/.bin/tsc --noEmit -p . && cd ../server && ../core/node_modules/.bin/tsc --noEmit -p . && cd ../web && ./node_modules/.bin/tsc --noEmit"
   }

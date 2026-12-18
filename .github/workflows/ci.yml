@@ -123,3 +123,73 @@ jobs:
           persist-credentials: false
       - run: bun install --frozen-lockfile
       - run: cd packages/server && bun test src/*.int.test.ts
+
+  # ---- schema-drift (RFC 0002) ---------------------------------------------------------------
+  # Not a required check. Runs only when the database code changes (see "Detect" below) and
+  # fails when schema.ts, db/schema.snapshot.json and the SQL migrations disagree.
+  schema-drift:
+    name: schema drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    container: oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
+    services:
+      postgres:
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+        env:
+          POSTGRES_PASSWORD: drift-check-only
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:drift-check-only@postgres:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Detect database changes
+        id: db
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          cat > "$RUNNER_TEMP/db-changes.ts" <<'JS'
+            const { REPO, EVENT, PR_NUMBER, BEFORE, AFTER, GH_TOKEN } = process.env;
+            const api = async (path) => {
+              const r = await fetch(`https://api.github.com/repos/${REPO}/${path}`, {
+                headers: { authorization: `Bearer ${GH_TOKEN}`, accept: "application/vnd.github+json" },
+              });
+              if (!r.ok) throw new Error(`${path}: ${r.status}`);
+              return r.json();
+            };
+            const names = [];
+            if (EVENT === "pull_request") {
+              for (let page = 1; page <= 30; page++) {
+                const files = await api(`pulls/${PR_NUMBER}/files?per_page=100&page=${page}`);
+                for (const f of files) names.push(f.filename, f.previous_filename ?? f.filename);
+                if (files.length < 100) break;
+              }
+            } else if (!/^0+$/.test(BEFORE)) {
+              const c = await api(`compare/${BEFORE}...${AFTER}`);
+              for (const f of c.files ?? []) names.push(f.filename, f.previous_filename ?? f.filename);
+            } else {
+              names.push("packages/core/src/db/");
+            }
+            const relevant = names.some((n) => /^packages\/core\/(src\/db\/|drizzle\.config\.ts$|scripts\/db-generate\.ts$|package\.json$)/.test(n) || n === "bun.lock");
+            console.log(`${names.length} paths, relevant=${relevant}`);
+            await (await import("node:fs/promises")).appendFile(process.env.GITHUB_OUTPUT, `relevant=${relevant}\n`);
+          JS
+          bun "$RUNNER_TEMP/db-changes.ts" || echo "relevant=true" >> "$GITHUB_OUTPUT"
+      - if: steps.db.outputs.relevant == 'true'
+        run: bun install --frozen-lockfile
+      # snapshot vs schema.ts, and drizzle-kit's own consistency check of the snapshot
+      - if: steps.db.outputs.relevant == 'true'
+        run: cd packages/core && bun test src/db/schema.test.ts
+      # migrations applied to a fresh Postgres vs schema.ts (src/db/schema.db.test.ts)
+      - if: steps.db.outputs.relevant == 'true'
+        run: cd packages/core && bun test src/db/schema.db.test.ts
