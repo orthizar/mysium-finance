@@ -1,4 +1,5 @@
 import { counterparty, extractDocument, parse as parseDoc, PARSER_VERSION, type Extracted, type Sql } from "@finance/core";
+import { feeRows, tradeKey } from "./fee-key";
 import { pathOf } from "./store";
 
 /** Note on a parse of an OCR'd document that a parser read; it is never booked automatically. */
@@ -6,6 +7,11 @@ export const OCR_NOT_BOOKED = "read by OCR; bookings from scans are not created 
 
 async function readAndExtract(file: { sha256: string; mime: string }): Promise<Extracted> {
   return extractDocument(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()), file.mime);
+}
+
+/** Whether a parse may create an account, a statement and bookings. */
+export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: string }): boolean {
+  return r.reconciled && !r.proof && !!r.account;
 }
 
 /**
@@ -38,6 +44,7 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
     await tx`delete from transactions where file_id = ${fileId}`;
     await tx`delete from statements where file_id = ${fileId}`;
     await tx`delete from trades where file_id = ${fileId}`;
+    await tx`delete from fees where file_id = ${fileId}`;
     await tx`delete from holdings where file_id = ${fileId}`;
     if (!r) {
       await tx`insert into parses (file_id, parser, parser_version, status, pages, error)
@@ -62,10 +69,18 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
                values (${fileId}, ${file.kind}, ${PARSER_VERSION}, ${status}, ${tx.json(r.checks as never)}, ${tx.json(pdf.pages)},
                        ${tx.json({ kind: "evidence", doc: r.doc, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0 } as never)})`;
       for (const t of r.trades) {
-        const key = [t.kind, t.date, t.isin ?? "", t.units ?? "", t.total].join("|");
         await tx`insert into trades (owner, file_id, kind, trade_date, isin, name, units, price, gross, commission, tax, total, box, dedupe_key)
                  values (${file.owner}, ${fileId}, ${t.kind}, ${t.date}, ${t.isin ?? null}, ${t.name ?? null}, ${t.units ?? null}, ${t.price ?? null},
-                   ${t.gross}, ${t.commission}, ${t.tax}, ${t.total}, ${t.box ? tx.json(t.box as never) : null}, ${key})
+                   ${t.gross}, ${t.commission}, ${t.tax}, ${t.total}, ${t.box ? tx.json(t.box as never) : null}, ${tradeKey(t)})
+                 on conflict (owner, dedupe_key) do nothing`;
+      }
+      // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
+      // Only reconciled documents write fees; the key is the document's, not the file's, so the same document twice adds its fees once.
+      for (const f of feeRows(r)) {
+        // A row stored without a depot (006 backfill, or an older parse) is the same fee: drop it, or /fees counts it twice.
+        if (f.account) await tx`delete from fees where owner = ${file.owner} and dedupe_key = ${f.legacyKey} and account is null`;
+        await tx`insert into fees (owner, file_id, kind, fee_date, isin, account, amount, dedupe_key)
+                 values (${file.owner}, ${fileId}, ${f.kind}, ${f.date}, ${f.isin ?? null}, ${f.account ?? null}, ${f.amount}, ${f.dedupeKey})
                  on conflict (owner, dedupe_key) do nothing`;
       }
       for (const h of r.holdings) {
@@ -79,8 +94,9 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
     await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary)
              values (${fileId}, ${file.kind}, ${PARSER_VERSION}, ${status}, ${tx.json(r.checks as never)}, ${tx.json(pdf.pages)},
                      ${tx.json({ account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length })})`;
-    // A booking confirmation duplicates a statement row; it is kept as evidence only.
-    if (r.proof || !r.account) return;
+    // A booking confirmation duplicates a statement row; it is kept as evidence only. A
+    // document that does not reconcile creates no account, statement or booking: it waits in review.
+    if (!mayBook(r)) return;
     const [acct] = await tx`
       insert into accounts (owner, kind, number) values (${file.owner}, ${r.kind}, ${r.account})
       on conflict (owner, number) do update set kind = excluded.kind returning id`;

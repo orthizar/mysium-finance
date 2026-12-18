@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Extracted, ParsedDoc, Sql } from "@finance/core";
-import { OCR_NOT_BOOKED, parseFile } from "./parse-job";
+import { mayBook, OCR_NOT_BOOKED, parseFile } from "./parse-job";
 
 /** A stand-in for postgres.js that records each statement's SQL text and parameters. */
 function fakeSql(file: Record<string, unknown>) {
@@ -99,4 +99,18 @@ test("an unreadable or unextractable file fails the job and touches no rows", as
     // Only the file lookup ran: nothing was deleted or inserted, so an imported file keeps its data.
     expect(log.filter((q) => /^(delete|insert|update)/.test(q.text))).toHaveLength(0);
   }
+});
+
+test("only a reconciled statement with an account may create bookings", () => {
+  expect(mayBook({ reconciled: true, account: "CH00" })).toBe(true);
+});
+
+test("a document that does not reconcile creates nothing", () => {
+  expect(mayBook({ reconciled: false, account: "CH00" })).toBe(false);
+});
+
+test("a booking confirmation and a document without an account create nothing", () => {
+  expect(mayBook({ reconciled: true, account: "CH00", proof: true })).toBe(false);
+  expect(mayBook({ reconciled: true })).toBe(false);
+  expect(mayBook({ reconciled: true, account: "" })).toBe(false);
 });
