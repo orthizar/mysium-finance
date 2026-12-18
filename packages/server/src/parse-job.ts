@@ -1,6 +1,11 @@
 import { counterparty, extractWords, parse, PARSER_VERSION, type Sql } from "@finance/core";
 import { pathOf } from "./store";
 
+/** Whether a parse may create an account, a statement and bookings. */
+export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: string }): boolean {
+  return r.reconciled && !r.proof && !!r.account;
+}
+
 /** Parse one stored file and replace its statement and bookings. Idempotent. */
 export async function parseFile(sql: Sql, fileId: string) {
   const [file] = await sql`select id, owner, sha256, kind, mime from files where id = ${fileId}`;
@@ -44,8 +49,9 @@ export async function parseFile(sql: Sql, fileId: string) {
     await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary)
              values (${fileId}, ${file.kind}, ${PARSER_VERSION}, ${status}, ${tx.json(r.checks as never)}, ${tx.json(pdf.pages)},
                      ${tx.json({ account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length })})`;
-    // A booking confirmation duplicates a statement row; it is kept as evidence only.
-    if (r.proof || !r.account) return;
+    // A booking confirmation duplicates a statement row; it is kept as evidence only. A
+    // document that does not reconcile creates no account, statement or booking: it waits in review.
+    if (!mayBook(r)) return;
     const [acct] = await tx`
       insert into accounts (owner, kind, number) values (${file.owner}, ${r.kind}, ${r.account})
       on conflict (owner, number) do update set kind = excluded.kind returning id`;
