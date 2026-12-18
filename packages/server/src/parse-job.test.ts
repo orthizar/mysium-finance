@@ -92,9 +92,11 @@ test("a parser that throws on a text PDF still fails the job", async () => {
   await expect(parseFile(sql, "f1", async () => ({ pdf: words, ocr: false }), () => { throw new Error("boom"); })).rejects.toThrow("boom");
 });
 
-test("an extractor that throws ends as a review parse with nothing booked", async () => {
-  const { sql, log } = fakeSql({ id: "f1", owner: "o1", sha256: "00", kind: "rep", mime: "image/jpeg" });
-  await parseFile(sql, "f1", async () => { throw new Error("file missing"); }, () => statement);
-  expect(inserts(log, "parses")).toHaveLength(1);
-  for (const table of ["accounts", "statements", "transactions", "trades", "holdings"]) expect(inserts(log, table)).toHaveLength(0);
+test("an unreadable or unextractable file fails the job and touches no rows", async () => {
+  for (const mime of ["application/pdf", "image/jpeg"]) {
+    const { sql, log } = fakeSql({ id: "f1", owner: "o1", sha256: "00", kind: "rep", mime });
+    await expect(parseFile(sql, "f1", async () => { throw new Error("ENOENT"); }, () => statement)).rejects.toThrow("ENOENT");
+    // Only the file lookup ran: nothing was deleted or inserted, so an imported file keeps its data.
+    expect(log.filter((q) => /^(delete|insert|update)/.test(q.text))).toHaveLength(0);
+  }
 });

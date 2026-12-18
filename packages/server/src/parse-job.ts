@@ -16,13 +16,10 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
   const [file] = await sql`select id, owner, sha256, kind, mime from files where id = ${fileId}`;
   if (!file) return;
   // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed.
-  // Any failure here (unreadable file, OCR crash or timeout) still ends as a 'review' parse with a note.
-  let ex: Extracted;
-  try {
-    ex = await extract(file as unknown as { sha256: string; mime: string });
-  } catch (e) {
-    ex = { pdf: { pages: [], words: [] }, ocr: false, note: `could not read the document: ${(e as Error).message}`.slice(0, 300) };
-  }
+  // extractDocument turns OCR failures (crash, timeout, limits) into a note, which ends as a
+  // 'review' parse. A file that cannot be read, or text extraction that throws, is NOT swallowed:
+  // the job fails and is retried, and the file's existing statements and bookings are kept.
+  const ex: Extracted = await extract(file as unknown as { sha256: string; mime: string });
   const { pdf, ocr } = ex;
   let note = ex.note;
   let r: ReturnType<typeof parseDoc>;
