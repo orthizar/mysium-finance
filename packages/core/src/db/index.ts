@@ -1,7 +1,14 @@
+import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { readdir } from "node:fs/promises";
 
 export type Sql = postgres.Sql;
+
+/** The typed query builder over the same pool as `Sql` (RFC 0002). Raw `Sql` keeps working beside it. */
+export type Db = PostgresJsDatabase;
+export const db = (sql: Sql): Db => drizzle({ client: sql });
+/** What a `Db` transaction callback receives. */
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 export function connect(url = process.env.DATABASE_URL): Sql {
   if (!url) throw new Error("DATABASE_URL is not set");
