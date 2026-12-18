@@ -1,14 +1,15 @@
 import type { CsvMapping, ParsedDoc, Sql } from "@finance/core";
 import { expect, test } from "bun:test";
 import { Hono } from "hono";
-import { authMiddleware, resolveIdentity, type Env, type Identity } from "./identity";
-import { ingest } from "./ingest";
-import { addFile, asOwner, freshDb, integration } from "./int-support";
-import { parseFile } from "./parse-job";
+import { type Env, type Identity } from "./identity";
+
+import { addFile, asOwner, freshDb, integration, authMiddleware, resolveIdentity, ingest, parseFile, sqlDeps, appOf } from "./int-support";
+import { inRequest } from "./request";
+
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes } from "./routes/files";
 import { money } from "./routes/money";
-import { hashToken, sqlDeps, tokenRoutes } from "./routes/tokens";
+import { hashToken, tokenRoutes } from "./routes/tokens";
 
 /** A top-level database test: skipped without DATABASE_URL, a failure under REQUIRE_DATABASE (the suite itself creates its own databases). */
 const dbTest = (name: string, fn: () => Promise<void>) => integration(name, () => void test(name, fn, 30_000));
@@ -259,11 +260,11 @@ integration("household_id on every insert path", (db) => {
     const { sql } = db();
     const me = await resolveIdentity(sql, who("s-dual", "dual"), ISS);
     const app = new Hono<Env>();
-    app.use("*", async (c, next) => (c.set("userId", me.userId), c.set("householdId", me.householdId), next()));
-    app.route("/v1", fileRoutes(sql));
-    app.route("/v1", tokenRoutes(sql));
-    app.route("/v1", money(sql));
-    app.route("/v1", csvRoutes(sql));
+    app.use("*", async (c, next) => (c.set("userId", me.userId), c.set("householdId", me.householdId), inRequest(appOf(sql), c, next)));
+    app.route("/v1", fileRoutes());
+    app.route("/v1", tokenRoutes());
+    app.route("/v1", money());
+    app.route("/v1", csvRoutes());
     const req = async (method: string, path: string, body?: unknown) => {
       const res = await app.request(`/v1${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
       return { status: res.status, json: (await res.json().catch(() => null)) as any };

@@ -1,8 +1,8 @@
-import { CATEGORIES, Classifier, counterparty, db, merchantKey, orm, ruleLabel, salarySources, schema, UNCATEGORISED, type Rule, type Sql, type TxnIn } from "@finance/core";
+import { CATEGORIES, Classifier, counterparty, db, merchantKey, orm, ruleLabel, salarySources, schema, UNCATEGORISED, type Rule, type Runner, type Scoped, type Sql, type TxnIn } from "@finance/core";
 import { householdOf } from "./scope";
 
 const { and, desc, eq, isNull, sql: q } = orm;
-const { accounts, categories, households, rules: rulesTable, settings, transactions } = schema;
+const { accounts, categories, rules: rulesTable, settings, transactions } = schema;
 
 export const DEFAULT_THRESHOLD = 0.8;
 
@@ -26,7 +26,7 @@ export async function seedCategories(sql: Sql) {
  * Anything below the threshold stays uncategorised for the review inbox (and,
  * once inference is wired, the LLM).
  */
-export async function categoriseHousehold(sql: Sql, householdId: string) {
+export async function categoriseHousehold(sql: Scoped, householdId: string) {
   const d = db(sql);
   const rows = await d
     .select({
@@ -124,21 +124,19 @@ export interface CategorisePayload {
 }
 
 /**
- * The household a categorise job is for. A job queued before migration 008 carries the old
- * `owner` string, which the household keeps as `legacy_owner`: resolved once here, then the job
- * runs like any other. Neither a household id nor a known owner is a failed job, never a guess.
+ * The household a categorise job is for: the job's own `household_id` column, which migrations 007,
+ * 008 and 009 backfill from the payload (`owner` of an older backend, resolved through the household's
+ * `legacy_owner`), else the payload's `householdId`. Neither is a failed job, never a guess. The
+ * worker runs the job in this household's context, so no lookup by name happens at run time.
  */
-export async function householdOfJob(sql: Sql, p: CategorisePayload): Promise<string> {
-  if (p.householdId) return p.householdId;
-  if (p.owner) {
-    const [h] = await db(sql).select({ id: households.id }).from(households).where(eq(households.legacyOwner, p.owner));
-    if (h) return h.id;
-  }
-  throw new Error("categorise job names no known household");
+export function householdOfJob(job: { householdId: string | null; payload: CategorisePayload }): string {
+  const id = job.householdId ?? job.payload.householdId;
+  if (!id) throw new Error("categorise job names no known household");
+  return id;
 }
 
 /** Queue a categorise for a household unless one is already waiting: it covers every file parsed before it runs. */
-export async function enqueueCategorise(sql: Sql, householdId: string) {
+export async function enqueueCategorise(sql: Runner, householdId: string) {
   await sql`insert into jobs (kind, payload, household_id) select 'categorise', ${sql.json({ householdId })}, ${householdId}::uuid
             where not exists (select 1 from jobs where kind = 'categorise' and status = 'queued' and payload->>'householdId' = ${householdId})`;
 }

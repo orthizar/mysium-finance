@@ -1,8 +1,8 @@
-import { bigintsToStrings, db, jobs, orm, PARSER_VERSION, schema, type Sql } from "@finance/core";
+import { bigintsToStrings, jobs, orm, PARSER_VERSION, schema } from "@finance/core";
 import { Hono } from "hono";
 import { ingest } from "../ingest";
 import { rawHeaders } from "../raw";
-import { categoriesOf, ctxOf, visible } from "../scope";
+import { categoriesOf, ctxOf, dbOf, txOf, visible } from "../scope";
 import { pathOf } from "../store";
 
 export const MAX_UPLOAD = 200 * 1024 * 1024;
@@ -16,7 +16,7 @@ const asDate = (d: string | null) => (d === null ? null : new Date(d));
 const month = (col: typeof transactions.bookingDate) => q<string>`to_char(date_trunc('month', ${col}), 'YYYY-MM')`;
 
 /** Files (upload, list, detail, raw, reparse), the transaction list and the monthly summary. Mounted under /v1, household and user already set. */
-export function fileRoutes(sql: Sql) {
+export function fileRoutes() {
   const app = new Hono<Env>();
 
   app.post("/files", async (c) => {
@@ -25,12 +25,12 @@ export function fileRoutes(sql: Sql) {
     if (!uploads.length) return c.json({ error: "no file" }, 400);
     if (uploads.reduce((a, f) => a + f.size, 0) > MAX_UPLOAD) return c.json({ error: "too large" }, 413);
     const results = [];
-    for (const f of uploads) results.push(...(await ingest(sql, ctxOf(c), f.name, new Uint8Array(await f.arrayBuffer()))));
+    for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), f.name, new Uint8Array(await f.arrayBuffer()))));
     return c.json({ results });
   });
 
   app.get("/files", async (c) => {
-    const rows = await db(sql)
+    const rows = await dbOf(c)
       .select({
         id: files.id,
         name: files.name,
@@ -51,7 +51,7 @@ export function fileRoutes(sql: Sql) {
   });
 
   app.get("/files/:id", async (c) => {
-    const d = db(sql);
+    const d = dbOf(c);
     const ctx = ctxOf(c);
     const [file] = await d
       .select({ id: files.id, name: files.name, kind: files.kind, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt })
@@ -83,7 +83,7 @@ export function fileRoutes(sql: Sql) {
   });
 
   app.get("/files/:id/raw", async (c) => {
-    const [file] = await db(sql)
+    const [file] = await dbOf(c)
       .select({ sha256: files.sha256, mime: files.mime, name: files.name })
       .from(files)
       .where(and(eq(files.id, c.req.param("id")), visible(files, ctxOf(c))));
@@ -92,12 +92,12 @@ export function fileRoutes(sql: Sql) {
   });
 
   app.post("/files/:id/reparse", async (c) => {
-    const [file] = await db(sql)
+    const [file] = await dbOf(c)
       .select({ id: files.id })
       .from(files)
       .where(and(eq(files.id, c.req.param("id")), visible(files, ctxOf(c))));
     if (!file) return c.json({ error: "not found" }, 404);
-    await jobs.enqueue(sql, "parse", { fileId: file.id }, "cpu", c.get("householdId"));
+    await jobs.enqueue(txOf(c), "parse", { fileId: file.id }, "cpu", c.get("householdId"));
     return c.json({ queued: true });
   });
 
@@ -107,7 +107,7 @@ export function fileRoutes(sql: Sql) {
     const offset = Number(c.req.query("offset") ?? 0);
     const like = text ? `%${text}%` : null;
     const ctx = ctxOf(c);
-    const rows = await db(sql)
+    const rows = await dbOf(c)
       .select({
         id: transactions.id,
         booking_date: transactions.bookingDate,
@@ -141,7 +141,7 @@ export function fileRoutes(sql: Sql) {
    */
   app.get("/summary/monthly", async (c) => {
     const ctx = ctxOf(c);
-    const d = db(sql);
+    const d = dbOf(c);
     const amount = transactions.amount;
     const monthOf = month(transactions.bookingDate);
     const rows = await d
@@ -172,7 +172,7 @@ export function fileRoutes(sql: Sql) {
 
   app.get("/status", async (c) => {
     // The household's own jobs only: queue depth of other households is not for sharing.
-    const counts = await db(sql)
+    const counts = await dbOf(c)
       .select({ requires: jobsTable.requires, status: jobsTable.status, n: q<number>`count(*)::int` })
       .from(jobsTable)
       .where(visible(jobsTable, ctxOf(c)))

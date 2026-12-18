@@ -1,7 +1,7 @@
 import type { Extracted, ParsedDoc, ParsedTrade, Sql } from "@finance/core";
 import { expect, test } from "bun:test";
-import { addFile, hid, integration, routes } from "./int-support";
-import { parseFile } from "./parse-job";
+import { addFile, hid, integration, routes, parseFile } from "./int-support";
+
 
 // Synthetic data only.
 const words: Extracted["pdf"] = { pages: [{ width: 595, height: 842 }], words: [{ page: 1, text: "Saldo", x0: 60, y0: 90, x1: 110, y1: 100 }] };

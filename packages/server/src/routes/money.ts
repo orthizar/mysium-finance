@@ -1,8 +1,8 @@
-import { alias, bigintsToStrings, CATEGORIES, computeAggregates, db, jobs, merchantKey, orm, schema, VALID, type Db, type Sql } from "@finance/core";
-import { Hono } from "hono";
+import { alias, bigintsToStrings, CATEGORIES, computeAggregates, jobs, merchantKey, orm, schema, VALID, type Db, } from "@finance/core";
+import { Hono, type Context } from "hono";
 import { totalFees } from "../fee-key";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
-import { categoriesOf, ctxOf, visible, type Ctx } from "../scope";
+import { categoriesOf, ctxOf, dbOf, txOf, visible, type Ctx } from "../scope";
 
 const { and, count, desc, eq, gt, inArray, isNull, lt, notInArray, or, sql: q } = orm;
 const { budgets, categories, fees, goals, reimbursements, rules, settings, transactions } = schema;
@@ -41,15 +41,15 @@ function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
 }
 
 /** Categories, rules, the review inbox, budgets, goals, reimbursements and the spending views. */
-export function money(sql: Sql) {
+export function money() {
   const app = new Hono<Env>();
-  const d = db(sql);
-  const recategorise = (householdId: string) => jobs.enqueue(sql, "categorise", { householdId }, "cpu", householdId);
+  const recategorise = (c: Context<Env>) => jobs.enqueue(txOf(c), "categorise", { householdId: c.get("householdId") }, "cpu", c.get("householdId"));
   const uncategorised = or(eq(transactions.categoryId, "other.uncategorised"), isNull(transactions.categoryId));
 
   app.get("/categories", (c) => c.json({ categories: CATEGORIES }));
 
   app.get("/review", async (c) => {
+    const d = dbOf(c);
     const ctx = ctxOf(c);
     const rows = await d
       .select({
@@ -75,6 +75,7 @@ export function money(sql: Sql) {
 
   /** Set a booking's category; `similar: true` also creates a merchant rule and re-runs the rest. */
   app.post("/transactions/:id/category", async (c) => {
+    const d = dbOf(c);
     const { category, similar } = await c.req.json<{ category: string; similar?: boolean }>();
     if (!VALID.has(category)) return c.json({ error: "unknown category" }, 400);
     const ctx = ctxOf(c);
@@ -91,7 +92,7 @@ export function money(sql: Sql) {
           .insert(rules)
           .values({ householdId: ctx.householdId, field: "merchant", pattern, categoryId: category })
           .onConflictDoUpdate({ target: [rules.householdId, rules.field, rules.pattern], set: { categoryId: q`excluded.category_id` } });
-        await recategorise(ctx.householdId);
+        await recategorise(c);
       }
     }
     return c.json({ ok: true });
@@ -99,7 +100,7 @@ export function money(sql: Sql) {
 
   app.get("/rules", async (c) =>
     c.json({
-      rules: await d
+      rules: await dbOf(c)
         .select({ id: rules.id, field: rules.field, pattern: rules.pattern, category_id: rules.categoryId, created_at: rules.createdAt })
         .from(rules)
         .where(visible(rules, ctxOf(c)))
@@ -107,14 +108,16 @@ export function money(sql: Sql) {
     }),
   );
   app.delete("/rules/:id", async (c) => {
+    const d = dbOf(c);
     const ctx = ctxOf(c);
     await d.delete(rules).where(and(eq(rules.id, c.req.param("id")), visible(rules, ctx)));
-    await recategorise(ctx.householdId);
+    await recategorise(c);
     return c.json({ ok: true });
   });
 
   /** Spending per category for a month range; transfers and savings are reported apart. */
   app.get("/spending", async (c) => {
+    const d = dbOf(c);
     const from = c.req.query("from") ?? new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 7);
     const to = c.req.query("to") ?? new Date().toISOString().slice(0, 7);
     const ctx = ctxOf(c);
@@ -151,6 +154,7 @@ export function money(sql: Sql) {
    * `amount` is integer Rappen as a string (a bigint sum), like the totals of /summary/monthly.
    */
   app.get("/fees", async (c) => {
+    const d = dbOf(c);
     const rows = await d
       .select({ date: q<string>`${fees.feeDate}::text`, kind: fees.kind, amount: q<string>`${fees.amount}::text` })
       .from(fees)
@@ -164,6 +168,7 @@ export function money(sql: Sql) {
    * compared with full ones. Pass `month=YYYY-MM` to look at another (including the current) month.
    */
   app.get("/insights", async (c) => {
+    const d = dbOf(c);
     const month = c.req.query("month") ?? lastCompleteMonth(new Date());
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must be YYYY-MM" }, 400);
     const net = netSpending(d, ctxOf(c), insightsWindow(month), month);
@@ -180,9 +185,10 @@ export function money(sql: Sql) {
   });
 
   app.get("/budgets", async (c) =>
-    c.json({ budgets: bigintsToStrings(await d.select({ category_id: budgets.categoryId, monthly_limit: budgets.monthlyLimit }).from(budgets).where(visible(budgets, ctxOf(c)))) }),
+    c.json({ budgets: bigintsToStrings(await dbOf(c).select({ category_id: budgets.categoryId, monthly_limit: budgets.monthlyLimit }).from(budgets).where(visible(budgets, ctxOf(c)))) }),
   );
   app.put("/budgets/:category", async (c) => {
+    const d = dbOf(c);
     const { limit } = await c.req.json<{ limit: number | null }>();
     const cat = c.req.param("category");
     const ctx = ctxOf(c);
@@ -197,6 +203,7 @@ export function money(sql: Sql) {
   });
 
   app.get("/goals", async (c) => {
+    const d = dbOf(c);
     const rows = await d
       .select({ id: goals.id, name: goals.name, target: goals.target, saved: goals.saved, due: goals.due })
       .from(goals)
@@ -205,23 +212,27 @@ export function money(sql: Sql) {
     return c.json({ goals: bigintsToStrings(rows.map((r) => ({ ...r, due: asDate(r.due) }))) });
   });
   app.post("/goals", async (c) => {
+    const d = dbOf(c);
     const g = await c.req.json<{ name: string; target: number; saved?: number; due?: string }>();
     if (!g.name || !(g.target > 0)) return c.json({ error: "name and target required" }, 400);
     await d.insert(goals).values({ householdId: c.get("householdId"), name: g.name.slice(0, 80), target: BigInt(Math.round(g.target)), saved: BigInt(Math.round(g.saved ?? 0)), due: g.due ?? null });
     return c.json({ ok: true });
   });
   app.patch("/goals/:id", async (c) => {
+    const d = dbOf(c);
     const g = await c.req.json<{ saved: number }>();
     await d.update(goals).set({ saved: BigInt(Math.round(g.saved)) }).where(and(eq(goals.id, c.req.param("id")), visible(goals, ctxOf(c))));
     return c.json({ ok: true });
   });
   app.delete("/goals/:id", async (c) => {
+    const d = dbOf(c);
     await d.delete(goals).where(and(eq(goals.id, c.req.param("id")), visible(goals, ctxOf(c))));
     return c.json({ ok: true });
   });
 
   /** One booking with its reimbursement links and candidate paybacks (money in within 60 days). */
   app.get("/transactions/:id", async (c) => {
+    const d = dbOf(c);
     const ctx = ctxOf(c);
     const [row] = await d
       .select({ t: transactions, account_kind: schema.accounts.kind })
@@ -282,6 +293,7 @@ export function money(sql: Sql) {
     return c.json(bigintsToStrings({ transaction: t, linked: dated(linked), candidates: dated(candidates) }));
   });
   app.post("/transactions/:id/reimbursements", async (c) => {
+    const d = dbOf(c);
     const { incomeId } = await c.req.json<{ incomeId: string }>();
     const ctx = ctxOf(c);
     const e = alias(transactions, "e");
@@ -296,6 +308,7 @@ export function money(sql: Sql) {
     return c.json({ ok: true });
   });
   app.delete("/reimbursements/:incomeId", async (c) => {
+    const d = dbOf(c);
     const ctx = ctxOf(c);
     // Only a link whose two bookings the caller may see: a link to a private booking is not theirs to remove.
     const seen = d.select({ id: transactions.id }).from(transactions).where(visible(transactions, ctx));
@@ -306,7 +319,7 @@ export function money(sql: Sql) {
   });
 
   app.post("/recategorise", async (c) => {
-    await recategorise(c.get("householdId"));
+    await recategorise(c);
     return c.json({ queued: true });
   });
 

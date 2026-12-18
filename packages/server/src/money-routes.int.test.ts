@@ -1,7 +1,7 @@
 import type { Sql } from "@finance/core";
 import { expect, test } from "bun:test";
-import { categoriseHousehold } from "./categorise-job";
-import { addFile, asOwner, hid, integration, routes } from "./int-support";
+
+import { addFile, asOwner, hid, integration, routes, categoriseHousehold } from "./int-support";
 
 // Characterisation of every route and statement in routes/money.ts and categorise-job.ts, on a real
 // database, so a change of how the SQL is written must not change a byte of what comes back.

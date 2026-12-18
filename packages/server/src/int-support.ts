@@ -1,13 +1,27 @@
 import "./int-env";
-import { connect, migrate, type Sql } from "@finance/core";
+import { connect, migrate, withCtx, type Scoped, type Sql } from "@finance/core";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterAll, beforeAll, test } from "bun:test";
-import { Hono } from "hono";
-import { seedCategories } from "./categorise-job";
-import { resolveIdentity, type Env } from "./identity";
+import { Hono, type MiddlewareHandler } from "hono";
+import { categoriseHousehold as categoriseHouseholdIn, seedCategories } from "./categorise-job";
+import { loadMappings as loadMappingsIn, matchOnUpload as matchOnUploadIn } from "./csv-job";
+import { authMiddleware as authMiddlewareIn, resolveIdentity as resolveIdentityIn, type Env, type Identity } from "./identity";
+import { ingest as ingestIn } from "./ingest";
+import { parseFile as parseFileIn } from "./parse-job";
+import { inRequest } from "./request";
+import { sqlDeps as sqlDepsIn } from "./routes/tokens";
 import { put } from "./store";
+import type { Ctx } from "./scope";
 
-/** The server's database tests need a Postgres: they run when DATABASE_URL is set and are reported as skipped otherwise. */
+/**
+ * The server's database tests need a Postgres: they run when DATABASE_URL is set (a superuser, which
+ * only creates databases and roles and seeds and inspects rows) and are reported as skipped otherwise.
+ *
+ * The code under test connects as `finance_app`, the role production uses, so row-level security
+ * applies for real: the schema is migrated by `finance_owner`, and every route, job and identity
+ * call below goes through the app pool. `Db.sql` is the superuser connection, for seeding and for
+ * asserting what is in the tables whatever the policies say.
+ */
 export const DATABASE_URL = process.env.DATABASE_URL;
 export const SKIP_REASON = "SKIPPED: DATABASE_URL is not set, so the Postgres integration tests did not run (see docs/architecture.md, Integration tests)";
 
@@ -32,28 +46,80 @@ export function integration(name: string, body: (db: () => Db) => void, opts: { 
 }
 
 export interface Db {
+  /** The superuser: seeding and assertions. Bypasses row-level security. Never what the code under test gets. */
   sql: Sql;
+  /** finance_app, as production connects: bound by row-level security. */
+  app: Sql;
+  /** finance_owner, which migrated the schema (bound by FORCE). */
+  owner: Sql;
+  /** Connection strings of this database for each role. */
   url: string;
+  appUrl: string;
+  ownerUrl: string;
+  name: string;
   drop(): Promise<void>;
 }
 
-/** A new database on the server DATABASE_URL points to, migrated and seeded unless `migrate: false`. */
+/** The finance_app pool that belongs to a superuser connection of `freshDb`. */
+const appPools = new WeakMap<Sql, Sql>();
+export const appOf = (sql: Sql): Sql => {
+  const app = appPools.get(sql);
+  if (!app) throw new Error("not a connection from freshDb()");
+  return app;
+};
+
+// Throwaway passwords of the throwaway roles, fresh per process (never a real credential).
+const PASSWORDS = { finance_owner: crypto.randomUUID().replaceAll("-", ""), finance_app: crypto.randomUUID().replaceAll("-", "") };
+
+/** Create the two roles once per cluster when missing (an operator does this in production), with this process's passwords. */
+export async function ensureRoles(admin: Sql) {
+  await admin.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(424243)`;
+    for (const role of ["finance_owner", "finance_app"] as const) {
+      const [r] = await tx`select 1 as x from pg_roles where rolname = ${role}`;
+      await tx.unsafe(`${r ? "alter" : "create"} role ${role} login nosuperuser nobypassrls nocreatedb nocreaterole password '${PASSWORDS[role]}'`);
+    }
+  });
+}
+
+/** The URL of a database for one of the test roles (throwaway password). */
+export const urlAs = (base: string, role: keyof typeof PASSWORDS) => {
+  const u = new URL(base);
+  u.username = role;
+  u.password = PASSWORDS[role];
+  return u.toString();
+};
+
+/** A new database owned by finance_owner on the server DATABASE_URL points to: migrated by finance_owner and seeded unless `migrate: false`. */
 export async function freshDb(opts: { migrate?: boolean } = {}): Promise<Db> {
   const admin = connect(DATABASE_URL);
+  await ensureRoles(admin);
   const name = `finance_int_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-  await admin.unsafe(`create database ${name}`);
+  await admin.unsafe(`create database ${name} owner finance_owner`);
   const u = new URL(DATABASE_URL!);
   u.pathname = `/${name}`;
   const url = u.toString();
+  const appUrl = urlAs(url, "finance_app");
+  const ownerUrl = urlAs(url, "finance_owner");
   const sql = connect(url);
+  const owner = connect(ownerUrl);
+  const app = connect(appUrl);
+  appPools.set(sql, app);
   if (opts.migrate !== false) {
-    await migrate(sql);
-    await seedCategories(sql);
+    await migrate(owner);
+    await seedCategories(owner);
   }
   return {
     sql,
+    app,
+    owner,
     url,
+    appUrl,
+    ownerUrl,
+    name,
     async drop() {
+      await app.end({ timeout: 5 });
+      await owner.end({ timeout: 5 });
       await sql.end({ timeout: 5 });
       await admin.unsafe(`drop database if exists ${name} with (force)`);
       await admin.end({ timeout: 5 });
@@ -61,8 +127,38 @@ export async function freshDb(opts: { migrate?: boolean } = {}): Promise<Db> {
   };
 }
 
+// The functions under test, callable the way the tests always called them: with the superuser
+// connection first. Each runs on finance_app inside the context the production caller would set
+// (a member for a route, the household with the worker flag for a job), so RLS applies for real.
+
+/** The household of a file, read as the superuser (a missing file gets a household that owns nothing). */
+const householdOfFile = async (sql: Sql, fileId: string) => ((await sql`select household_id from files where id = ${fileId}`)[0]?.household_id as string | undefined) ?? crypto.randomUUID();
+
+/** What the worker does with a parse job. */
+export async function parseFile(sql: Sql, fileId: string, ...rest: [extract?: Parameters<typeof parseFileIn>[2], parse?: Parameters<typeof parseFileIn>[3]]) {
+  return withCtx(appOf(sql), { householdId: await householdOfFile(sql, fileId), worker: true }, (tx) => parseFileIn(tx, fileId, ...rest));
+}
+/** What the worker does with a categorise job. */
+export const categoriseHousehold = (sql: Sql, householdId: string) => withCtx(appOf(sql), { householdId, worker: true }, (tx) => categoriseHouseholdIn(tx, householdId));
+export const loadMappings = (sql: Sql, householdId: string) => withCtx(appOf(sql), { householdId, worker: true }, (tx) => loadMappingsIn(tx, householdId));
+export const matchOnUpload = (sql: Sql, householdId: string, bytes: Uint8Array) => withCtx(appOf(sql), { householdId, worker: true }, (tx) => matchOnUploadIn(tx, householdId, bytes));
+/** What a request does with an upload, as the member. */
+export const ingest = (sql: Sql, who: Ctx, name: string, bytes: Uint8Array) => withCtx(appOf(sql), who, (tx) => ingestIn(tx as Scoped, who, name, bytes));
+/** Identity resolution and the ingest token lookup run before any context exists, on the app pool. */
+export const resolveIdentity = (sql: Sql, who: Identity, issuer?: string, log?: (m: string) => void) => resolveIdentityIn(appOf(sql), who, issuer, log);
+export const authMiddleware = (sql: Sql, token: string, issuer?: string) => authMiddlewareIn(appOf(sql), token, issuer);
+export const sqlDeps = (sql: Sql) => sqlDepsIn(appOf(sql));
+
 /** The identity of a legacy owner string (the user and household are created unbound when missing), as the backend resolves `x-finance-user`. */
 export const asOwner = (sql: Sql, owner: string) => resolveIdentity(sql, { username: owner });
+
+/** Middleware for test apps: the person from a header (a test label, resolved like the legacy `x-finance-user`), then the rest of the request in that household's context exactly as the backend runs it. */
+export const ownerMiddleware = (sql: Sql, header = "x-owner"): MiddlewareHandler<Env> => async (c, next) => {
+  const r = await asOwner(sql, c.req.header(header) ?? "");
+  c.set("userId", r.userId);
+  c.set("householdId", r.householdId);
+  await inRequest(appOf(sql), c, next);
+};
 
 /** Store bytes and register them as an owner's file. Returns the file id. */
 export async function addFile(sql: Sql, owner: string, name: string, kind: string, mime: string, bytes: Uint8Array | string): Promise<string> {
@@ -76,19 +172,14 @@ export async function addFile(sql: Sql, owner: string, name: string, kind: strin
 /** The household id of a legacy owner label (what the tests call a person), for SQL fragments: `where household_id = ${hid(owner)}`. */
 export const hid = (sql: Sql, owner: string) => sql`(select id from households where legacy_owner = ${owner})`;
 
-/** The routes under test, the person taken from the `x-owner` header (a test label, resolved like the legacy `x-finance-user`) instead of the backend's token check. */
+/** The routes under test, the person taken from the `x-owner` header. */
 export async function routes(sql: Sql) {
   const { money } = await import("./routes/money");
   const { csvRoutes } = await import("./routes/csv");
   const app = new Hono<Env>();
-  app.use("*", async (c, next) => {
-    const r = await asOwner(sql, c.req.header("x-owner") ?? "");
-    c.set("userId", r.userId);
-    c.set("householdId", r.householdId);
-    await next();
-  });
-  app.route("/v1", money(sql));
-  app.route("/v1", csvRoutes(sql));
+  app.use("*", ownerMiddleware(sql));
+  app.route("/v1", money());
+  app.route("/v1", csvRoutes());
   return async (owner: string, method: string, path: string, body?: unknown) => {
     const res = await app.request(`/v1${path}`, { method, headers: { "x-owner": owner, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: res.status, json: (await res.json()) as any };

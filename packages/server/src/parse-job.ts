@@ -1,4 +1,4 @@
-import { db, extractDocument, orm, parse as parseDoc, parseCamt053, PARSER_VERSION, reclassify, schema, type Check, type Extracted, type ParsedStatement, type Sql } from "@finance/core";
+import { db, extractDocument, orm, parse as parseDoc, parseCamt053, PARSER_VERSION, reclassify, schema, type Check, type Extracted, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
@@ -23,7 +23,7 @@ export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: str
  * Parse one stored file and replace its statement and bookings. Idempotent.
  * `extract` and `parse` are replaceable for tests only.
  */
-export async function parseFile(sql: Sql, fileId: string, extract = readAndExtract, parse = parseDoc) {
+export async function parseFile(sql: Scoped, fileId: string, extract = readAndExtract, parse = parseDoc) {
   const [file] = await db(sql)
     .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
     .from(files)
@@ -152,7 +152,7 @@ interface FileRow {
 }
 
 /** camt.053: one file may hold several statements, each gated by its own balances. */
-async function parseCamtFile(sql: Sql, file: FileRow) {
+async function parseCamtFile(sql: Scoped, file: FileRow) {
   const fileId = file.id;
   let stmts: ParsedStatement[] = [];
   let error: string | null = null;

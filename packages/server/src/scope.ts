@@ -1,4 +1,4 @@
-import { orm, schema } from "@finance/core";
+import { db, orm, schema, type Db, type Scoped } from "@finance/core";
 import type { Context } from "hono";
 import type { Env } from "./identity";
 
@@ -18,6 +18,11 @@ export interface Ctx {
 
 /** The context of a request handler. */
 export const ctxOf = (c: Context<Env>): Ctx => ({ householdId: c.get("householdId"), userId: c.get("userId") });
+
+/** The request's transaction (household context set): the only database handle of a handler. */
+export const txOf = (c: Context<Env>): Scoped => c.get("tx");
+/** The typed query builder over the request's transaction. */
+export const dbOf = (c: Context<Env>): Db => db(c.get("tx"));
 
 /** A table that belongs to one household. */
 type InHousehold = { householdId: AnyPgColumn };
