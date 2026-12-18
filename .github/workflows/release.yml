@@ -8,6 +8,9 @@
 #      re-run can never move a published version), attach SBOMs, image refs and checksums to
 #      the draft, attest them, then publish.
 #      With "immutable releases" on, the release, its assets and its tag are frozen from here.
+#   4. verify: from the published release's images.txt, verify signature and attestations of
+#      each digest, then pull and start the images. report-failure opens an issue if that fails.
+#      Neither job can alter the (immutable) release.
 name: release
 on:
   push:
@@ -231,3 +234,142 @@ jobs:
             || { echo "::error::release $TAG is not a draft; refusing to modify it"; exit 1; }
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*.spdx.json dist/images.txt dist/checksums.txt
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+  # Post-release check: trust nothing the build jobs said, re-verify what a user would pull.
+  # Read-only: it cannot touch the release or the images.
+  verify:
+    name: verify published images
+    needs: [release-please, publish]
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # download the release assets
+      attestations: read # gh attestation verify
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      VERSION: ${{ needs.release-please.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      PGPASSWORD: verify-only # throwaway database in a service container, not a secret
+    services:
+      postgres:
+        # Pinned by digest (postgres:17-alpine). Bump it by hand with the base images.
+        image: postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          POSTGRES_PASSWORD: verify-only
+          POSTGRES_DB: finance
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d finance"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Release assets and image references
+        run: |
+          set -eu
+          mkdir rel
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir rel
+          (cd rel && sha256sum -c checksums.txt)
+          gh release verify "$TAG" --repo "$GITHUB_REPOSITORY"
+          gh release verify-asset "$TAG" rel/images.txt --repo "$GITHUB_REPOSITORY"
+          gh attestation verify rel/images.txt --repo "$GITHUB_REPOSITORY"
+          # Exactly one server and one web line, for this repository and this version.
+          [ "$(wc -l < rel/images.txt)" = 2 ] || { echo "::error::images.txt must have two lines"; exit 1; }
+          for c in server web; do
+            ref=$(grep -E "^ghcr\.io/.*-$c:" rel/images.txt)
+            case "$ref" in
+              "ghcr.io/${GITHUB_REPOSITORY}-${c}:${VERSION}@sha256:"*) ;;
+              *) echo "::error::unexpected $c reference in images.txt: $ref"; exit 1 ;;
+            esac
+            printf '%s\n' "$ref" > "rel/$c.ref"
+          done
+      - name: Signature and attestations (docs/releasing.md)
+        run: |
+          set -eu
+          # The workflow identity: this repo's release workflow on main (the release commit's push).
+          repo_re=$(printf '%s' "$GITHUB_REPOSITORY" | sed 's/[.[\*^$()+?{|]/\\&/g')
+          identity="^https://github\.com/${repo_re}/\.github/workflows/release\.yml@refs/(heads/main|tags/${TAG//./\\.})$"
+          for c in server web; do
+            ref=$(cat "rel/$c.ref")
+            img=${ref%%:*}@${ref#*@} # IMAGE@DIGEST: what exactly was released, not a movable tag
+            case "$img" in ghcr.io/*@sha256:*) ;; *) echo "::error::bad reference $img"; exit 1 ;; esac
+            echo "== $c: $img"
+            gh attestation verify "oci://$img" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+            gh attestation verify "oci://$img" --repo "$GITHUB_REPOSITORY" \
+              --predicate-type https://spdx.dev/Document/v2.3
+            cosign verify "$img" \
+              --certificate-identity-regexp "$identity" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+            # The tag users pull must resolve to the verified digest.
+            [ "$(docker buildx imagetools inspect "${ref%@*}" --format '{{.Manifest.Digest}}')" = "${ref#*@}" ] \
+              || { echo "::error::${ref%@*} does not point at ${ref#*@}"; exit 1; }
+          done
+      - name: Start the server image against Postgres
+        run: |
+          set -eu
+          ref=$(cat rel/server.ref); img=${ref%%:*}@${ref#*@}
+          docker pull --quiet "$img"
+          umask 022
+          printf 'verify-token\n' > internal_token # the image runs as uid 99, so it must be world-readable
+          cid=$(docker run -d --network host \
+            -e DATABASE_URL=postgres://postgres:verify-only@127.0.0.1:5432/finance \
+            -e FINANCE_INTERNAL_TOKEN_FILE=/run/secrets/internal_token \
+            -e FINANCE_FILES_DIR=/tmp/files -e PORT=8080 \
+            -v "$PWD/internal_token:/run/secrets/internal_token:ro" "$img" backend)
+          trap 'docker logs "$cid" 2>&1 | tail -40; docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          ok=
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/health | grep -q '"ok":true'; then ok=1; break; fi
+            sleep 1
+          done
+          [ -n "$ok" ] || { echo "::error::/health never answered ok"; exit 1; }
+          # Migrations ran: every migration file shipped in the image is recorded.
+          expected=$(docker run --rm --entrypoint sh "$img" -c 'ls /app/packages/core/src/db/migrations/*.sql | wc -l')
+          pg=$(docker ps -q --filter publish=5432)
+          applied=$(docker exec "$pg" psql -U postgres -d finance -Atc 'select count(*) from schema_migrations')
+          echo "migrations: $applied applied, $expected shipped"
+          [ "$expected" -gt 0 ] && [ "$applied" = "$expected" ] || { echo "::error::migrations not fully applied"; exit 1; }
+          # The API refuses unauthenticated calls and answers authenticated ones.
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/v1/status)" = 401 ] \
+            || { echo "::error::/v1/status answered without a token"; exit 1; }
+          curl -fsS -H 'Authorization: Bearer verify-token' -H 'X-Finance-User: verify' \
+            http://127.0.0.1:8080/v1/status >/dev/null
+      - name: Start the web image
+        run: |
+          set -eu
+          ref=$(cat rel/web.ref); img=${ref%%:*}@${ref#*@}
+          docker pull --quiet "$img"
+          cid=$(docker run -d -p 127.0.0.1:8081:8080 -e AUTH_SECRET=verify-only -e OIDC_ISSUER=https://auth.example/ "$img")
+          trap 'docker logs "$cid" 2>&1 | tail -40; docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 60); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/signin || true)" = 200 ] && exit 0
+            sleep 1
+          done
+          echo "::error::/signin never answered 200"; exit 1
+
+  # Only this job may write issues. It never checks out code and never touches the release.
+  report-failure:
+    name: report failed verification
+    needs: [release-please, verify]
+    if: failure() && needs.release-please.outputs.release_created == 'true' && needs.verify.result == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.release-please.outputs.version }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or update the issue
+        run: |
+          set -eu
+          title="Release ${VERSION} failed verification"
+          body="The post-release check of ${VERSION} failed: signature, attestations or starting the published images. The release is immutable and was not changed. Run: ${RUN_URL}"
+          n=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" \
+                --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --repo "$GITHUB_REPOSITORY" --body "Failed again. Run: ${RUN_URL}"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
