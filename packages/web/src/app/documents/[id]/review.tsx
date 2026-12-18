@@ -25,7 +25,8 @@ export interface ReviewTxn {
  * highlights its source; tapping a highlight selects the booking. Pages are
  * rendered by pdf.js to canvases; boxes are an SVG in PDF points over each.
  */
-export function Review({ fileId, pages, txns, pdf }: { fileId: string; pages: { width: number; height: number }[]; txns: ReviewTxn[]; pdf: boolean }) {
+export function Review({ fileId, pages, txns, mime }: { fileId: string; pages: { width: number; height: number }[]; txns: ReviewTxn[]; mime: string }) {
+  const pdf = mime === "application/pdf";
   const [sel, setSel] = useState<string>();
   const canvases = useRef<(HTMLCanvasElement | null)[]>([]);
   const rows = useRef(new Map<string, HTMLLIElement>());
@@ -64,7 +65,15 @@ export function Review({ fileId, pages, txns, pdf }: { fileId: string; pages: { 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="space-y-3">
-        {!pdf && <img src={`/api/files/${fileId}/raw`} alt="Uploaded receipt" className="w-full rounded-lg border border-border" />}
+        {mime.startsWith("image/") && <img src={`/api/files/${fileId}/raw`} alt="Uploaded receipt" className="w-full rounded-lg border border-border" />}
+        {!pdf && !mime.startsWith("image/") && (
+          <p className="text-sm text-muted-foreground">
+            No preview for this file type.{" "}
+            <a href={`/api/files/${fileId}/raw`} download className="inline-flex min-h-11 items-center text-brand-ink underline">
+              Download the original
+            </a>
+          </p>
+        )}
         {failed && <p className="text-sm text-critical">The PDF could not be displayed.</p>}
         {pages.map((pg, i) => (
           <div key={i} className="relative overflow-hidden rounded-lg border border-border bg-white" style={{ aspectRatio: `${pg.width} / ${pg.height}` }}>

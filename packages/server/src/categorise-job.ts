@@ -24,7 +24,7 @@ export async function categoriseOwner(sql: Sql, owner: string) {
   const rules = await sql<Rule[]>`select field, pattern, category_id from rules where owner = ${owner} order by length(pattern) desc`;
   const accounts = (await sql`select number from accounts where owner = ${owner}`).map((r) => String(r.number));
   const [s] = await sql`select value from settings where owner = ${owner} and key = 'own_names'`;
-  const ownNames = ((s?.value as string[] | undefined) ?? (process.env.FINANCE_OWN_NAMES ?? "").split(",")).map((n) => n.trim().toUpperCase()).filter(Boolean);
+  const ownNames = ((s?.value as string[] | undefined) ?? (process.env.FINANCE_OWN_NAMES ?? "").split(",")).map((n) => n.trim().normalize("NFC").toUpperCase()).filter(Boolean);
   const [th] = await sql`select value from settings where owner = ${owner} and key = 'auto_threshold'`;
   const threshold = Number(th?.value ?? DEFAULT_THRESHOLD);
 

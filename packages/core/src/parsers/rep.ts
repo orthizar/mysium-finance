@@ -1,5 +1,5 @@
 import { wordLines, type PdfText, type Word } from "../pdf";
-import { box, check, isoDate, rappen, sum, text, type ParsedStatement, type ParsedTxn } from "./common";
+import { box, check, isoDate, joinThousands, rappen, sum, text, type ParsedStatement, type ParsedTxn } from "./common";
 
 /**
  * PostFinance account statement (Kontoauszug, `REP_*`).
@@ -137,16 +137,4 @@ export function parseRep(pdf: PdfText): ParsedStatement {
     checks,
     reconciled: checks.every((k) => k.ok),
   };
-}
-
-/** "1" + "000.00" → "1000.00": the thousands gap is wider than a word gap. */
-function joinThousands(line: Word[]): Word[] {
-  const out: Word[] = [];
-  for (const w of line) {
-    const last = out.at(-1);
-    if (last && /^-?\d{1,3}$/.test(last.text) && /^\d{3}[.\s]/.test(w.text) && w.x0 - last.x1 < 8) {
-      out[out.length - 1] = { ...last, text: last.text + w.text, x1: w.x1 };
-    } else out.push(w);
-  }
-  return out;
 }

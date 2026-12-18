@@ -33,7 +33,8 @@ without checking them, so a passing run proves nothing about types.
   card bills rounded to 5 Rappen).
 - **Never double count.** A document that confirms a booking already on a statement is
   evidence, not a new booking.
-- **Bump `PARSER_VERSION`** (`packages/core/src/parsers/index.ts`) with any parser change.
+- **Never edit `PARSER_VERSION` by hand.** It is a hash of the parser sources
+  (`packages/core/src/parsers/version.ts`); a parser change updates it by itself.
 - **Migrations are append-only**: add `packages/core/src/db/migrations/NNN_name.sql`, never
   edit an applied one. They run at startup under an advisory lock.
 - **Never commit real financial documents or personal data**, not even in test fixtures. Use
@@ -52,9 +53,17 @@ why, and what was rejected. One concern per commit.
 
 ## Working as an agent
 
+The full pipeline (independent review, parallel agents, token budget) is in
+[docs/agent-workflow.md](docs/agent-workflow.md).
+
 - **Never push to `main`.** Work on a branch and open a PR; humans merge (squash, CI required).
 - **Disclose.** Fill in the "AI assistance" section of the PR template: which agent, and that
   a human reviewed it. Never hide agent authorship.
+- **Keep issues and the roadmap current.** Every change that is not trivial has an issue, and
+  the PR links it (`Fixes #N`). When work starts, ends, changes scope or turns up a gap, update
+  the issue (labels, milestone, a comment) and, if a milestone's theme or the non-goals change,
+  [ROADMAP.md](ROADMAP.md) in the same PR. Open an issue for every gap you leave open. Details:
+  [docs/agent-workflow.md](docs/agent-workflow.md).
 - **Keep PRs small**: one concern, reviewable in minutes. Split unrelated changes.
 - **Say so when touching** `.github/`, Dockerfiles, `compose.yaml`, dependencies, secrets or
   anything auth-related, in the PR description. These are owned by CODEOWNERS.
