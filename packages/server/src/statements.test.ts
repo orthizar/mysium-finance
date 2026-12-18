@@ -56,6 +56,25 @@ test("consecutive camt.053 files that share the boundary day and chain their bal
   expect(coverage(jan, [feb]).ok).toBe(true);
 });
 
+test("every pair of sources, in either order: only PDF against PDF is left to the dedupe key", () => {
+  const kinds = ["camt053", "csv", "rep"];
+  for (const a of kinds) {
+    for (const b of kinds) {
+      const blocked = !(a === "rep" && b === "rep");
+      expect(coverage({ ...jan, kind: a }, [{ ...jan, kind: b }]).ok).toBe(!blocked);
+    }
+  }
+});
+
+test("adjacent months with chained balances are no overlap for a CSV either, other sources too", () => {
+  const prev = { start: "2025-01-01", end: "2025-01-31", opening: 100000, closing: 80525 };
+  const next = { start: "2025-01-31", end: "2025-02-28", opening: 80525, closing: 90000 };
+  for (const [a, b] of [["csv", "rep"], ["rep", "csv"], ["csv", "csv"], ["csv", "camt053"]] as const) {
+    expect(coverage({ ...next, kind: a }, [{ ...prev, kind: b }]).ok).toBe(true);
+    expect(coverage({ ...next, opening: 1, kind: a }, [{ ...prev, kind: b }]).ok).toBe(false);
+  }
+});
+
 test("a shared boundary day without chaining balances, or a wider overlap, stays an overlap", () => {
   const jan = { start: "2025-01-01", end: "2025-01-31", opening: 100000, closing: 80525, kind: "camt053" };
   // Same boundary day but the opening differs from the previous closing: entries may be in both.

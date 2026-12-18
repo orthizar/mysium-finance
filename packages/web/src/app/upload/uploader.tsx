@@ -44,12 +44,12 @@ export function Uploader() {
         className={`flex min-h-48 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-6 text-center ${drag ? "border-brand bg-muted" : "border-border bg-card"}`}
       >
         <span className="font-medium">{busy ? "Uploading…" : "Choose files or take a photo"}</span>
-        <span className="text-sm text-muted-foreground">PDF, camt.053 XML, ZIP, JPEG, PNG or HEIC</span>
+        <span className="text-sm text-muted-foreground">PDF, camt.053 XML, CSV, ZIP, JPEG, PNG or HEIC</span>
         <input
           ref={input}
           type="file"
           multiple
-          accept="application/pdf,application/zip,.zip,.xml,application/xml,text/xml,image/*"
+          accept="application/pdf,application/zip,.zip,.xml,application/xml,text/xml,.csv,text/csv,image/*"
           disabled={busy}
           onChange={(e) => send(e.target.files)}
           className="sr-only"
