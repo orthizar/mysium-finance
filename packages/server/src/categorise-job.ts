@@ -108,7 +108,7 @@ export async function categoriseOwner(sql: Sql, owner: string) {
     }
     await tx
       .insert(settings)
-      .values({ owner, key: "classifier_eval", value: evaluation })
+      .values({ owner, householdId: q`(select id from households where legacy_owner = ${owner})`, key: "classifier_eval", value: evaluation })
       .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value: q`excluded.value` } });
   });
   return { total: txns.length, labelled: labels.size, ...evaluation };

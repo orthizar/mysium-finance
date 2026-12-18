@@ -9,9 +9,9 @@ await seedCategories(sql);
 const handlers: Record<string, (p: any) => Promise<void>> = {
   parse: async (p: { fileId: string }) => {
     await parseFile(sql, p.fileId);
-    const [f] = await sql`select owner from files where id = ${p.fileId}`;
+    const [f] = await sql`select owner, household_id from files where id = ${p.fileId}`;
     // One pending categorise per owner is enough: it covers every file parsed before it runs.
-    if (f) await sql`insert into jobs (kind, payload) select 'categorise', ${sql.json({ owner: f.owner })}
+    if (f) await sql`insert into jobs (kind, payload, household_id) select 'categorise', ${sql.json({ owner: f.owner })}, ${f.household_id}::uuid
                      where not exists (select 1 from jobs where kind = 'categorise' and status = 'queued' and payload->>'owner' = ${f.owner})`;
   },
   categorise: async (p: { owner: string }) => {

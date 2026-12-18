@@ -25,7 +25,7 @@ export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: str
  */
 export async function parseFile(sql: Sql, fileId: string, extract = readAndExtract, parse = parseDoc) {
   const [file] = await db(sql)
-    .select({ id: files.id, owner: files.owner, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
+    .select({ id: files.id, owner: files.owner, householdId: files.householdId, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
     .from(files)
     .where(eq(files.id, fileId));
   if (!file) return;
@@ -62,7 +62,7 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
     await tx.delete(trades).where(eq(trades.fileId, fileId));
     await tx.delete(fees).where(eq(fees.fileId, fileId));
     await tx.delete(holdings).where(eq(holdings.fileId, fileId));
-    const base = { fileId, parser: file.kind, parserVersion: PARSER_VERSION };
+    const base = { fileId, householdId: file.householdId, parser: file.kind, parserVersion: PARSER_VERSION };
     if (!r) {
       await tx.insert(parses).values({ ...base, status: "review", pages: pdf.pages, error: note ?? (ocr ? "read by OCR; no parser for this document type yet" : "no parser for this document type yet") });
       return;
@@ -91,6 +91,7 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
           .insert(trades)
           .values({
             owner: file.owner,
+            householdId: file.householdId,
             fileId,
             kind: t.kind,
             tradeDate: t.date,
@@ -114,13 +115,13 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
         if (f.account) await tx.delete(fees).where(and(eq(fees.owner, file.owner), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account)));
         await tx
           .insert(fees)
-          .values({ owner: file.owner, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
+          .values({ owner: file.owner, householdId: file.householdId, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
           .onConflictDoNothing({ target: [fees.owner, fees.dedupeKey] });
       }
       for (const h of r.holdings) {
         await tx
           .insert(holdings)
-          .values({ owner: file.owner, fileId, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
+          .values({ owner: file.owner, householdId: file.householdId, fileId, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
           .onConflictDoNothing({ target: [holdings.owner, holdings.asOf, holdings.isin] });
       }
       return;
@@ -145,6 +146,7 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
 interface FileRow {
   id: string;
   owner: string;
+  householdId: string | null;
   sha256: string;
 }
 
@@ -174,6 +176,7 @@ async function parseCamtFile(sql: Sql, file: FileRow) {
     const first = stmts[0];
     await tx.insert(parses).values({
       fileId,
+      householdId: file.householdId,
       parser: "camt053",
       parserVersion: PARSER_VERSION,
       status: ok ? "ok" : error ? "failed" : "review",

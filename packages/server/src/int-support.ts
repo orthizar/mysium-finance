@@ -3,6 +3,7 @@ import { connect, migrate, type Sql } from "@finance/core";
 import { afterAll, beforeAll, test } from "bun:test";
 import { Hono } from "hono";
 import { seedCategories } from "./categorise-job";
+import { resolveIdentity, type Env } from "./identity";
 import { put } from "./store";
 
 /** The server's database tests need a Postgres: they run when DATABASE_URL is set and are reported as skipped otherwise. */
@@ -59,11 +60,15 @@ export async function freshDb(opts: { migrate?: boolean } = {}): Promise<Db> {
   };
 }
 
+/** The identity of a legacy owner string (the user and household are created unbound when missing), as the backend resolves `x-finance-user`. */
+export const asOwner = (sql: Sql, owner: string) => resolveIdentity(sql, { username: owner });
+
 /** Store bytes and register them as an owner's file. Returns the file id. */
 export async function addFile(sql: Sql, owner: string, name: string, kind: string, mime: string, bytes: Uint8Array | string): Promise<string> {
   const b = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
   const sha = await put(b);
-  const [row] = await sql`insert into files (owner, sha256, name, mime, size, kind) values (${owner}, ${sha}, ${name}, ${mime}, ${b.length}, ${kind}) returning id`;
+  const { householdId } = await asOwner(sql, owner);
+  const [row] = await sql`insert into files (owner, household_id, sha256, name, mime, size, kind) values (${owner}, ${householdId}, ${sha}, ${name}, ${mime}, ${b.length}, ${kind}) returning id`;
   return row!.id as string;
 }
 
@@ -71,9 +76,12 @@ export async function addFile(sql: Sql, owner: string, name: string, kind: strin
 export async function routes(sql: Sql) {
   const { money } = await import("./routes/money");
   const { csvRoutes } = await import("./routes/csv");
-  const app = new Hono<{ Variables: { owner: string } }>();
+  const app = new Hono<Env>();
   app.use("*", async (c, next) => {
-    c.set("owner", c.req.header("x-owner") ?? "");
+    const r = await asOwner(sql, c.req.header("x-owner") ?? "");
+    c.set("owner", r.owner);
+    c.set("userId", r.userId);
+    c.set("householdId", r.householdId);
     await next();
   });
   app.route("/v1", money(sql));

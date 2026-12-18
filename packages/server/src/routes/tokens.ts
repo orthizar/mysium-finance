@@ -1,6 +1,7 @@
 import { db, orm, schema, type Sql } from "@finance/core";
 import { Hono } from "hono";
 import { ingest, type Ingested } from "../ingest";
+import type { Env } from "../identity";
 
 /** Ingest tokens: `mf_` + 32 random bytes, base64url. Only the SHA-256 is stored. */
 export function newToken(): string {
@@ -30,28 +31,31 @@ export const MAX_INGEST = 50 * 1024 * 1024;
 const ACCEPT = /\.(pdf|zip|csv|jpe?g|png|heic|webp)$/i;
 
 export interface TokenDeps {
-  /** Owner and id of a live (not revoked) token with this hash. */
-  find(hash: string): Promise<{ id: string; owner: string } | undefined>;
+  /** The token's id, owner string, user and household, for a live (not revoked) token with this hash. */
+  find(hash: string): Promise<{ id: string; owner: string; userId: string | null; householdId: string } | undefined>;
   touch(id: string): Promise<void>;
-  ingest(owner: string, name: string, bytes: Uint8Array): Promise<Ingested[]>;
+  ingest(who: { owner: string; householdId: string }, name: string, bytes: Uint8Array): Promise<Ingested[]>;
 }
 
 const { and, desc, eq, isNull, sql: q } = orm;
-const { ingestTokens } = schema;
+const { households, ingestTokens } = schema;
 
 export function sqlDeps(sql: Sql): TokenDeps {
   return {
     async find(hash) {
       const [r] = await db(sql)
-        .select({ id: ingestTokens.id, owner: ingestTokens.owner })
+        .select({ id: ingestTokens.id, owner: ingestTokens.owner, userId: ingestTokens.userId, householdId: ingestTokens.householdId })
         .from(ingestTokens)
         .where(and(eq(ingestTokens.tokenHash, hash), isNull(ingestTokens.revokedAt)));
-      return r;
+      if (!r) return undefined;
+      // A token written by a backend older than migration 007 has no household yet: its owner's household is the one that carries that owner string.
+      const householdId = r.householdId ?? (await db(sql).select({ id: households.id }).from(households).where(eq(households.legacyOwner, r.owner)))[0]?.id;
+      return householdId ? { ...r, householdId } : undefined;
     },
     async touch(id) {
       await db(sql).update(ingestTokens).set({ lastUsedAt: q`now()` }).where(eq(ingestTokens.id, id));
     },
-    ingest: (owner, name, bytes) => ingest(sql, owner, name, bytes),
+    ingest: (who, name, bytes) => ingest(sql, who, name, bytes),
   };
 }
 
@@ -90,7 +94,7 @@ export function ingestRoute(deps: TokenDeps, limiter = new RateLimiter(60, 10 * 
         results.push({ name: f.name, skipped: "not a PDF, image or ZIP" });
         continue;
       }
-      results.push(...(await deps.ingest(tok.owner, f.name, new Uint8Array(await f.arrayBuffer()))));
+      results.push(...(await deps.ingest({ owner: tok.owner, householdId: tok.householdId }, f.name, new Uint8Array(await f.arrayBuffer()))));
     }
     await deps.touch(tok.id);
     return c.json(summarise(results));
@@ -100,7 +104,7 @@ export function ingestRoute(deps: TokenDeps, limiter = new RateLimiter(60, 10 * 
 
 /** Token management for the Settings page; mounted under /v1, so the owner is already set. */
 export function tokenRoutes(sql: Sql) {
-  const app = new Hono<{ Variables: { owner: string } }>();
+  const app = new Hono<Env>();
   app.get("/tokens", async (c) => {
     const rows = await db(sql)
       .select({ id: ingestTokens.id, name: ingestTokens.name, created_at: ingestTokens.createdAt, last_used_at: ingestTokens.lastUsedAt })
@@ -115,7 +119,7 @@ export function tokenRoutes(sql: Sql) {
     const token = newToken();
     const [row] = await db(sql)
       .insert(ingestTokens)
-      .values({ owner: c.get("owner"), name: label, tokenHash: hashToken(token) })
+      .values({ owner: c.get("owner"), userId: c.get("userId"), householdId: c.get("householdId"), name: label, tokenHash: hashToken(token) })
       .returning({ id: ingestTokens.id, name: ingestTokens.name, created_at: ingestTokens.createdAt });
     return c.json({ ...row, token }, 201);
   });

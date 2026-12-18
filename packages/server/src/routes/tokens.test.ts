@@ -31,9 +31,9 @@ function app(limiter?: RateLimiter) {
   const good = newToken();
   const calls: string[] = [];
   const deps: TokenDeps = {
-    find: async (h) => (h === hashToken(good) ? { id: "t1", owner: "anna" } : undefined),
+    find: async (h) => (h === hashToken(good) ? { id: "t1", owner: "anna", userId: "u1", householdId: "h1" } : undefined),
     touch: async (id) => void calls.push(`touch ${id}`),
-    ingest: async (owner, name) => (calls.push(`ingest ${owner} ${name}`), [{ name, id: "f1" }]),
+    ingest: async (who, name) => (calls.push(`ingest ${who.owner} ${who.householdId} ${name}`), [{ name, id: "f1" }]),
   };
   return { good, calls, app: ingestRoute(deps, limiter) };
 }
@@ -60,7 +60,7 @@ test("ingest accepts a valid token as its owner", async () => {
   const r = await a.fetch(upload(good));
   expect(r.status).toBe(200);
   expect(await r.json()).toMatchObject({ queued: 1, duplicate: 0 });
-  expect(calls).toEqual(["ingest anna a.pdf", "touch t1"]);
+  expect(calls).toEqual(["ingest anna h1 a.pdf", "touch t1"]);
 });
 
 test("ingest skips other file types and rate-limits", async () => {

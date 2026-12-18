@@ -109,7 +109,7 @@ All amounts are integer Rappen (`bigint`). Floats never touch money.
 ## Schema
 
 `packages/core/src/db/schema.ts` declares every table in Drizzle (v1) and mirrors migrations
-001-006 exactly, including constraint names, defaults, checks and indexes. Money columns are
+001-007 exactly, including constraint names, defaults, checks and indexes. Money columns are
 `bigint({ mode: "bigint" })`, so a float amount cannot be declared. `finance_app` is declared
 with `.existing()`: ops create the role, no migration does. The server's queries use the
 typed builder through `db(sql)` (RFC 0002 step 2), and the schema is also the migration generator.
@@ -149,7 +149,43 @@ CI runs them in the `postgres integration` job (Postgres service pinned by diges
 ## Security model
 
 - Only `web` is exposed. It talks to `backend` server-side with a shared internal token and
-  the signed-in username; the browser never sees that token.
+  the signed-in identity (`x-finance-iss`, `x-finance-sub`, `x-finance-username`,
+  `x-finance-name`; the legacy `x-finance-user` is still sent for one release). The browser
+  never sees the token or these headers; client components only call `/api/v1/...` on web.
+  `iss` and `sub` are plain printable ASCII; username and name (and the legacy header) are
+  percent-encoded with `encodeURIComponent` and the backend decodes them with
+  `decodeURIComponent`. Missing, odd, over-long (255) or wrongly encoded values get 401, never
+  a forward.
 - `POST /api/ingest` is the only backend route meant for exposure. It takes per-device
   tokens, which are stored hashed, revocable, rate-limited and size-limited.
-- Sign-in is OpenID Connect with an explicit allow-list (`FINANCE_ALLOWED_USERS`).
+- Sign-in is OpenID Connect with an explicit allow-list (`FINANCE_ALLOWED_USERS`): entries are
+  usernames or `sub:<subject>`. A profile without `sub` or username is refused. The session
+  holds `iss`, `sub`, username and display name; `preferred_username` (or
+  `OIDC_USERNAME_CLAIM`) is display-only and never a key. On the first sign-in after the
+  upgrade, a user whose username matches an unclaimed pre-existing row claims it once, only
+  when the token's issuer equals `OIDC_ISSUER`.
+- Identity (RFC 0001, stage 1): the web app sends `x-finance-iss`, `x-finance-sub`,
+  `x-finance-username` and `x-finance-name` (username and name percent-encoded). The backend
+  resolves them to a `users` row by `(iss, sub)`; the username is display and claim only. A
+  migrated, unclaimed user (migration 007 makes one per old `owner`) is claimed once, on the first
+  sign-in whose issuer equals the backend's `OIDC_ISSUER` and whose username matches exactly
+  (case-sensitive, NFC). **The backend refuses to start without `OIDC_ISSUER`**, since otherwise
+  nothing could be claimed and migrated users would get empty households. Queries still filter by
+  `owner`, which is the household's `legacy_owner`, so a renamed IdP username keeps its data.
+  Issuers compare equal after dropping one trailing slash (nothing more lenient); when an unclaimed
+  migrated user matches by username but the issuer differs, the backend logs one warning per
+  (username, issuer) so the operator sees why that sign-in got an empty household. Usernames and
+  names containing control, zero-width or bidirectional characters (Unicode `Cc`/`Cf`) are refused
+  (a display name is dropped). Look-alike characters from other scripts (a Cyrillic `a` for a Latin
+  one) cannot be solved by normalisation: they stay distinct usernames, a known limit. In
+  `FINANCE_ALLOWED_USERS`, an entry starting with `sub:` matches only the subject and any other entry
+  only the username (trim and NFC on both sides), so a username can never satisfy a `sub:` entry.
+  **Residual risk (accepted by RFC 0001):** claiming a migrated user by username means an IdP that
+  lets users edit `preferred_username` lets someone take over an unclaimed migrated user's data
+  before the real person signs in. Disable username editing at the IdP, and have every migrated
+  user sign in once soon after upgrading (a claimed user can no longer be claimed).
+  Known behaviours: a migrated user who never signs in keeps their data under the unclaimed row;
+  the legacy `x-finance-user` header (removed next release) resolves a user without binding, and
+  creates an unbound user for an unknown name.
+- Upgrading to 007: stop the old backend before the new one migrates. Rows an old backend inserts
+  meanwhile have no `household_id`; stage 2 re-runs the backfill before it enforces NOT NULL.
