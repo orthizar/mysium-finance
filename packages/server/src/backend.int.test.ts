@@ -4,7 +4,7 @@ import { zipSync } from "fflate";
 import { Hono } from "hono";
 import { ingest } from "./ingest";
 import type { Env } from "./identity";
-import { asOwner, integration } from "./int-support";
+import { asOwner, hid, integration } from "./int-support";
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes } from "./routes/files";
 import { hashToken, ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
@@ -17,7 +17,6 @@ function appFor(sql: Sql): Call {
   const app = new Hono<Env>();
   app.use("*", async (c, next) => {
     const r = await asOwner(sql, c.req.header("x-owner") ?? "");
-    c.set("owner", r.owner);
     c.set("userId", r.userId);
     c.set("householdId", r.householdId);
     await next();
@@ -35,7 +34,7 @@ function appFor(sql: Sql): Call {
 const upload = async (sql: Sql, owner: string, ...files: [string, Uint8Array | string][]) => {
   const app = new Hono<Env>();
   const r = await asOwner(sql, owner);
-  app.use("*", async (c, next) => (c.set("owner", r.owner), c.set("userId", r.userId), c.set("householdId", r.householdId), next()));
+  app.use("*", async (c, next) => (c.set("userId", r.userId), c.set("householdId", r.householdId), next()));
   app.route("/v1", fileRoutes(sql));
   const form = new FormData();
   for (const [n, b] of files) form.append("file", new File([(typeof b === "string" ? new TextEncoder().encode(b) : b) as BlobPart], n));
@@ -72,15 +71,15 @@ integration("backend: files, ingest, transactions, summary", (db) => {
     const id = r1.json.results[0].id as string;
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     expect(Object.keys(r1.json.results[0]).sort()).toEqual(["id", "name"]);
-    const [f] = await sql`select owner, name, mime, size from files where id = ${id}`;
-    expect({ ...f }).toEqual({ owner, name: "a.pdf", mime: "application/pdf", size: 14 });
+    const [f] = await sql`select household_id, name, mime, size from files where id = ${id}`;
+    expect({ ...f }).toEqual({ household_id: (await asOwner(sql, owner)).householdId, name: "a.pdf", mime: "application/pdf", size: 14 });
     const jobs = await sql`select kind, requires, status, payload from jobs where payload->>'fileId' = ${id}`;
     expect(jobs.map((j) => ({ ...j }))).toEqual([{ kind: "parse", requires: "cpu", status: "queued", payload: { fileId: id } }]);
 
     // Same bytes under another name: duplicate, no new row, no new job.
     const r2 = await upload(sql, owner, ["renamed.pdf", "up-a pdf bytes"]);
     expect(r2.json.results).toEqual([{ name: "renamed.pdf", duplicate: true }]);
-    expect((await sql`select count(*)::int as n from files where owner = ${owner}`)[0]!.n).toBe(1);
+    expect((await sql`select count(*)::int as n from files where household_id = ${hid(sql, owner)}`)[0]!.n).toBe(1);
     expect(await jobCount(sql, id)).toBe(1);
 
     // Another owner may hold the same bytes.
@@ -95,7 +94,7 @@ integration("backend: files, ingest, transactions, summary", (db) => {
       ["note.txt", false, "not a PDF, camt.053 XML, CSV, image or ZIP"],
       ["bad.xml", false, "XML, but not camt.053"],
     ]);
-    const rows = await sql`select name, mime, kind from files where owner = ${owner} and name in ('one.png', 'three.webp') order by name`;
+    const rows = await sql`select name, mime, kind from files where household_id = ${hid(sql, owner)} and name in ('one.png', 'three.webp') order by name`;
     expect(rows.map((x) => ({ ...x }))).toEqual([
       { name: "one.png", mime: "image/png", kind: "receipt" },
       { name: "three.webp", mime: "image/webp", kind: "receipt" },
@@ -137,8 +136,8 @@ integration("backend: files, ingest, transactions, summary", (db) => {
     const [oldId, newId] = up.json.results.map((r: any) => r.id as string) as [string, string];
     await sql`update files set uploaded_at = '2025-01-10T10:00:00Z' where id = ${oldId}`;
     await sql`update files set uploaded_at = '2025-02-10T10:00:00Z' where id = ${newId}`;
-    await sql`insert into parses (file_id, parser, parser_version, status, summary) values (${oldId}, 'p', '1', 'ok', ${sql.json({ periodEnd: "2025-06-30" })})`;
-    await sql`insert into parses (file_id, parser, parser_version, status, current) values (${oldId}, 'p', '0', 'failed', false)`;
+    await sql`insert into parses (file_id, household_id, parser, parser_version, status, summary) values (${oldId}, ${hid(sql, owner)}, 'p', '1', 'ok', ${sql.json({ periodEnd: "2025-06-30" })})`;
+    await sql`insert into parses (file_id, household_id, parser, parser_version, status, current) values (${oldId}, ${hid(sql, owner)}, 'p', '0', 'failed', false)`;
     await upload(sql, "files-b", ["other.pdf", "files-b other"]);
 
     const list = await call(owner, "GET", "/files");
@@ -177,10 +176,10 @@ integration("backend: files, ingest, transactions, summary", (db) => {
 
   const seedTxns = async (sql: Sql, owner: string) => {
     const fileId = (await upload(sql, owner, ["s.pdf", `${owner} s`])).json.results[0].id as string;
-    const [acc] = await sql`insert into accounts (owner, kind, number, name) values (${owner}, 'account', ${owner + "-acc"}, 'Konto') returning id`;
+    const [acc] = await sql`insert into accounts (household_id, kind, number, name) values (${hid(sql, owner)}, 'account', ${owner + "-acc"}, 'Konto') returning id`;
     const add = async (date: string, amount: number, text: string, key: string, cat: string | null = null, cp: string | null = null, hint: string | null = null) => {
-      const [t] = await sql`insert into transactions (owner, account_id, file_id, booking_date, amount, text, details, counterparty, category_hint, category_id, fx, boxes, dedupe_key)
-        values (${owner}, ${acc!.id}, ${fileId}, ${date}, ${amount}, ${text}, ${["d1", "d2"]}, ${cp}, ${hint}, ${cat}, ${null}, ${sql.json([{ page: 1 }])}, ${key}) returning id`;
+      const [t] = await sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, details, counterparty, category_hint, category_id, fx, boxes, dedupe_key)
+        values (${hid(sql, owner)}, ${acc!.id}, ${fileId}, ${date}, ${amount}, ${text}, ${["d1", "d2"]}, ${cp}, ${hint}, ${cat}, ${null}, ${sql.json([{ page: 1 }])}, ${key}) returning id`;
       return t!.id as string;
     };
     return { fileId, add };
@@ -222,7 +221,7 @@ integration("backend: files, ingest, transactions, summary", (db) => {
     const exp = await add("2025-03-05", -10000, "Kino", "s3", "leisure.culture");
     const inc = await add("2025-04-01", 2500, "Rueckzahlung", "s4", "income.salary");
     await add("2025-04-02", -30000, "Sparen", "s5", "savings.funds");
-    await sql`insert into reimbursements (owner, expense_id, income_id) values (${owner}, ${exp}, ${inc})`;
+    await sql`insert into reimbursements (household_id, expense_id, income_id) values (${hid(sql, owner)}, ${exp}, ${inc})`;
     const res = await call(owner, "GET", "/summary/monthly");
     expect(res.status).toBe(200);
     expect(res.json).toEqual({
@@ -239,13 +238,14 @@ integration("backend: ingest tokens and CSV mappings", (db) => {
   test("create, list, revoke; the plain token is shown once and only its hash is stored", async () => {
     const { sql } = db();
     const call = appFor(sql);
+    const me = await asOwner(sql, "tok-a");
     const created = await call("tok-a", "POST", "/tokens", { name: "  Pixel  " });
     expect(created.status).toBe(201);
     expect(Object.keys(created.json).sort()).toEqual(["created_at", "id", "name", "token"]);
     expect(created.json.name).toBe("Pixel");
     expect(created.json.token).toStartWith("mf_");
-    const [stored] = await sql`select token_hash, owner from ingest_tokens where id = ${created.json.id}`;
-    expect({ ...stored }).toEqual({ token_hash: hashToken(created.json.token), owner: "tok-a" });
+    const [stored] = await sql`select token_hash, household_id, user_id from ingest_tokens where id = ${created.json.id}`;
+    expect({ ...stored }).toEqual({ token_hash: hashToken(created.json.token), household_id: me.householdId, user_id: me.userId });
     expect((await call("tok-a", "POST", "/tokens")).json.name).toBe("iPhone");
     expect((await call("tok-a", "POST", "/tokens", { name: "x".repeat(100) })).json.name).toHaveLength(60);
 
@@ -275,7 +275,7 @@ integration("backend: ingest tokens and CSV mappings", (db) => {
     const r = await post(t.token, "ing-a bytes");
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ queued: 1, duplicate: 0, skipped: 0, message: "Mysium Finance: 1 queued" });
-    expect((await sql`select count(*)::int as n from files where owner = 'ing-a'`)[0]!.n).toBe(1);
+    expect((await sql`select count(*)::int as n from files where household_id = ${hid(sql, 'ing-a')}`)[0]!.n).toBe(1);
     expect((await call("ing-a", "GET", "/tokens")).json.tokens[0].last_used_at).not.toBeNull();
     expect(await (await post(t.token, "ing-a bytes")).json()).toMatchObject({ queued: 0, duplicate: 1 });
     expect((await post("mf_unknown", "x")).status).toBe(401);
@@ -284,12 +284,12 @@ integration("backend: ingest tokens and CSV mappings", (db) => {
     expect(await sqlDeps(sql).find(hashToken(t.token))).toBeUndefined();
   });
 
-  test("sqlDeps.find returns id and owner of a live token, and ingest skips unsupported names", async () => {
+  test("sqlDeps.find returns the id, user and household of a live token, and ingest skips unsupported names", async () => {
     const { sql } = db();
     const call = appFor(sql);
     const { json: t } = await call("deps-a", "POST", "/tokens", {});
     const me = await asOwner(sql, "deps-a");
-    expect({ ...(await sqlDeps(sql).find(hashToken(t.token)))! }).toEqual({ id: t.id, owner: "deps-a", userId: me.userId, householdId: me.householdId });
+    expect({ ...(await sqlDeps(sql).find(hashToken(t.token)))! }).toEqual({ tokenId: t.id, userId: me.userId, householdId: me.householdId });
     expect(await ingest(sql, me, "n.txt", new Uint8Array([1]))).toEqual([{ name: "n.txt", skipped: "not a PDF, camt.053 XML, CSV, image or ZIP" }]);
   });
 

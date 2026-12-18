@@ -1,7 +1,7 @@
 import type { Sql } from "@finance/core";
 import { expect, test } from "bun:test";
-import { categoriseOwner } from "./categorise-job";
-import { addFile, integration, routes } from "./int-support";
+import { categoriseHousehold } from "./categorise-job";
+import { addFile, asOwner, hid, integration, routes } from "./int-support";
 
 // Characterisation of every route and statement in routes/money.ts and categorise-job.ts, on a real
 // database, so a change of how the SQL is written must not change a byte of what comes back.
@@ -21,13 +21,13 @@ function stable(value: unknown): unknown {
 
 async function world(sql: Sql, owner: string) {
   const file = await addFile(sql, owner, "konto.pdf", "rep", "application/pdf", `char-${owner}`);
-  const [acct] = await sql`insert into accounts (owner, kind, number) values (${owner}, 'account', ${"CH00" + owner}) returning id`;
+  const [acct] = await sql`insert into accounts (household_id, kind, number) values (${hid(sql, owner)}, 'account', ${"CH00" + owner}) returning id`;
   const a = acct!.id as string;
   const ids: Record<string, string> = {};
   let n = 0;
   const add = async (key: string, date: string, amount: number, category: string | null, text: string, extra: { source?: string; counterparty?: string; merchant?: string } = {}) => {
-    const [t] = await sql`insert into transactions (owner, account_id, file_id, booking_date, amount, text, category_id, category_source, counterparty, merchant, dedupe_key)
-                          values (${owner}, ${a}, ${file}, ${date}, ${amount}, ${text}, ${category}, ${extra.source ?? null}, ${extra.counterparty ?? null}, ${extra.merchant ?? null}, ${`k${n++}`}) returning id`;
+    const [t] = await sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, category_id, category_source, counterparty, merchant, dedupe_key)
+                          values (${hid(sql, owner)}, ${a}, ${file}, ${date}, ${amount}, ${text}, ${category}, ${extra.source ?? null}, ${extra.counterparty ?? null}, ${extra.merchant ?? null}, ${`k${n++}`}) returning id`;
     ids[key] = t!.id as string;
   };
   for (const d of ["2024-12-05", "2025-01-05", "2025-02-05"]) await add(`g${d}`, d, -3000, "food.groceries", "Pizzeria Roma", { merchant: "pizzeria roma", counterparty: "Pizzeria Roma" });
@@ -47,10 +47,10 @@ integration("money routes characterisation", (db) => {
     const call = await routes(sql);
     const owner = "char-a";
     const { ids } = await world(sql, owner);
-    await sql`insert into settings (owner, key, value) values (${owner}, 'classifier_eval', ${sql.json({ holdout: 3, applied: 2, precision: 0.5 } as never)})`;
-    await sql`insert into budgets (owner, category_id, monthly_limit) values (${owner}, 'food.groceries', 40000)`;
-    await sql`insert into goals (owner, name, target, saved, due) values (${owner}, 'Ferien', 500000, 1000, '2026-06-30'), (${owner}, 'Velo', 90000, 0, null)`;
-    await sql`insert into rules (owner, field, pattern, category_id) values (${owner}, 'merchant', 'pizzeria roma', 'food.groceries')`;
+    await sql`insert into settings (household_id, key, value) values (${hid(sql, owner)}, 'classifier_eval', ${sql.json({ holdout: 3, applied: 2, precision: 0.5 } as never)})`;
+    await sql`insert into budgets (household_id, category_id, monthly_limit) values (${hid(sql, owner)}, 'food.groceries', 40000)`;
+    await sql`insert into goals (household_id, name, target, saved, due) values (${hid(sql, owner)}, 'Ferien', 500000, 1000, '2026-06-30'), (${hid(sql, owner)}, 'Velo', 90000, 0, null)`;
+    await sql`insert into rules (household_id, field, pattern, category_id) values (${hid(sql, owner)}, 'merchant', 'pizzeria roma', 'food.groceries')`;
     await call(owner, "POST", `/transactions/${ids.expense}/reimbursements`, { incomeId: ids.payback });
 
     const out: Record<string, unknown> = {};
@@ -80,11 +80,11 @@ integration("money routes characterisation", (db) => {
     await q("cat similar again", "POST", `/transactions/${ids.unc1}/category`, { category: "food.restaurants", similar: true });
     out["foreign cat"] = await call("char-x", "POST", `/transactions/${ids.unc1}/category`, { category: "food.groceries" });
     out["rules"] = (await call(owner, "GET", "/rules")).json;
-    const ruleId = (await sql`select id from rules where owner = ${owner}`)[0]!.id as string;
+    const ruleId = (await sql`select id from rules where household_id = ${hid(sql, owner)}`)[0]!.id as string;
     await q("rule delete", "DELETE", `/rules/${ruleId}`);
     out["rules after"] = (await call(owner, "GET", "/rules")).json;
     out["rows"] = await sql`select category_id, category_source, category_confidence from transactions where id in ${sql([ids.unc1!, ids.unc2!])} order by booking_date`;
-    out["jobs"] = await sql`select requires, status, payload from jobs where payload->>'owner' = ${owner}`;
+    out["jobs"] = await sql`select requires, status, payload - 'householdId' as payload, payload->>'householdId' = h.id::text as for_household from jobs j join households h on h.id = j.household_id where h.legacy_owner = ${owner} and payload->>'householdId' = h.id::text`;
 
     await q("budget bad", "PUT", "/budgets/nope", { limit: 100 });
     await q("budget set", "PUT", "/budgets/food.groceries", { limit: 12345.6 });
@@ -105,28 +105,28 @@ integration("money routes characterisation", (db) => {
     await q("reimb foreign", "POST", `/transactions/${ids.expense}/reimbursements`, { incomeId: "00000000-0000-0000-0000-000000000000" });
     await q("reimb link", "POST", `/transactions/${ids.expense}/reimbursements`, { incomeId: ids.payback });
     await q("reimb again", "POST", `/transactions/${ids.expense}/reimbursements`, { incomeId: ids.payback });
-    out["reimb rows"] = await sql`select count(*)::int as n from reimbursements where owner = ${owner}`;
+    out["reimb rows"] = await sql`select count(*)::int as n from reimbursements where household_id = ${hid(sql, owner)}`;
     out["detail"] = (await call(owner, "GET", `/transactions/${ids.expense}`)).json;
     await q("reimb unlink", "DELETE", `/reimbursements/${ids.payback}`);
-    out["reimb rows after"] = await sql`select count(*)::int as n from reimbursements where owner = ${owner}`;
+    out["reimb rows after"] = await sql`select count(*)::int as n from reimbursements where household_id = ${hid(sql, owner)}`;
     await q("recategorise", "POST", "/recategorise");
     expect(stable(out)).toMatchSnapshot();
   });
 
-  test("categoriseOwner: labels, user labels kept, evaluation stored, owner scoped", async () => {
+  test("categoriseHousehold: labels, user labels kept, evaluation stored, household scoped", async () => {
     const { sql } = db();
     const owner = "char-c";
     const { ids } = await world(sql, owner);
     await world(sql, "char-c2");
-    await sql`insert into rules (owner, field, pattern, category_id) values (${owner}, 'merchant', 'kiosk nord', 'food.restaurants')`;
+    await sql`insert into rules (household_id, field, pattern, category_id) values (${hid(sql, owner)}, 'merchant', 'kiosk nord', 'food.restaurants')`;
     await sql`update transactions set category_id = 'food.restaurants', category_source = 'user', category_confidence = 1 where id = ${ids.unc2!}`;
-    await sql`insert into settings (owner, key, value) values (${owner}, 'auto_threshold', '0.9'::jsonb), (${owner}, 'own_names', ${sql.json(["Muster Anna"] as never)})`;
-    const res = await categoriseOwner(sql, owner);
-    const rows = await sql`select text, counterparty, merchant, category_id, category_source, category_confidence from transactions where owner = ${owner} order by booking_date, text`;
-    const [ev] = await sql`select value from settings where owner = ${owner} and key = 'classifier_eval'`;
-    const untouched = await sql`select count(*)::int as n from transactions where owner = 'char-c2' and category_source is not null`;
-    const again = await categoriseOwner(sql, owner);
-    const rows2 = await sql`select text, category_id, category_source from transactions where owner = ${owner} order by booking_date, text`;
+    await sql`insert into settings (household_id, key, value) values (${hid(sql, owner)}, 'auto_threshold', '0.9'::jsonb), (${hid(sql, owner)}, 'own_names', ${sql.json(["Muster Anna"] as never)})`;
+    const res = await categoriseHousehold(sql, (await asOwner(sql, owner)).householdId);
+    const rows = await sql`select text, counterparty, merchant, category_id, category_source, category_confidence from transactions where household_id = ${hid(sql, owner)} order by booking_date, text`;
+    const [ev] = await sql`select value from settings where household_id = ${hid(sql, owner)} and key = 'classifier_eval'`;
+    const untouched = await sql`select count(*)::int as n from transactions where household_id = ${hid(sql, 'char-c2')} and category_source is not null`;
+    const again = await categoriseHousehold(sql, (await asOwner(sql, owner)).householdId);
+    const rows2 = await sql`select text, category_id, category_source from transactions where household_id = ${hid(sql, owner)} order by booking_date, text`;
     expect(stable({ res, rows, ev, untouched, again, rows2 })).toMatchSnapshot();
   });
 });

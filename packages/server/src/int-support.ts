@@ -68,18 +68,20 @@ export async function addFile(sql: Sql, owner: string, name: string, kind: strin
   const b = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
   const sha = await put(b);
   const { householdId } = await asOwner(sql, owner);
-  const [row] = await sql`insert into files (owner, household_id, sha256, name, mime, size, kind) values (${owner}, ${householdId}, ${sha}, ${name}, ${mime}, ${b.length}, ${kind}) returning id`;
+  const [row] = await sql`insert into files (household_id, sha256, name, mime, size, kind) values (${householdId}, ${sha}, ${name}, ${mime}, ${b.length}, ${kind}) returning id`;
   return row!.id as string;
 }
 
-/** The routes under test, owner taken from the `x-owner` header instead of the backend's token check. */
+/** The household id of a legacy owner label (what the tests call a person), for SQL fragments: `where household_id = ${hid(owner)}`. */
+export const hid = (sql: Sql, owner: string) => sql`(select id from households where legacy_owner = ${owner})`;
+
+/** The routes under test, the person taken from the `x-owner` header (a test label, resolved like the legacy `x-finance-user`) instead of the backend's token check. */
 export async function routes(sql: Sql) {
   const { money } = await import("./routes/money");
   const { csvRoutes } = await import("./routes/csv");
   const app = new Hono<Env>();
   app.use("*", async (c, next) => {
     const r = await asOwner(sql, c.req.header("x-owner") ?? "");
-    c.set("owner", r.owner);
     c.set("userId", r.userId);
     c.set("householdId", r.householdId);
     await next();

@@ -6,15 +6,16 @@ import { freshDb, integration } from "./int-support";
 /** A top-level database test: skipped without DATABASE_URL, a failure under REQUIRE_DATABASE (the suite itself creates its own databases). */
 const dbTest = (name: string, fn: () => Promise<void>) => integration(name, () => void test(name, fn, 30_000));
 
-// Migration 007 (RFC 0001 stage 1) on an empty database and on one that already holds two owners' data.
+// Migration 007 (RFC 0001 stage 1, applied without 008) on an empty database and on one that already holds two owners' data.
 // Synthetic data only.
 const DIR = new URL("../../core/src/db/migrations/", import.meta.url);
 const files = readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort();
 const HOUSEHOLD_TABLES = ["files", "accounts", "statements", "transactions", "trades", "holdings", "rules", "budgets", "goals", "reimbursements", "settings", "ingest_tokens", "parses", "fees", "jobs"];
 
-/** Apply the migrations before 007 exactly as the runner would, so data can exist when 007 arrives. */
-async function migrateBefore007(sql: Sql) {
-  for (const f of files.filter((f) => f < "007")) {
+/** Apply the migrations before `bound` exactly as the runner would, so data can exist when the next one arrives. */
+async function migrateBefore(sql: Sql, bound: string) {
+  const done = new Set((await sql`select name from schema_migrations`.catch(() => [])).map((r) => r.name as string));
+  for (const f of files.filter((f) => f < bound && !done.has(f))) {
     await sql.unsafe(readFileSync(new URL(f, DIR), "utf8"));
     await sql`insert into schema_migrations (name) values (${f})`;
   }
@@ -44,7 +45,7 @@ async function seed(sql: Sql, owner: string, n: number) {
 dbTest("007 on an empty database creates the tables and no users", async () => {
   const fresh = await freshDb({ migrate: false });
   try {
-    await migrate(fresh.sql);
+    await migrateBefore(fresh.sql, "008");
     const [c] = await fresh.sql`select (select count(*) from users)::int as u, (select count(*) from households)::int as h, (select count(*) from memberships)::int as m`;
     expect(c).toEqual({ u: 0, h: 0, m: 0 });
     for (const t of HOUSEHOLD_TABLES) {
@@ -64,10 +65,10 @@ dbTest("007 backfills two owners: users, households, memberships and every row t
   const fresh = await freshDb({ migrate: false });
   const { sql } = fresh;
   try {
-    await migrateBefore007(sql);
+    await migrateBefore(sql, "007");
     await seed(sql, "anna", 1);
     await seed(sql, "ben", 2);
-    await migrate(sql);
+    await migrateBefore(sql, "008");
 
     const users = await sql`select username, oidc_issuer, oidc_subject from users order by username`;
     expect(users.map((u) => ({ ...u }))).toEqual([
@@ -99,8 +100,6 @@ dbTest("007 backfills two owners: users, households, memberships and every row t
     const snap = async () => JSON.stringify(await Promise.all(["users", "households", "memberships", ...HOUSEHOLD_TABLES].map((t) => sql.unsafe(`select * from ${t} order by 1, 2`))));
     const before = await snap();
     await sql.unsafe(readFileSync(new URL("007_households.sql", DIR), "utf8"));
-    expect(await snap()).toBe(before);
-    await migrate(sql);
     expect(await snap()).toBe(before);
   } finally {
     await fresh.drop();
