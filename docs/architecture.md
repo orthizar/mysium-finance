@@ -109,7 +109,7 @@ All amounts are integer Rappen (`bigint`). Floats never touch money.
 ## Schema
 
 `packages/core/src/db/schema.ts` declares every table in Drizzle (v1) and mirrors migrations
-001-008 exactly, including constraint names, defaults, checks and indexes. Money columns are
+001-009 exactly, including constraint names, defaults, checks and indexes (the policies of 009 are not declared there). Money columns are
 `bigint({ mode: "bigint" })`, so a float amount cannot be declared. `finance_app` is declared
 with `.existing()`: ops create the role, no migration does. The server's queries use the
 typed builder through `db(sql)` (RFC 0002 step 2), and the schema is also the migration generator.
@@ -131,8 +131,14 @@ The unit tests use fakes for the database. `packages/server/src/*.int.test.ts` r
 migrations and the server's SQL against a Postgres: the migration runner, `parseFile` for PDF,
 camt.053 and CSV (the reconciliation gate, the coverage check and its advisory lock), the CSV
 mapping routes, the fee ledger and `/fees`, the `/spending` and `/insights` netting, household
-scoping and private accounts, and migration 008 on seeded databases. Each suite creates its own database on the server `DATABASE_URL` points to and drops it
+scoping and private accounts, migration 008 on seeded databases, and row-level security (`rls.int.test.ts`). Each suite creates its own database on the server `DATABASE_URL` points to and drops it
 afterwards; files go to a temporary directory. All data is synthetic.
+
+`DATABASE_URL` is a superuser: it only creates the throwaway databases and the two roles
+(`finance_owner`, `finance_app`, created once per cluster when missing, with throwaway passwords),
+seeds rows and inspects them. The schema is migrated by `finance_owner`, and every route, job and
+identity call of the tests connects as `finance_app`, so the suites run under row-level security
+for real.
 
 Without `DATABASE_URL` they skip, with the reason printed, so `bun run test` stays green. To run them:
 
@@ -236,6 +242,160 @@ Known limits (accepted): privacy hides contents, not existence.
   privately by one member makes another member's identical shared row a silent no-op. The worker acts for a household,
 not a person, so parsing and categorising see private rows of that one household
 (`householdOf`); a categorise job's payload is `{ householdId }`, and a job an older backend queued
-with `{ owner }` is resolved once through `households.legacy_owner`. Row-level security and the
-`finance_app` role are the next stage; until then this is the only wall, enforced by the tests in
-`scoping.int.test.ts`.
+with `{ owner }` is resolved once through `households.legacy_owner`: since migration 009 that
+resolution is the job's own `household_id` column, which the migrations backfill from the payload.
+
+### Row-level security (RFC 0001, stage 3)
+
+The application filters above stay. Postgres enforces the same rule a second time, so a forgotten
+filter returns nothing instead of another household's rows.
+
+**Roles** (created by the operator, never by a migration):
+
+| Role | Owns tables | BYPASSRLS | Used by |
+|---|---|---|---|
+| `finance_owner` | yes | no | the one-shot `migrate` service only: `migrate()` and the category preset (`DATABASE_MIGRATE_URL`). The backend and the worker never hold its login |
+| `finance_app` | no | no | backend and worker at run time (`DATABASE_URL`): select, insert, update, delete on the data tables, no DDL, no TRUNCATE |
+
+`compose.yaml` mounts `scripts/postgres-init/10-finance-roles.sh` into the database container; it creates
+both roles (passwords from `FINANCE_OWNER_PASSWORD` and `FINANCE_APP_PASSWORD`, passed as secret files)
+the first time the volume is initialised, and makes `finance_owner` the owner of the database. The
+Postgres superuser (`POSTGRES_USER`) is for administration only.
+
+**Migrating is a separate, one-shot step.** The `migrate` service of `compose.yaml` (`command: ["migrate"]`, `restart: "no"`) runs
+`packages/server/src/migrate-cli.ts` with the same image: it applies the migrations under their advisory lock, seeds the category preset
+and exits 0. It is the only service that gets the `finance_owner` secret and `DATABASE_MIGRATE_URL`. `backend` and `worker` wait for it
+(`depends_on: migrate: condition: service_completed_successfully`), mount no owner secret and read no `DATABASE_MIGRATE_*` variable
+(tests read the sources and `compose.yaml` to keep it so). They only check, at start, that `schema_migrations` holds every migration file the
+image ships (`finance_app` may read that table, not write it). So code running in the backend has no owner login to reach for: it cannot drop a
+policy, turn off `FORCE`, or read what row-level security hides.
+
+**Existing installs** (the volume already holds data, so the init script does not run again). Do these in order:
+
+1. **Back up.** `pg_dump` the database (and the `files` volume) and keep it until the new version has run.
+2. **Stop the backend and the worker** (`docker compose stop backend worker`). Leave `db` running.
+3. **Create the two roles** as the Postgres superuser of your volume (`POSTGRES_USER`), with two different
+   generated passwords, and hand the database over. Passwords come from your shell or a file, never from the repo:
+   ```bash
+   FINANCE_OWNER_PASSWORD=$(openssl rand -hex 24); FINANCE_APP_PASSWORD=$(openssl rand -hex 24)   # put both in .env
+   docker compose exec -T db psql -U finance -d finance -v ON_ERROR_STOP=1 \
+     -v owner_pw="$FINANCE_OWNER_PASSWORD" -v app_pw="$FINANCE_APP_PASSWORD" <<'SQL'
+   create role finance_owner login nosuperuser nobypassrls nocreatedb nocreaterole password :'owner_pw';
+   create role finance_app   login nosuperuser nobypassrls nocreatedb nocreaterole password :'app_pw';
+   alter database finance owner to finance_owner;                 -- your database name
+   revoke temporary on database finance from public;               -- no temporary tables for the application
+   revoke create on schema public from public;
+   revoke execute on function lo_creat(integer), lo_create(oid), lo_import(text), lo_import(text, oid) from public;
+   alter role finance_app set idle_in_transaction_session_timeout = '60s';
+   alter role finance_app set statement_timeout = '120s';
+   SQL
+   ```
+   (The same statements the init script runs; with `psql -v` the passwords are visible in the process list for
+   a moment, so run this on the host you trust, or use `\set owner_pw \`cat /path/to/file\`` as the init script does. The
+   revokes are done here and not in migration 009: 009 runs as `finance_owner`, which cannot revoke on a schema or a catalog function it does not own.)
+4. **Run the `migrate` service once, with the OLD superuser.** Migration 009 has to take ownership of the tables, which only a
+   superuser (or their owner) may do. Pull the new `compose.yaml` and images, then, with your Postgres superuser password
+   (percent-encode special characters in it; nothing is written to `.env`):
+   ```bash
+   docker compose pull
+   read -rs -p 'Postgres superuser password: ' PGPW; echo
+   docker compose run --rm -e DATABASE_MIGRATE_URL="postgres://finance:${PGPW}@db:5432/finance" migrate
+   unset PGPW
+   ```
+   (A password in the URL wins over the secret file.) 009 transfers every table to `finance_owner`, enables and forces RLS, creates the
+   policies and grants `finance_app`; the command prints `[migrate] done` and exits 0. From now on the superuser is not used by the
+   application at all, and every later start of the stack runs `migrate` as `finance_owner` by itself.
+5. **Start the stack:** `docker compose up -d`. `DATABASE_URL` is `finance_app` for the backend and the worker (the compose default, password from
+   the `finance_app_password` secret); `migrate` runs first, the backend and worker start when it has completed.
+
+What fails closed at each wrong step (the process exits, nothing is half-applied, no data is exposed):
+
+| Mistake | What you see |
+|---|---|
+| `DATABASE_URL` is still the old superuser (or any BYPASSRLS role) | backend and worker, before anything else: `refusing to start: database role "finance" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Row-level security).` |
+| The backend or worker starts on a database that was not migrated (step 4 skipped) | `refusing to start: cannot read schema_migrations (permission denied for table schema_migrations); the database is not migrated for this version. Run the migrate service first (docs/architecture.md, Row-level security).` On a partly migrated database: `refusing to start: the database is not fully migrated (missing 009_households_rls.sql). Run the migrate service first (...)`. Compose never starts them without a completed `migrate`. |
+| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name = '009_households_rls.sql';` as the superuser and redo step 4 (009 is idempotent). |
+| Step 4 as `finance_owner` before the tables were handed over (the default `migrate` service on an old volume) | `[migrate] failed: permission denied for table jobs` (the first table statement of 009; `permission denied for schema public` if step 3's `alter database` was skipped), exit code 1; 009 rolls back completely and `docker compose up` stops with `service "migrate" didn't complete successfully`. |
+| `DATABASE_MIGRATE_URL` unset in the migrate service | `[migrate] DATABASE_MIGRATE_URL is not set: it names the schema owner (finance_owner), docs/architecture.md, Row-level security`, exit code 1. |
+| `finance_app` does not exist or has another password | `role "finance_app" does not exist` or `password authentication failed for user "finance_app"` from the first query. |
+
+**Request bodies are read before the transaction opens.** `inRequest` buffers the whole body (multipart, ZIP, files, JSON) with a size limit
+(200 MB for `POST /v1/files`, 1 MB for every other request; over the limit is `413` with no database connection used) and only then opens
+`withCtx`; handlers read the buffered body with `c.req.parseBody()` / `c.req.json()`. A client that uploads slowly or stalls mid-body
+therefore holds its own socket and nothing in the pool, so a few slow uploads cannot starve the backend. (The 401 check and the identity
+resolution come first; resolution is one short statement.)
+
+**Timeouts on `finance_app`** (set per role by the init script and by step 3): `idle_in_transaction_session_timeout = 60s` ends a
+transaction that sits idle, so a hung handler or a lost client cannot hold a pooled connection and its locks for ever; nothing legitimate
+idles that long, since bodies are read before a transaction opens and jobs hold none while they work. `statement_timeout = 120s` stops a
+runaway query. **These are an operational safety net, not a security boundary**: a role may override its own session defaults
+(`alter role finance_app set ...`, or `set statement_timeout` in a session), so anyone who can run SQL as `finance_app` can lift them. They do
+not apply to `finance_owner` (migrations).
+
+**Fail closed.** Backend and worker refuse to start (one line, exit 1; see the table above) when the role behind `DATABASE_URL` is a
+superuser or has `BYPASSRLS`, when the database is not fully migrated, and when no policy applies to the role. They never migrate. Migrations that
+change rows after 009 run as `finance_owner`, which `FORCE` binds as well: they must `alter table ... no force row level security` around those
+statements (or set a context).
+
+**Jobs hold no connection while they work.** The worker gives `parseFile`, `parseCsvFile` and `categoriseHousehold` a `Run` (a short
+`withCtx` per call): the file row is read in one short transaction, the heavy work (reading the stored file, OCR, parsing, classifier
+training; up to minutes) runs outside any transaction, and a second short transaction writes, with the advisory lock and the
+reconcile, overlap and foreign-account decisions inside it. HTTP requests are one transaction each.
+
+**Context.** `withCtx` (`packages/core/src/db/context.ts`) opens a transaction and sets
+`app.household_id`, `app.user_id` and `app.worker` with one parameterised
+`select set_config(..., true)` (never `SET`, never string-built SQL; a test keeps `sql.raw` and `unsafe(` out of the sources),
+transaction-local, so a pooled connection never carries a household into the next request. After identity
+resolution the backend runs the whole request in `withCtx` and handlers read the transaction
+(`txOf(c)` / `dbOf(c)`, type `Scoped`); the route factories take no pool. The transaction rolls back when a
+handler throws or answers 5xx. The worker runs each job in `withCtx({ householdId: job.household_id, worker: true })`; the job
+queue itself (`jobs`, ids not finances) has no RLS.
+
+**Policies** (migration 009; `app_household()` and `app_user()` read the settings and are null when unset, so an unset context matches no row):
+
+- tables with `private_to` (files, accounts, statements, transactions, trades, holdings, fees):
+  `household_id = app_household() and (private_to is null or private_to = app_user())`;
+- rules, budgets, goals, reimbursements, parses: `household_id = app_household()`;
+- settings and ingest tokens: the household half and `user_id is null or user_id = app_user()` (a personal value or token is its owner's);
+- categories: select the preset (household null) or the own household's, only inside a context; insert, update and delete only
+  the own household's. The preset is read-only to the app (a `finance_owner` policy lets the owner seed it);
+- the worker's second permissive policy on every table above except categories: `household_id = app_household() and app_user() is null and current_setting('app.worker', true) = 'on'`.
+  The household condition is part of it: permissive policies are OR-ed, and without it the worker would see every household;
+- `users`, `households`, `memberships`: select only, a user sees themself, their memberships and the households those name;
+  nothing is writable by the app. `finance_owner` has a policy on them (and select on ingest tokens) for the functions below.
+
+**Before a context exists** (sign-in, ingest token) two `security definer` functions owned by `finance_owner`
+(`set search_path = pg_catalog, public, pg_temp`, every table schema-qualified, `execute` only for `finance_app`)
+do the work: `resolve_identity(...)` is the claim-once, race-safe resolution of `identity.ts`, `find_ingest_token(hash)`
+returns one live token's id, user and household. The tables themselves are unreadable to `finance_app` without a context.
+
+**Threats considered and what answers them**
+
+- *Permissive policies OR together*: the worker policy repeats the household condition; a test reads as every context with the filter removed.
+- *`security definer` hijack*: pinned `search_path` with `pg_temp` last, schema-qualified names, no `public` execute, a test pins the list of definer functions.
+- *The table owner bypasses RLS*: `FORCE` on every table; the owner reads and writes nothing without a policy.
+- *Connection reuse*: transaction-local settings only; a test alternates contexts on a pool of one connection.
+- *The worker flag*: it widens only a context with no user and still names one household; a request never sets it.
+- *Default privileges and sequences*: none are set, so a new table is closed to `finance_app` until a migration grants it and a policy covers it; a coverage test fails for any table with a household that lacks forced RLS and a policy, and for any table `finance_app` can write that is neither under RLS nor `jobs`.
+- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above.
+- *COPY and TRUNCATE*: `finance_app` has neither TRUNCATE nor REFERENCES nor TRIGGER; COPY follows insert and the policies.
+- *The users table*: unreadable beyond oneself; sign-in goes through the definer function.
+- *Error messages*: a denied write reports `new row violates row-level security policy` with the table name and no data; handlers answer their existing errors.
+- *The application holding the owner login*: it does not; only the one-shot `migrate` service does, and tests keep the backend, the worker and their compose services free of it.
+- *Temporary tables, objects in the schema, large objects, role attributes*: revoked or not grantable to `finance_app` (init script and tests); it can still change its own session defaults, which is why the timeouts are a safety net.
+
+### Threat model (row-level security)
+
+The wall protects against **a missing or wrong filter in application code**: a query that forgets `household_id` or `private_to`, a join that
+reaches the other household's rows, a new route written without `visible()`. In those cases Postgres answers with nothing, and the tests prove it
+for every table with the application filters removed.
+
+It does **not** protect against someone who can run **arbitrary SQL as `finance_app`** (a SQL injection, or code execution in the backend or the
+worker). They can set the context settings themselves (`app.household_id`, `app.user_id`, `app.worker`) and so read any household; call
+`resolve_identity` with any username; retarget rows in `jobs`, which has no RLS by design (it holds ids, not finances); and set `private_to` to
+themselves on shared rows they can already see. Nothing here changes that, and nothing claims to. What limits the damage is that `finance_app` cannot
+change the schema, policies or roles, cannot read the migration login (it is not in the backend at all), and that the application builds no SQL
+from request data (a test keeps `sql.raw` and `unsafe(` out of the sources).
+
+`finance_owner`, the Postgres superuser and anyone with access to the database host or its backups see everything, private accounts included. Private
+means hidden from other members of the household, not from administrators.

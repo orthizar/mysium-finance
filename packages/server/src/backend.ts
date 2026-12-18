@@ -1,6 +1,5 @@
-import { connect, migrate } from "@finance/core";
 import { Hono } from "hono";
-import { seedCategories } from "./categorise-job";
+import { openDatabase } from "./database";
 import { authMiddleware, requiredIssuer, type Env } from "./identity";
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes, MAX_UPLOAD } from "./routes/files";
@@ -13,9 +12,7 @@ import { ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
  * here directly: POST /api/ingest, authenticated by a per-device ingest token.
  */
 const ISSUER = requiredIssuer(process.env.OIDC_ISSUER); // before anything touches the database
-const sql = connect();
-await migrate(sql);
-await seedCategories(sql);
+const sql = await openDatabase();
 const INTERNAL = (await Bun.file(process.env.FINANCE_INTERNAL_TOKEN_FILE ?? "/run/secrets/internal_token").text()).trim();
 
 const app = new Hono<Env>();
@@ -28,10 +25,10 @@ app.get("/health", async (c) => {
 app.use("/v1/*", authMiddleware(sql, INTERNAL, ISSUER));
 
 app.route("/", ingestRoute(sqlDeps(sql)));
-app.route("/v1", tokenRoutes(sql));
-
-app.route("/v1", fileRoutes(sql));
-app.route("/v1", money(sql));
-app.route("/v1", csvRoutes(sql));
+// Handlers get the request's transaction (household context set), never the pool.
+app.route("/v1", tokenRoutes());
+app.route("/v1", fileRoutes());
+app.route("/v1", money());
+app.route("/v1", csvRoutes());
 
 export default { port: Number(process.env.PORT ?? 8080), fetch: app.fetch, maxRequestBodySize: MAX_UPLOAD };

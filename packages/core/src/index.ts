@@ -3,7 +3,8 @@ export * from "./ocr";
 export * from "./parsers";
 export * from "./counterparty";
 export * as jobs from "./jobs";
-export { connect, db, migrate, type Db, type Sql, type Tx } from "./db";
+export { assertMigrated, connect, db, migrate, type Db, type Runner, type Sql, type Tx } from "./db";
+export { withCtx, assertSafeRole, assertPoliciesApply, type Scoped, type Ctx as DbCtx } from "./db/context";
 export * as schema from "./db/schema";
 export { bigintsToStrings } from "./db/json";
 /** The query operators (`eq`, `and`, `sql`, ...) for packages that do not depend on drizzle-orm themselves. */

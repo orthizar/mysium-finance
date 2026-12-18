@@ -1,8 +1,8 @@
-import { db, orm, schema, type Sql } from "@finance/core";
+import { db, orm, schema, withCtx, type Sql } from "@finance/core";
 import { Hono } from "hono";
 import { ingest, type Ingested } from "../ingest";
 import type { Env } from "../identity";
-import type { Ctx } from "../scope";
+import { dbOf, type Ctx } from "../scope";
 
 /** Ingest tokens: `mf_` + 32 random bytes, base64url. Only the SHA-256 is stored. */
 export function newToken(): string {
@@ -31,31 +31,38 @@ export class RateLimiter {
 export const MAX_INGEST = 50 * 1024 * 1024;
 const ACCEPT = /\.(pdf|zip|csv|jpe?g|png|heic|webp)$/i;
 
+export interface Found {
+  tokenId: string;
+  userId: string;
+  householdId: string;
+}
+
 export interface TokenDeps {
   /** The token's id, user and household, for a live (not revoked) token with this hash whose user still belongs to its household. */
-  find(hash: string): Promise<{ tokenId: string; userId: string; householdId: string } | undefined>;
-  touch(tokenId: string): Promise<void>;
+  find(hash: string): Promise<Found | undefined>;
+  touch(tok: Found): Promise<void>;
   ingest(who: Ctx, name: string, bytes: Uint8Array): Promise<Ingested[]>;
 }
 
 const { and, desc, eq, isNull, sql: q } = orm;
-const { ingestTokens, memberships } = schema;
+const { ingestTokens } = schema;
 
-export function sqlDeps(sql: Sql): TokenDeps {
+/**
+ * The ingest route has no session and so no context yet: the token is looked up by the security
+ * definer function `find_ingest_token` (the tokens table is unreadable without a context), and
+ * everything after that runs in the token's household and user, like a request of that member.
+ */
+export function sqlDeps(pool: Sql): TokenDeps {
   return {
     async find(hash) {
-      // The membership join makes a token die with the person's place in the household.
-      const [r] = await db(sql)
-        .select({ tokenId: ingestTokens.id, userId: memberships.userId, householdId: ingestTokens.householdId })
-        .from(ingestTokens)
-        .innerJoin(memberships, and(eq(memberships.userId, ingestTokens.userId), eq(memberships.householdId, ingestTokens.householdId)))
-        .where(and(eq(ingestTokens.tokenHash, hash), isNull(ingestTokens.revokedAt)));
-      return r;
+      // The function's membership join makes a token die with the person's place in the household.
+      const [r] = await pool`select token_id, user_id, household_id from find_ingest_token(${hash})`;
+      return r ? { tokenId: r.token_id as string, userId: r.user_id as string, householdId: r.household_id as string } : undefined;
     },
-    async touch(tokenId) {
-      await db(sql).update(ingestTokens).set({ lastUsedAt: q`now()` }).where(eq(ingestTokens.id, tokenId));
+    async touch(tok) {
+      await withCtx(pool, { householdId: tok.householdId, userId: tok.userId }, (tx) => db(tx).update(ingestTokens).set({ lastUsedAt: q`now()` }).where(eq(ingestTokens.id, tok.tokenId)));
     },
-    ingest: (who, name, bytes) => ingest(sql, who, name, bytes),
+    ingest: (who, name, bytes) => withCtx(pool, who, (tx) => ingest(tx, who, name, bytes)),
   };
 }
 
@@ -96,17 +103,17 @@ export function ingestRoute(deps: TokenDeps, limiter = new RateLimiter(60, 10 * 
       }
       results.push(...(await deps.ingest({ householdId: tok.householdId, userId: tok.userId }, f.name, new Uint8Array(await f.arrayBuffer()))));
     }
-    await deps.touch(tok.tokenId);
+    await deps.touch(tok);
     return c.json(summarise(results));
   });
   return app;
 }
 
 /** Token management for the Settings page; mounted under /v1, so the household and user are already set. A token is personal: a member lists and revokes their own. */
-export function tokenRoutes(sql: Sql) {
+export function tokenRoutes() {
   const app = new Hono<Env>();
   app.get("/tokens", async (c) => {
-    const rows = await db(sql)
+    const rows = await dbOf(c)
       .select({ id: ingestTokens.id, name: ingestTokens.name, created_at: ingestTokens.createdAt, last_used_at: ingestTokens.lastUsedAt })
       .from(ingestTokens)
       .where(and(eq(ingestTokens.householdId, c.get("householdId")), eq(ingestTokens.userId, c.get("userId")), isNull(ingestTokens.revokedAt)))
@@ -117,14 +124,14 @@ export function tokenRoutes(sql: Sql) {
     const body = await c.req.json<{ name?: string }>().catch(() => ({}) as { name?: string });
     const label = (body.name ?? "").trim().slice(0, 60) || "iPhone";
     const token = newToken();
-    const [row] = await db(sql)
+    const [row] = await dbOf(c)
       .insert(ingestTokens)
       .values({ userId: c.get("userId"), householdId: c.get("householdId"), name: label, tokenHash: hashToken(token) })
       .returning({ id: ingestTokens.id, name: ingestTokens.name, created_at: ingestTokens.createdAt });
     return c.json({ ...row, token }, 201);
   });
   app.delete("/tokens/:id", async (c) => {
-    const r = await db(sql)
+    const r = await dbOf(c)
       .update(ingestTokens)
       .set({ revokedAt: q`now()` })
       .where(and(eq(ingestTokens.id, c.req.param("id")), eq(ingestTokens.householdId, c.get("householdId")), eq(ingestTokens.userId, c.get("userId")), isNull(ingestTokens.revokedAt)))

@@ -95,7 +95,9 @@ cannot change the (immutable) release or the images. It:
    keyless signature with the identity of this repository's release workflow on `main` or the
    tag. It also checks that the `X.Y.Z` tag still resolves to that digest;
 3. pulls the server by digest and starts it against a Postgres service container (pinned by
-   digest). It requires `/health` to answer, every migration shipped in the image to be recorded
+   digest). It creates `finance_owner` and `finance_app` there (the backend refuses a superuser), runs the
+   one-shot `migrate` command as the owner (the only step with that login), then starts the backend and the worker as
+   `finance_app` with no migration variables. It requires the worker to be running, `/health` to answer, every migration shipped in the image to be recorded
    in `schema_migrations`, and `/v1/status` to refuse a call without the token and answer one with it;
 4. pulls the web image by digest and requires `/signin` to answer 200.
 

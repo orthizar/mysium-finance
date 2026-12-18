@@ -1,7 +1,9 @@
 # Example deployment. Put a TLS reverse proxy in front of `web` (port 8080), and optionally
 # route `POST /api/ingest` to `backend` (port 8080) for iOS share-sheet uploads.
 x-server-env: &server-env
-  DATABASE_URL: postgres://finance:${POSTGRES_PASSWORD}@db:5432/finance
+  # finance_app: DML only, bound by row-level security. The one-shot `migrate` service (below) is the only one that migrates, as finance_owner.
+  DATABASE_URL: postgres://finance_app@db:5432/finance
+  DATABASE_PASSWORD_FILE: /run/secrets/finance_app_password
   FINANCE_INTERNAL_TOKEN_FILE: /run/secrets/internal_token
   FINANCE_FILES_DIR: /data/files
   FINANCE_OWN_NAMES: ${FINANCE_OWN_NAMES:-}
@@ -30,18 +32,35 @@ services:
     environment:
       <<: *server-env
       OIDC_ISSUER: ${OIDC_ISSUER}
-    secrets: [internal_token]
+    secrets: [internal_token, finance_app_password]
     volumes: [files:/data/files]
-    depends_on: [db]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
 
   worker:
     image: ghcr.io/orthizar/mysium-finance-server:0.3.0 # x-release-please-version
     command: ["worker"]
     restart: unless-stopped
     environment: *server-env
-    secrets: [internal_token]
+    secrets: [internal_token, finance_app_password]
     volumes: [files:/data/files]
-    depends_on: [db]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Applies the migrations and seeds the category preset, then exits. The ONLY holder of the schema
+  # owner's login: the backend and the worker never migrate and have no owner credentials, so code
+  # running in them cannot change policies or read what row-level security hides. An existing install
+  # runs it once with the old superuser: docs/architecture.md, Row-level security.
+  migrate:
+    image: ghcr.io/orthizar/mysium-finance-server:0.3.0 # x-release-please-version
+    command: ["migrate"]
+    restart: "no"
+    environment:
+      DATABASE_MIGRATE_URL: postgres://finance_owner@db:5432/finance
+      DATABASE_MIGRATE_PASSWORD_FILE: /run/secrets/finance_owner_password
+    secrets: [finance_owner_password]
+    depends_on:
+      db: { condition: service_healthy }
 
   db:
     image: postgres:17-alpine
@@ -50,11 +69,24 @@ services:
       POSTGRES_DB: finance
       POSTGRES_USER: finance
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    volumes: [db:/var/lib/postgresql/data]
+    volumes:
+      - db:/var/lib/postgresql/data
+      # Creates finance_owner and finance_app on a new data directory (an existing one: docs/architecture.md, Row-level security).
+      - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
+    secrets: [finance_owner_password, finance_app_password]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finance -d finance"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
 
 secrets:
   internal_token:
     environment: FINANCE_INTERNAL_TOKEN
+  finance_owner_password:
+    environment: FINANCE_OWNER_PASSWORD
+  finance_app_password:
+    environment: FINANCE_APP_PASSWORD
 
 volumes:
   files:

@@ -1,9 +1,9 @@
-import { db, extractDocument, orm, parse as parseDoc, parseCamt053, PARSER_VERSION, reclassify, schema, type Check, type Extracted, type ParsedStatement, type Sql } from "@finance/core";
+import { db, extractDocument, orm, parse as parseDoc, parseCamt053, PARSER_VERSION, reclassify, schema, type Check, type Extracted, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
-import { visibleTo } from "./scope";
+import { visibleTo, type Run } from "./scope";
 import { pathOf } from "./store";
 
 const { files, fees, holdings, parses, statements, trades, transactions } = schema;
@@ -27,24 +27,30 @@ export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: str
  * Parse one stored file and replace its statement and bookings. Idempotent.
  * `extract` and `parse` are replaceable for tests only.
  */
-export async function parseFile(sql: Sql, fileId: string, extract = readAndExtract, parse = parseDoc) {
+export async function parseFile(run: Run, fileId: string, extract = readAndExtract, parse = parseDoc) {
+  // 1. A short transaction: the file row (and its kind, when it is classified again). No connection is held afterwards.
+  const file = await run(async (sql) => {
   const [file] = await db(sql)
     .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
     .from(files)
     .where(eq(files.id, fileId));
-  if (!file) return;
+  if (!file) return undefined;
   // Files stored before a kind was known (or before its parser existed) are classified again.
   const kind = reclassify(file.kind, file.name);
   if (kind !== file.kind) {
     await db(sql).update(files).set({ kind }).where(and(eq(files.id, fileId), eq(files.householdId, file.householdId)));
     file.kind = kind;
   }
-  if (file.kind === "camt053") return parseCamtFile(sql, file);
-  if (file.kind === "csv") return parseCsvFile(sql, file);
+  return file;
+  });
+  if (!file) return;
+  if (file.kind === "camt053") return parseCamtFile(run, file);
+  if (file.kind === "csv") return parseCsvFile(run, file);
   // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed.
   // extractDocument turns OCR failures (crash, timeout, limits) into a note, which ends as a
   // 'review' parse. A file that cannot be read, or text extraction that throws, is NOT swallowed:
   // the job fails and is retried, and the file's existing statements and bookings are kept.
+  // 2. Outside any transaction: reading the stored file, OCR and parsing can take minutes.
   const ex: Extracted = await extract(file);
   const { pdf, ocr } = ex;
   let note = ex.note;
@@ -59,7 +65,8 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
     note = `read by OCR; the parser could not make sense of it: ${(e as Error).message}`.slice(0, 300);
   }
 
-  await db(sql).transaction(async (tx) => {
+  // 3. A second short transaction writes everything; the reconcile, overlap and foreign-account decisions are made inside it.
+  await run((sql) => db(sql).transaction(async (tx) => {
     const hid = file.householdId;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
     // Rows in an account that is now private to somebody else stay as they are.
@@ -153,7 +160,7 @@ export async function parseFile(sql: Sql, fileId: string, extract = readAndExtra
       summary: { account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length },
     });
     if (books && !taken && (cover?.ok ?? true)) await storeStatement(tx, file, r);
-  });
+  }));
 }
 
 interface FileRow {
@@ -165,7 +172,7 @@ interface FileRow {
 }
 
 /** camt.053: one file may hold several statements, each gated by its own balances. */
-async function parseCamtFile(sql: Sql, file: FileRow) {
+async function parseCamtFile(run: Run, file: FileRow) {
   const fileId = file.id;
   let stmts: ParsedStatement[] = [];
   let error: string | null = null;
@@ -174,7 +181,7 @@ async function parseCamtFile(sql: Sql, file: FileRow) {
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
-  await db(sql).transaction(async (tx) => {
+  await run((sql) => db(sql).transaction(async (tx) => {
     const hid = file.householdId;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
     const kept = await foreignAccountIds(tx, file);
@@ -202,5 +209,5 @@ async function parseCamtFile(sql: Sql, file: FileRow) {
       summary: { account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length },
       error,
     });
-  });
+  }));
 }

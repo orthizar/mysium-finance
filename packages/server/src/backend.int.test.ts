@@ -2,12 +2,13 @@ import { expect, test } from "bun:test";
 import type { CsvMapping, Sql } from "@finance/core";
 import { zipSync } from "fflate";
 import { Hono } from "hono";
-import { ingest } from "./ingest";
+
 import type { Env } from "./identity";
-import { asOwner, hid, integration } from "./int-support";
+import { asOwner, hid, integration, ingest, sqlDeps, appOf } from "./int-support";
+import { inRequest } from "./request";
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes } from "./routes/files";
-import { hashToken, ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
+import { hashToken, ingestRoute, tokenRoutes } from "./routes/tokens";
 
 // Characterisation of the backend's own SQL: files, ingest, transactions, summary, tokens, CSV mappings.
 // Synthetic data only.
@@ -19,11 +20,11 @@ function appFor(sql: Sql): Call {
     const r = await asOwner(sql, c.req.header("x-owner") ?? "");
     c.set("userId", r.userId);
     c.set("householdId", r.householdId);
-    await next();
+    await inRequest(appOf(sql), c, next);
   });
-  app.route("/v1", fileRoutes(sql));
-  app.route("/v1", tokenRoutes(sql));
-  app.route("/v1", csvRoutes(sql));
+  app.route("/v1", fileRoutes());
+  app.route("/v1", tokenRoutes());
+  app.route("/v1", csvRoutes());
   return async (owner, method, path, body) => {
     const res = await app.request(`/v1${path}`, { method, headers: { "x-owner": owner, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     const json = (res.headers.get("content-type") ?? "").includes("json") ? await res.clone().json() : undefined;
@@ -34,8 +35,8 @@ function appFor(sql: Sql): Call {
 const upload = async (sql: Sql, owner: string, ...files: [string, Uint8Array | string][]) => {
   const app = new Hono<Env>();
   const r = await asOwner(sql, owner);
-  app.use("*", async (c, next) => (c.set("userId", r.userId), c.set("householdId", r.householdId), next()));
-  app.route("/v1", fileRoutes(sql));
+  app.use("*", async (c, next) => (c.set("userId", r.userId), c.set("householdId", r.householdId), inRequest(appOf(sql), c, next)));
+  app.route("/v1", fileRoutes());
   const form = new FormData();
   for (const [n, b] of files) form.append("file", new File([(typeof b === "string" ? new TextEncoder().encode(b) : b) as BlobPart], n));
   const res = await app.request("/v1/files", { method: "POST", body: form });

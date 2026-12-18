@@ -1,5 +1,6 @@
-import type { Sql } from "@finance/core";
+import type { Scoped, Sql } from "@finance/core";
 import type { MiddlewareHandler } from "hono";
+import { inRequest } from "./request";
 
 /**
  * Who a request is, resolved from the headers the web tier sends (RFC 0001, stage 1).
@@ -11,7 +12,7 @@ import type { MiddlewareHandler } from "hono";
  */
 
 /** Hono context variables set by the auth middleware. */
-export type Vars = { userId: string; householdId: string };
+export type Vars = { userId: string; householdId: string; /** The request's transaction, household context set (request.ts): the only database handle a handler has. */ tx: Scoped };
 export type Env = { Variables: Vars };
 
 export interface Identity {
@@ -90,9 +91,6 @@ export function requiredIssuer(env: string | undefined): string {
   return v;
 }
 
-/** Issuers compare equal after dropping one trailing slash; nothing more lenient (no case folding, no scheme changes). */
-const sameIssuer = (a: string, b: string) => a.replace(/\/$/, "") === b.replace(/\/$/, "");
-
 const warned = new Set<string>();
 /** One warning per process per (username, issuer): a migrated user stays unclaimed because the issuer differs. */
 function warnMismatch(log: (m: string) => void, who: Identity, configured: string) {
@@ -112,72 +110,18 @@ export class NoHousehold extends Error {
   }
 }
 
-type Q = Sql; // postgres.js Sql and TransactionSql share the tagged-template call signature
-
-/** The user's household (earliest membership). */
-async function household(q: Q, userId: string): Promise<Resolved> {
-  const [h] = await q`
-    select m.household_id from memberships m join households hh on hh.id = m.household_id
-    where m.user_id = ${userId} order by hh.created_at, m.household_id limit 1`;
-  if (!h) throw new NoHousehold();
-  return { userId, householdId: h.household_id as string };
-}
-
 /**
- * Create a household named after the user, with the user as admin. `legacy_owner` is the username
- * when no household carries it yet. If one does (a migrated household that this user did not
- * claim, or a renamed user's old name), the new household gets a suffixed, unguessable owner
- * string instead: a new user never inherits somebody else's data by name.
+ * One attempt, in one transaction. The steps (known subject, claim a migrated user once, a new
+ * user with a household) run in the `resolve_identity` security definer function (migration 009):
+ * they happen before any context exists, and finance_app cannot read the identity tables itself.
  */
-async function createHousehold(q: Q, userId: string, name: string) {
-  let [h] = await q`insert into households (name, legacy_owner) values (${name}, ${name}) on conflict (legacy_owner) do nothing returning id`;
-  if (!h) {
-    const id = crypto.randomUUID();
-    [h] = await q`insert into households (id, name, legacy_owner) values (${id}, ${name}, ${`${name}#${id}`}) returning id`;
-  }
-  await q`insert into memberships (household_id, user_id, role) values (${h!.id}, ${userId}, 'admin')`;
-}
-
 async function attempt(sql: Sql, who: Identity, issuer: string | undefined, log: (m: string) => void): Promise<Resolved> {
-  return sql.begin(async (tx) => {
-    const q = tx as unknown as Q;
-    if (!who.iss || !who.sub) {
-      // Legacy header: the user row with that username, created unbound if there is none. Case-sensitive, exact.
-      // Concurrent first requests of one username (nothing unique to conflict on) are serialised, or each would create a user.
-      await q`select pg_advisory_xact_lock(hashtextextended(${"identity|" + who.username}, 0))`;
-      const [u] = await q`select id from users where normalize(username, nfc) = ${who.username} order by created_at, id limit 1`;
-      let id = u?.id as string | undefined;
-      if (!id) {
-        [{ id }] = (await q`insert into users (username) values (${who.username}) returning id`) as unknown as [{ id: string }];
-        await createHousehold(q, id, who.username);
-      }
-      return household(q, id);
-    }
-    // 1. Known subject.
-    const [known] = await q`
-      update users set username = ${who.username}, display_name = coalesce(${who.name ?? null}, display_name), last_seen_at = now()
-      where oidc_issuer = ${who.iss} and oidc_subject = ${who.sub} returning id`;
-    if (known) return household(q, known.id as string);
-    // 2. Claim a migrated, unclaimed user by exact username: once, and only for the configured issuer.
-    if (issuer && !sameIssuer(who.iss, issuer)) {
-      const [unclaimed] = await q`select 1 as x from users where oidc_issuer is null and normalize(username, nfc) = ${who.username} limit 1`;
-      if (unclaimed) warnMismatch(log, who, issuer);
-    }
-    if (issuer && sameIssuer(who.iss, issuer)) {
-      const [claimed] = await q`
-        update users set oidc_issuer = ${who.iss}, oidc_subject = ${who.sub}, username = ${who.username},
-          display_name = coalesce(${who.name ?? null}, display_name), last_seen_at = now()
-        where id = (select id from users where oidc_issuer is null and normalize(username, nfc) = ${who.username} order by created_at, id limit 1)
-          and oidc_issuer is null
-        returning id`;
-      if (claimed) return household(q, claimed.id as string);
-    }
-    // 3. A new user with a household of their own.
-    const [u] = await q`insert into users (oidc_issuer, oidc_subject, username, display_name, last_seen_at)
-      values (${who.iss}, ${who.sub}, ${who.username}, ${who.name ?? null}, now()) returning id`;
-    await createHousehold(q, u!.id as string, who.username);
-    return household(q, u!.id as string);
-  }) as Promise<Resolved>;
+  const [r] = await sql.begin((tx) => tx`
+    select user_id, household_id, mismatch from resolve_identity(${who.iss ?? null}, ${who.sub ?? null}, ${who.username}, ${who.name ?? null}, ${issuer ?? null})`);
+  if (!r) throw new NoHousehold();
+  if (r.mismatch && issuer) warnMismatch(log, who, issuer);
+  if (!r.household_id) throw new NoHousehold();
+  return { userId: r.user_id as string, householdId: r.household_id as string };
 }
 
 /**
@@ -212,6 +156,6 @@ export function authMiddleware(sql: Sql, internalToken: string, issuer?: string)
     if (!r.userId || !r.householdId) return c.json({ error: "unauthorized" }, 401);
     c.set("userId", r.userId);
     c.set("householdId", r.householdId);
-    await next();
+    return inRequest(sql, c, next);
   };
 }

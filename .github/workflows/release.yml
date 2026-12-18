@@ -312,12 +312,24 @@ jobs:
           docker pull --quiet "$img"
           umask 022
           printf 'verify-token\n' > internal_token # the image runs as uid 99, so it must be world-readable
+          # The backend refuses a superuser: the two roles of docs/architecture.md (Row-level security), throwaway passwords.
+          pg=$(docker ps -q --filter publish=5432)
+          docker exec "$pg" psql -U postgres -d finance -v ON_ERROR_STOP=1 -c "create role finance_owner login password 'verify-only'" \
+            -c "create role finance_app login password 'verify-only'" -c "alter database finance owner to finance_owner"
+          # The one-shot migrate step is the only thing that gets the owner login (as in compose.yaml); it exits 0.
+          docker run --rm --network host \
+            -e DATABASE_MIGRATE_URL=postgres://finance_owner:verify-only@127.0.0.1:5432/finance \
+            "$img" migrate
+          # The backend and the worker run as finance_app only, with no DATABASE_MIGRATE_* at all.
           cid=$(docker run -d --network host \
-            -e DATABASE_URL=postgres://postgres:verify-only@127.0.0.1:5432/finance \
+            -e DATABASE_URL=postgres://finance_app:verify-only@127.0.0.1:5432/finance \
             -e FINANCE_INTERNAL_TOKEN_FILE=/run/secrets/internal_token \
             -e FINANCE_FILES_DIR=/tmp/files -e PORT=8080 \
             -v "$PWD/internal_token:/run/secrets/internal_token:ro" "$img" backend)
-          trap 'docker logs "$cid" 2>&1 | tail -40; docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          wid=$(docker run -d --network host \
+            -e DATABASE_URL=postgres://finance_app:verify-only@127.0.0.1:5432/finance \
+            -e FINANCE_FILES_DIR=/tmp/files "$img" worker)
+          trap 'docker logs "$cid" 2>&1 | tail -40; docker logs "$wid" 2>&1 | tail -20; docker rm -f "$cid" "$wid" >/dev/null 2>&1 || true' EXIT
           ok=
           for _ in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8080/health | grep -q '"ok":true'; then ok=1; break; fi
@@ -326,10 +338,12 @@ jobs:
           [ -n "$ok" ] || { echo "::error::/health never answered ok"; exit 1; }
           # Migrations ran: every migration file shipped in the image is recorded.
           expected=$(docker run --rm --entrypoint sh "$img" -c 'ls /app/packages/core/src/db/migrations/*.sql | wc -l')
-          pg=$(docker ps -q --filter publish=5432)
           applied=$(docker exec "$pg" psql -U postgres -d finance -Atc 'select count(*) from schema_migrations')
           echo "migrations: $applied applied, $expected shipped"
           [ "$expected" -gt 0 ] && [ "$applied" = "$expected" ] || { echo "::error::migrations not fully applied"; exit 1; }
+          # The worker started (it checks the migrations like the backend) and is still running.
+          docker logs "$wid" 2>&1 | grep -q '^\[worker\] started' || { echo "::error::worker did not start"; exit 1; }
+          [ "$(docker inspect -f '{{.State.Running}}' "$wid")" = true ] || { echo "::error::worker exited"; exit 1; }
           # The API refuses unauthenticated calls and answers authenticated ones.
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/v1/status)" = 401 ] \
             || { echo "::error::/v1/status answered without a token"; exit 1; }

@@ -32,7 +32,7 @@ function app(limiter?: RateLimiter) {
   const calls: string[] = [];
   const deps: TokenDeps = {
     find: async (h) => (h === hashToken(good) ? { tokenId: "t1", userId: "u1", householdId: "h1" } : undefined),
-    touch: async (id) => void calls.push(`touch ${id}`),
+    touch: async (t) => void calls.push(`touch ${t.tokenId}`),
     ingest: async (who, name) => (calls.push(`ingest ${who.userId} ${who.householdId} ${name}`), [{ name, id: "f1" }]),
   };
   return { good, calls, app: ingestRoute(deps, limiter) };

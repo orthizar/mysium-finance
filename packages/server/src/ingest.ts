@@ -1,4 +1,4 @@
-import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, schema, type Sql } from "@finance/core";
+import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, schema, type Scoped } from "@finance/core";
 import { unzipSync } from "fflate";
 import { matchOnUpload } from "./csv-job";
 import type { Ctx } from "./scope";
@@ -15,7 +15,7 @@ export interface Ingested {
 }
 
 /** Store an upload (a ZIP is expanded) and queue a parse for each new file. */
-export async function ingest(sql: Sql, who: Ctx, name: string, bytes: Uint8Array): Promise<Ingested[]> {
+export async function ingest(sql: Scoped, who: Ctx, name: string, bytes: Uint8Array): Promise<Ingested[]> {
   if (/\.zip$/i.test(name) || (bytes[0] === 0x50 && bytes[1] === 0x4b)) {
     const entries = unzipSync(bytes, { filter: (f) => ACCEPT.test(f.name) && !f.name.startsWith("__MACOSX") });
     const out: Ingested[] = [];
