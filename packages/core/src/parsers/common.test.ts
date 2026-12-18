@@ -9,6 +9,14 @@ test("joinThousands joins a thousands gap, not a column gap", () => {
   expect(joinThousands([w("6", 300, 305), w("144.13", 340)]).map((x) => x.text)).toEqual(["6", "144.13"]);
 });
 
+test("joinThousands stays linear on a long run of three-digit words", () => {
+  // Regression (found by property fuzzing): each word rescanned the rest of the run, so 20 000 words took seconds.
+  const line = Array.from({ length: 20_000 }, (_, i) => w("123", i * 12, i * 12 + 10));
+  const t0 = performance.now();
+  expect(joinThousands(line)).toHaveLength(20_000);
+  expect(performance.now() - t0).toBeLessThan(1000);
+});
+
 test("joinThousands joins every group of an amount of a million or more", () => {
   expect(joinThousands([w("1", 320, 325), w("000", 328, 340), w("000.00", 343)]).map((x) => x.text)).toEqual(["1000000.00"]);
   expect(joinThousands([w("-1", 316, 325), w("234", 328, 340), w("567.89", 343)]).map((x) => x.text)).toEqual(["-1234567.89"]);
