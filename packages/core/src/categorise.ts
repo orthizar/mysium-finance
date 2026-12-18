@@ -47,7 +47,7 @@ export function ruleLabel(t: TxnIn, rules: Rule[], ownNames: string[], ownAccoun
   const all = [t.text, ...t.details].join(" ");
   if (TRANSFER_CARD.test(all)) return { category: "transfer.card", source: "transfer", confidence: 1 };
   if (TRANSFER_OWN.test(t.text) || ownAccounts.some((a) => all.replace(/\s/g, "").includes(a)) ||
-      ownNames.some((n) => t.counterparty.toUpperCase().replace(/[^A-Z ]/g, " ").replace(/\s+/g, " ").includes(n))) {
+      ownNames.some((n) => t.counterparty.normalize("NFC").toUpperCase().replace(/[^\p{L} ]/gu, " ").replace(/\s+/g, " ").includes(n))) {
     return { category: "transfer.own", source: "transfer", confidence: 1 };
   }
   const m = merchantKey(t.counterparty);

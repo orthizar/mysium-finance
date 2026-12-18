@@ -1,6 +1,13 @@
 name: dependency-review
+# Only changes that can alter dependencies or the images and workflows that pull them in.
 on:
   pull_request:
+    paths:
+      - "**/package.json"
+      - bun.lock
+      - "**/Dockerfile*"
+      - compose.yaml
+      - ".github/workflows/**"
 permissions: {}
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}

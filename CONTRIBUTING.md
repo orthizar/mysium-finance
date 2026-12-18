@@ -9,7 +9,7 @@ it is also the one that needs the most care.
    words.
 2. Write `packages/core/src/parsers/<bank>.ts` returning a `ParsedStatement`, with checks
    derived from the document's own totals (opening + bookings = closing, section totals).
-3. Register it in `parsers/index.ts` and bump `PARSER_VERSION`.
+3. Register it in `parsers/index.ts`. `PARSER_VERSION` is derived from the sources; do not edit it.
 4. Run `bun scripts/check.ts <dir>` over as many real statements as you have. All must
    reconcile. Report the counts in your PR (for example, "47/47 statements reconcile").
 5. Add unit tests with **synthetic** data only.
@@ -25,7 +25,8 @@ discussing, share an anonymised `dump.ts` excerpt.
 
 ## Flow
 
-1. For anything larger than a small fix, open an issue or discussion first. Changes to the data
+1. For anything larger than a small fix, open an issue or discussion first, and keep the issue
+   current as the work changes (maintainers and agents update it, and ROADMAP.md, with the PR). Changes to the data
    model, security, a public API or a new dependency need an [RFC](docs/rfcs/README.md). See
    the [ROADMAP](ROADMAP.md) for where the project is going.
 2. Fork or branch, keep the PR to one concern, and fill in the PR template.

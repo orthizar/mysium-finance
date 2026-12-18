@@ -37,3 +37,11 @@ then requires a changed or linked file in this directory.
 ## Index
 
 Files in this directory, in numeric order. Numbers are never reused.
+
+| Number | Title | Status | Milestone |
+|---|---|---|---|
+| 0001 | [Households, stable OIDC subject and row-level security](0001-households-oidc-subject-rls.md) | Accepted (2026-12-17) | 0.3 Foundations |
+| 0002 | [Drizzle for schema and queries](0002-drizzle.md) | Accepted (2026-12-17) | 0.3 Foundations |
+| 0003 | [Storage interface for original documents](0003-storage-interface.md) | Accepted (2026-12-17) | 0.3 Foundations |
+| 0004 | [One ingest path for every document](0004-generic-document-ingest.md) | Accepted (2026-12-17) | 0.3 Foundations |
+| 0005 | [Parser plug-in contract and synthetic documents](0005-parser-contract-and-synthetic-documents.md) | Accepted (2026-12-17) | 0.3 Foundations |
