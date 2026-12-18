@@ -25,6 +25,7 @@
       "version": "0.3.0",
       "dependencies": {
         "@finance/core": "workspace:*",
+        "drizzle-orm": "1.0.0-rc.6",
         "fflate": "0.8.4",
         "hono": "5.0.2",
       },
