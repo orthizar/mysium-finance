@@ -1,5 +1,5 @@
 import { CATEGORIES, Classifier, counterparty, db, merchantKey, orm, ruleLabel, salarySources, schema, UNCATEGORISED, type Rule, type Runner, type Scoped, type Sql, type TxnIn } from "@finance/core";
-import { householdOf } from "./scope";
+import { householdOf, type Run } from "./scope";
 
 const { and, desc, eq, isNull, sql: q } = orm;
 const { accounts, categories, rules: rulesTable, settings, transactions } = schema;
@@ -26,7 +26,9 @@ export async function seedCategories(sql: Sql) {
  * Anything below the threshold stays uncategorised for the review inbox (and,
  * once inference is wired, the LLM).
  */
-export async function categoriseHousehold(sql: Scoped, householdId: string) {
+export async function categoriseHousehold(run: Run, householdId: string) {
+  // One short read transaction; training the classifier then holds no connection; one short write transaction.
+  const { rows, rules, acctRows, s, th } = await run(async (sql) => {
   const d = db(sql);
   const rows = await d
     .select({
@@ -48,12 +50,12 @@ export async function categoriseHousehold(sql: Scoped, householdId: string) {
     .where(householdOf(rulesTable, householdId))
     .orderBy(desc(q`length(${rulesTable.pattern})`))) as Rule[];
   const acctRows = await d.select({ number: accounts.number, privateTo: accounts.privateTo }).from(accounts).where(householdOf(accounts, householdId));
+  const setting = async (key: string) => (await d.select({ value: settings.value }).from(settings).where(and(householdOf(settings, householdId), isNull(settings.userId), eq(settings.key, key))))[0];
+  return { rows, rules, acctRows, s: await setting("own_names"), th: await setting("auto_threshold") };
+  });
   const accountNumbers = acctRows.map((r) => String(r.number));
   const sharedAccountNumbers = acctRows.filter((r) => r.privateTo === null).map((r) => String(r.number));
-  const setting = async (key: string) => (await d.select({ value: settings.value }).from(settings).where(and(householdOf(settings, householdId), isNull(settings.userId), eq(settings.key, key))))[0];
-  const s = await setting("own_names");
   const ownNames = ((s?.value as string[] | undefined) ?? (process.env.FINANCE_OWN_NAMES ?? "").split(",")).map((n) => n.trim().normalize("NFC").toUpperCase()).filter(Boolean);
-  const th = await setting("auto_threshold");
   const threshold = Number(th?.value ?? DEFAULT_THRESHOLD);
 
   const txns = rows.map((r) => {
@@ -106,7 +108,7 @@ export async function categoriseHousehold(sql: Scoped, householdId: string) {
     if (p && p.confidence >= threshold) labels.set(t.id, { category: p.category, source: "model", confidence: p.confidence });
   }
 
-  await d.transaction(async (tx) => {
+  await run((sql) => db(sql).transaction(async (tx) => {
     for (const t of txns) {
       if (t.source === "user") {
         await tx.update(transactions).set({ counterparty: t.counterparty, merchant: merchantKey(t.counterparty) }).where(and(eq(transactions.id, t.id), householdOf(transactions, householdId)));
@@ -122,7 +124,7 @@ export async function categoriseHousehold(sql: Scoped, householdId: string) {
       .insert(settings)
       .values({ householdId, key: "classifier_eval", value: evaluation })
       .onConflictDoUpdate({ target: [settings.householdId, settings.key], targetWhere: isNull(settings.userId), set: { value: q`excluded.value` } });
-  });
+  }));
   return { total: txns.length, labelled: labels.size, ...evaluation };
 }
 

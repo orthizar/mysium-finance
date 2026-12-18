@@ -1,20 +1,27 @@
-import { jobs, withCtx, type Scoped } from "@finance/core";
+import { jobs } from "@finance/core";
 import { categoriseHousehold, enqueueCategorise, householdOfJob, type CategorisePayload } from "./categorise-job";
 import { openWorkerDatabase } from "./database";
 import { parseFile } from "./parse-job";
+import { workerRun, type Run } from "./scope";
 
 const sql = await openWorkerDatabase();
 
-/** A job runs inside its household's context (worker flag, no person), so it sees that household's rows, private ones included, and nobody else's. */
-const handlers: Record<string, (tx: Scoped, job: jobs.Job<any>) => Promise<void>> = {
-  parse: async (tx, job) => {
-    await parseFile(tx, job.payload.fileId);
-    const [f] = await tx`select household_id from files where id = ${job.payload.fileId}`;
+/**
+ * A job acts for one household (worker flag, no person), so it sees that household's rows, private
+ * ones included, and nobody else's. It gets a `run` that opens a short transaction in that context:
+ * reading, heavy work (OCR, parsing, training: no connection held) and writing are separate runs.
+ */
+const handlers: Record<string, (run: Run, job: jobs.Job<any>) => Promise<void>> = {
+  parse: async (run, job) => {
+    await parseFile(run, job.payload.fileId);
     // One pending categorise per household is enough: it covers every file parsed before it runs.
-    if (f) await enqueueCategorise(tx, f.household_id as string);
+    await run(async (tx) => {
+      const [f] = await tx`select household_id from files where id = ${job.payload.fileId}`;
+      if (f) await enqueueCategorise(tx, f.household_id as string);
+    });
   },
-  categorise: async (tx, job) => {
-    const r = await categoriseHousehold(tx, householdOfJob({ householdId: job.householdId, payload: job.payload as CategorisePayload }));
+  categorise: async (run, job) => {
+    const r = await categoriseHousehold(run, householdOfJob({ householdId: job.householdId, payload: job.payload as CategorisePayload }));
     console.log(`[worker] categorised ${r.labelled}/${r.total}; holdout ${r.applied}/${r.holdout} applied, precision ${r.precision?.toFixed(3) ?? "n/a"}`);
   },
 };
@@ -34,7 +41,7 @@ while (!stopping) {
     const h = handlers[job.kind];
     if (!h) throw new Error(`unknown job kind ${job.kind}`);
     if (!job.householdId) throw new Error(`job ${job.kind} #${job.id} names no household`);
-    await withCtx(sql, { householdId: job.householdId, worker: true }, (tx) => h(tx, job));
+    await h(workerRun(sql, job.householdId), job);
     await jobs.complete(sql, job.id);
     console.log(`[worker] ${job.kind} #${job.id} ok ${Math.round(performance.now() - t0)}ms`);
   } catch (e) {

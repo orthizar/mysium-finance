@@ -11,7 +11,7 @@ import { parseFile as parseFileIn } from "./parse-job";
 import { inRequest } from "./request";
 import { sqlDeps as sqlDepsIn } from "./routes/tokens";
 import { put } from "./store";
-import type { Ctx } from "./scope";
+import { workerRun, type Ctx } from "./scope";
 
 /**
  * The server's database tests need a Postgres: they run when DATABASE_URL is set (a superuser, which
@@ -136,10 +136,10 @@ const householdOfFile = async (sql: Sql, fileId: string) => ((await sql`select h
 
 /** What the worker does with a parse job. */
 export async function parseFile(sql: Sql, fileId: string, ...rest: [extract?: Parameters<typeof parseFileIn>[2], parse?: Parameters<typeof parseFileIn>[3]]) {
-  return withCtx(appOf(sql), { householdId: await householdOfFile(sql, fileId), worker: true }, (tx) => parseFileIn(tx, fileId, ...rest));
+  return parseFileIn(workerRun(appOf(sql), await householdOfFile(sql, fileId)), fileId, ...rest);
 }
 /** What the worker does with a categorise job. */
-export const categoriseHousehold = (sql: Sql, householdId: string) => withCtx(appOf(sql), { householdId, worker: true }, (tx) => categoriseHouseholdIn(tx, householdId));
+export const categoriseHousehold = (sql: Sql, householdId: string) => categoriseHouseholdIn(workerRun(appOf(sql), householdId), householdId);
 export const loadMappings = (sql: Sql, householdId: string) => withCtx(appOf(sql), { householdId, worker: true }, (tx) => loadMappingsIn(tx, householdId));
 export const matchOnUpload = (sql: Sql, householdId: string, bytes: Uint8Array) => withCtx(appOf(sql), { householdId, worker: true }, (tx) => matchOnUploadIn(tx, householdId, bytes));
 /** What a request does with an upload, as the member. */

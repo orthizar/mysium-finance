@@ -1,4 +1,4 @@
-import { alias, db, orm, schema, type Db, type Scoped } from "@finance/core";
+import { alias, db, orm, schema, withCtx, type Db, type Scoped, type Sql } from "@finance/core";
 import type { Context } from "hono";
 import type { Env } from "./identity";
 
@@ -18,6 +18,15 @@ export interface Ctx {
 
 /** The context of a request handler. */
 export const ctxOf = (c: Context<Env>): Ctx => ({ householdId: c.get("householdId"), userId: c.get("userId") });
+
+/**
+ * Runs `fn` in a short transaction carrying a household context. Jobs take this instead of a
+ * transaction: they read in one `run`, do the heavy work (OCR, parsing, training) holding no
+ * connection, and write in a second `run`.
+ */
+export type Run = <T>(fn: (tx: Scoped) => Promise<T>) => Promise<T>;
+/** The worker's `Run` for one household (worker flag, no person). */
+export const workerRun = (pool: Sql, householdId: string): Run => (fn) => withCtx(pool, { householdId, worker: true }, fn);
 
 /** The request's transaction (household context set): the only database handle of a handler. */
 export const txOf = (c: Context<Env>): Scoped => c.get("tx");
