@@ -24,6 +24,16 @@ discussing, share an anonymised `dump.ts` excerpt.
 - Conventional Commits; the body explains why.
 - Amounts are integer Rappen. Migrations are append-only.
 
+## Fuzzing
+
+Code that reads untrusted input (XML, CSV, amounts, the insights number gate) has property-based
+tests with [fast-check](https://fast-check.dev) in `packages/core/src/**/*.fuzz.test.ts`. They run
+with `bun run test` and use a fixed `seed`, so CI is deterministic. When a property fails, the
+output prints the `seed` and `path` of the failing run and a shrunk counterexample. To replay it,
+add them to the `cfg` at the top of that file (`{ seed, path, numRuns }`), fix the bug, and keep
+the counterexample as a plain example test. To explore beyond the fixed seed, temporarily raise
+`numRuns` or change `seed`. A new parser that takes untrusted input should come with a fuzz test.
+
 ## Changing the database schema
 
 The schema is declared in `packages/core/src/db/schema.ts` (Drizzle,
