@@ -240,11 +240,42 @@ export function childEnv(env: Record<string, string | undefined> = process.env):
   return out;
 }
 
-/** Address-space limit (KiB) for the HEIF decoder: a 40 MP decode needs a few hundred MB. */
-const DECODER_MEMORY_KIB = 1024 * 1024;
+/**
+ * Address-space limit (KiB) for the HEIF decoder: a 40 MP decode needs a few hundred MB, but
+ * libheif threads reserve address space, so many-core hosts may need more. FINANCE_OCR_DECODER_MEM_MB
+ * overrides the default of 1024 MB.
+ *
+ * Residual risk: pdftoppm and tesseract run WITHOUT a memory limit (Tesseract threads reserve
+ * large virtual address space, so `ulimit -v` breaks them). They are bounded by the raster size
+ * cap, the pixel cap, one thread, the wall-clock deadline and the stdout cap, not by memory.
+ */
+export function decoderMemoryKiB(env: Record<string, string | undefined> = process.env): number {
+  const mb = Number(env.FINANCE_OCR_DECODER_MEM_MB);
+  return (Number.isInteger(mb) && mb >= 64 ? mb : 1024) * 1024;
+}
 
-/** Run `cmd` under an address-space limit (`ulimit -v`, enforced on Linux; ignored where unsupported). */
-const limited = (cmd: string[]) => ["sh", "-c", `ulimit -v ${DECODER_MEMORY_KIB} 2>/dev/null; exec "$@"`, "sh", ...cmd];
+/**
+ * Run `cmd` under an address-space limit. If the limit cannot be set, the command does not run
+ * unlimited: it exits 125 with a message, and the document goes to review with that note.
+ */
+const limited = (cmd: string[]) => ["sh", "-c", `ulimit -v ${decoderMemoryKiB()} || { echo "cannot set memory limit" >&2; exit 125; }; exec "$@"`, "sh", ...cmd];
+
+/** Most bytes read from one subprocess stream; beyond it the process is killed. */
+export const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
+
+async function readCapped(stream: ReadableStream<Uint8Array>, kill: () => void): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for await (const c of stream) {
+    n += c.length;
+    if (n > MAX_OUTPUT_BYTES) {
+      kill();
+      throw new Error(`subprocess output over ${MAX_OUTPUT_BYTES} bytes`);
+    }
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 /** Size of a PNG written by one of our subprocesses, from its IHDR. */
 async function pngSize(file: string): Promise<{ width: number; height: number }> {
@@ -263,7 +294,8 @@ export async function run(cmd: string[], timeoutMs = OCR_TIMEOUT_MS): Promise<{ 
     p.kill("SIGKILL");
   }, timeoutMs);
   try {
-    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    const kill = () => p.kill("SIGKILL");
+    const [out, err, code] = await Promise.all([readCapped(p.stdout, kill), readCapped(p.stderr, kill), p.exited]);
     if (timedOut) throw new Error(`${cmd[0]} timed out after ${timeoutMs} ms`);
     return { code, out, err };
   } finally {
@@ -346,7 +378,7 @@ export class TesseractEngine implements OcrEngine {
         if (!(await have("heif-convert"))) throw new Error("HEIC needs heif-convert (libheif) in the image");
         const png = join(dir, "heic.png");
         const r = await run(limited(["heif-convert", file, png]), timeLeft(deadline));
-        if (r.code !== 0) throw new Error("heif-convert failed");
+        if (r.code !== 0) throw new Error("heif-convert failed" + (r.code === 125 ? ": " + r.err.slice(0, 100) : ""));
         // The header check before OCR read the primary item's ispe; check what was decoded, too.
         const out = await pngSize(png);
         if (out.width * out.height > MAX_IMAGE_PIXELS) throw new Error(`decoded HEIC is ${out.width} x ${out.height} pixels, over the limit`);

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   childEnv,
+  decoderMemoryKiB,
+  MAX_OUTPUT_BYTES,
   extractDocument,
   hasTextLayer,
   imageSize,
@@ -387,6 +389,18 @@ describe("limits and failures", () => {
       else process.env.TMPDIR = before;
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  test("a subprocess that floods stdout is killed and fails", async () => {
+    const t = Date.now();
+    await expect(run(["yes"], 60_000)).rejects.toThrow(`over ${MAX_OUTPUT_BYTES} bytes`);
+    expect(Date.now() - t).toBeLessThan(20_000);
+  });
+
+  test("the decoder memory limit is configurable with a safe default", () => {
+    expect(decoderMemoryKiB({})).toBe(1024 * 1024);
+    expect(decoderMemoryKiB({ FINANCE_OCR_DECODER_MEM_MB: "2048" })).toBe(2048 * 1024);
+    for (const bad of ["0", "-5", "abc", "1.5", "8"]) expect(decoderMemoryKiB({ FINANCE_OCR_DECODER_MEM_MB: bad })).toBe(1024 * 1024);
   });
 
   test("a hung subprocess is killed at the timeout", async () => {
