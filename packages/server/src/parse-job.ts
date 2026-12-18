@@ -64,10 +64,10 @@ export async function parseFile(sql: Sql, fileId: string) {
  */
 async function coverageOf(tx: Sql, owner: string, r: ParsedStatement, kind: string): Promise<Check> {
   await tx`select pg_advisory_xact_lock(hashtextextended(${`statement|${owner}|${r.account}`}, 0))`;
-  const rows = await tx`select s.period_start::text as start, s.period_end::text as "end", f.kind
+  const rows = await tx`select s.period_start::text as start, s.period_end::text as "end", s.opening::text as opening, s.closing::text as closing, f.kind
                         from statements s join accounts a on a.id = s.account_id join files f on f.id = s.file_id
                         where s.owner = ${owner} and a.number = ${r.account}`;
-  return coverage({ start: r.periodStart, end: r.periodEnd, kind }, rows as unknown as Stored[]);
+  return coverage({ start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind }, (rows as unknown as (Omit<Stored, "opening" | "closing"> & { opening: string; closing: string })[]).map((x) => ({ ...x, opening: Number(x.opening), closing: Number(x.closing) })));
 }
 
 interface FileRow {

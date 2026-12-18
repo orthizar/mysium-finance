@@ -48,3 +48,22 @@ test("check names of several statements are unique, even for one IBAN and period
   // One statement keeps its plain names.
   expect(labelChecks([s], [[check("a", 1, 1)]]).map((c) => c.name)).toEqual(["a"]);
 });
+
+test("consecutive camt.053 files that share the boundary day and chain their balances are not an overlap", () => {
+  const jan = { start: "2025-01-01", end: "2025-01-31", opening: 100000, closing: 80525, kind: "camt053" };
+  const feb = { start: "2025-01-31", end: "2025-02-28", opening: 80525, closing: 90000, kind: "camt053" };
+  expect(coverage(feb, [jan]).ok).toBe(true);
+  expect(coverage(jan, [feb]).ok).toBe(true);
+});
+
+test("a shared boundary day without chaining balances, or a wider overlap, stays an overlap", () => {
+  const jan = { start: "2025-01-01", end: "2025-01-31", opening: 100000, closing: 80525, kind: "camt053" };
+  // Same boundary day but the opening differs from the previous closing: entries may be in both.
+  expect(coverage({ start: "2025-01-31", end: "2025-02-28", opening: 70000, closing: 90000, kind: "camt053" }, [jan]).ok).toBe(false);
+  // A genuine overlap, even with matching balances at its ends.
+  expect(coverage({ start: "2025-01-15", end: "2025-02-15", opening: 80525, closing: 90000, kind: "camt053" }, [jan]).ok).toBe(false);
+  // The same file again.
+  expect(coverage(jan, [jan]).ok).toBe(false);
+  // Without balances nothing is assumed.
+  expect(coverage({ start: "2025-01-31", end: "2025-02-28", kind: "camt053" }, [{ start: "2025-01-01", end: "2025-01-31", kind: "camt053" }]).ok).toBe(false);
+});
