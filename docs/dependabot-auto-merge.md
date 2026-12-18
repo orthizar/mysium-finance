@@ -1,0 +1,56 @@
+# Dependabot auto-merge
+
+`.github/workflows/dependabot-auto-merge.yml` runs `gh pr merge --auto --squash` on Dependabot
+PRs that are patch or minor updates. It does not merge anything itself: GitHub merges the PR
+once every check the ruleset requires is green. A PR that fails CI stays open.
+
+## What is automatic
+
+| Dependabot PR | Auto-merge |
+|---|---|
+| Single bump, same major (`bump x from 4.1.0 to 4.2.3`) | yes |
+| Single bump of a 0.x package, patch only (`0.3.1` to `0.3.2`) | yes |
+| Single bump of a 0.x package, minor (`0.3.1` to `0.4.0`) | no, may break |
+| Major bump | no |
+| Group `bun-minor-patch`, `actions-minor-patch`, `docker-images`, `compose-images` | yes |
+| Group `actions-security` (security updates, may include majors) | no |
+| Digest-only or unparseable version, unknown group, branch not `dependabot/*` | no |
+
+The four groups are the ones `.github/dependabot.yml` limits to `update-types: [minor, patch]`.
+If you add a group there, add it to the workflow only if it has the same restriction.
+
+## Why it is safe
+
+The workflow uses `pull_request_target`, because a Dependabot `pull_request` run only gets a
+read-only token. That trigger is dangerous when it checks out or runs PR code. This one has no
+checkout and no third-party action. It reads the PR title and branch name through env variables
+and runs only `gh pr merge`. It runs only when both `github.actor` and the PR author are
+`dependabot[bot]`. Its permissions are `contents: write` and `pull-requests: write` at job level,
+and none at workflow level. `pr-checks.yml` says "never `pull_request_target`" because it
+handles every contributor's PR; that rule stands there.
+
+A malicious dependency release is the real risk, not the workflow. The 7-day `cooldown` in
+`dependabot.yml`, the required CI and `dependency-review.yml` are the defence. A merged bump
+still reaches users only through a release PR that a human merges.
+
+## Setup checklist (repository admin, one time)
+
+- [ ] Settings > General > Pull Requests: enable **Allow auto-merge**. Without it
+      `gh pr merge --auto` fails and the job goes red.
+- [ ] Settings > Rules > the ruleset for `main`: required status checks are set (CI, `pr-checks`,
+      `dependency-review`, workflow-lint). Auto-merge only waits for what is required, so a check
+      that is not required is not waited for.
+- [ ] The ruleset allows the **squash** merge method.
+- [ ] The ruleset does not demand an approving review that Dependabot PRs cannot get, or a
+      bypass or approval step exists for them. Otherwise the PR waits forever.
+- [ ] Settings > Actions > General: workflow permissions can stay read-only by default; the
+      workflow requests its own write scopes.
+- [ ] Optional: with "Require branches to be up to date", Dependabot rebases and CI reruns; the
+      `synchronize` trigger enables auto-merge again after a rebase.
+
+## Known limit
+
+The merge is made with `GITHUB_TOKEN`, and pushes made with it do not start other workflows.
+If `release.yml` (release-please) triggers on pushes to `main`, an auto-merged bump does not
+start it. The next human merge does. If that matters, enable auto-merge with a GitHub App token
+(the release app, see [releasing.md](releasing.md)) instead of `github.token`.
