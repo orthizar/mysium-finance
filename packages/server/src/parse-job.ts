@@ -1,4 +1,4 @@
-import { extractDocument, parse as parseDoc, parseCamt053, PARSER_VERSION, type Check, type Extracted, type ParsedStatement, type Sql } from "@finance/core";
+import { extractDocument, parse as parseDoc, parseCamt053, PARSER_VERSION, reclassify, type Check, type Extracted, type ParsedStatement, type Sql } from "@finance/core";
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { coverageOf, labelChecks, storeStatement } from "./statements";
@@ -21,8 +21,14 @@ export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: str
  * `extract` and `parse` are replaceable for tests only.
  */
 export async function parseFile(sql: Sql, fileId: string, extract = readAndExtract, parse = parseDoc) {
-  const [file] = await sql`select id, owner, sha256, kind, mime from files where id = ${fileId}`;
+  const [file] = await sql`select id, owner, sha256, name, kind, mime from files where id = ${fileId}`;
   if (!file) return;
+  // Files stored before a kind was known (or before its parser existed) are classified again.
+  const kind = reclassify(file.kind, file.name);
+  if (kind !== file.kind) {
+    await sql`update files set kind = ${kind} where id = ${fileId}`;
+    file.kind = kind;
+  }
   if (file.kind === "camt053") return parseCamtFile(sql, file as FileRow);
   if (file.kind === "csv") return parseCsvFile(sql, file as FileRow);
   // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed.

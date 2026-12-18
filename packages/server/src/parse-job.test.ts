@@ -8,7 +8,7 @@ function fakeSql(file: Record<string, unknown>) {
   const tag = (strings: TemplateStringsArray, ...params: unknown[]) => {
     const text = strings.join("?").replace(/\s+/g, " ").trim();
     log.push({ text, params });
-    if (text.startsWith("select id, owner, sha256, kind, mime from files")) return Promise.resolve([file]);
+    if (text.startsWith("select id, owner, sha256, name, kind, mime from files")) return Promise.resolve([file]);
     if (text.startsWith("insert into accounts")) return Promise.resolve([{ id: "acct-1" }]);
     return Promise.resolve([]);
   };
