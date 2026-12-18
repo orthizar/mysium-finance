@@ -20,9 +20,10 @@ test("/insights refuses a malformed month before touching the database", async (
       };
     },
   });
-  const app = new Hono<{ Variables: { owner: string } }>();
+  const app = new Hono<{ Variables: { userId: string; householdId: string } }>();
   app.use("*", async (c, next) => {
-    c.set("owner", "owner-a");
+    c.set("userId", "u1");
+    c.set("householdId", "h1");
     await next();
   });
   app.route("/", money(trap as unknown as Sql));

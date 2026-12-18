@@ -2,6 +2,7 @@ import { bigintsToStrings, db, jobs, orm, PARSER_VERSION, schema, type Sql } fro
 import { Hono } from "hono";
 import { ingest } from "../ingest";
 import { rawHeaders } from "../raw";
+import { categoriesOf, ctxOf, visible, visibleIncomeIds } from "../scope";
 import { pathOf } from "../store";
 
 export const MAX_UPLOAD = 200 * 1024 * 1024;
@@ -14,7 +15,7 @@ const { accounts, categories, files, jobs: jobsTable, parses, reimbursements, tr
 const asDate = (d: string | null) => (d === null ? null : new Date(d));
 const month = (col: typeof transactions.bookingDate) => q<string>`to_char(date_trunc('month', ${col}), 'YYYY-MM')`;
 
-/** Files (upload, list, detail, raw, reparse), the transaction list and the monthly summary. Mounted under /v1, owner already set. */
+/** Files (upload, list, detail, raw, reparse), the transaction list and the monthly summary. Mounted under /v1, household and user already set. */
 export function fileRoutes(sql: Sql) {
   const app = new Hono<Env>();
 
@@ -24,7 +25,7 @@ export function fileRoutes(sql: Sql) {
     if (!uploads.length) return c.json({ error: "no file" }, 400);
     if (uploads.reduce((a, f) => a + f.size, 0) > MAX_UPLOAD) return c.json({ error: "too large" }, 413);
     const results = [];
-    for (const f of uploads) results.push(...(await ingest(sql, { owner: c.get("owner"), householdId: c.get("householdId") }, f.name, new Uint8Array(await f.arrayBuffer()))));
+    for (const f of uploads) results.push(...(await ingest(sql, ctxOf(c), f.name, new Uint8Array(await f.arrayBuffer()))));
     return c.json({ results });
   });
 
@@ -44,22 +45,23 @@ export function fileRoutes(sql: Sql) {
       })
       .from(files)
       .leftJoin(parses, and(eq(parses.fileId, files.id), eq(parses.current, true)))
-      .where(eq(files.owner, c.get("owner")))
+      .where(visible(files, ctxOf(c)))
       .orderBy(desc(q`coalesce((${parses.summary}->>'periodEnd')::date, ${files.uploadedAt}::date)`), files.name);
     return c.json({ files: rows });
   });
 
   app.get("/files/:id", async (c) => {
     const d = db(sql);
+    const ctx = ctxOf(c);
     const [file] = await d
       .select({ id: files.id, name: files.name, kind: files.kind, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt })
       .from(files)
-      .where(and(eq(files.id, c.req.param("id")), eq(files.owner, c.get("owner"))));
+      .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)));
     if (!file) return c.json({ error: "not found" }, 404);
     const [p] = await d
       .select({ status: parses.status, parser: parses.parser, parser_version: parses.parserVersion, checks: parses.checks, pages: parses.pages, summary: parses.summary, error: parses.error, created_at: parses.createdAt })
       .from(parses)
-      .where(and(eq(parses.fileId, file.id), eq(parses.current, true)));
+      .where(and(eq(parses.fileId, file.id), visible(parses, ctx), eq(parses.current, true)));
     const txns = await d
       .select({
         id: transactions.id,
@@ -74,7 +76,7 @@ export function fileRoutes(sql: Sql) {
         boxes: transactions.boxes,
       })
       .from(transactions)
-      .where(eq(transactions.fileId, file.id))
+      .where(and(eq(transactions.fileId, file.id), visible(transactions, ctx)))
       .orderBy(asc(transactions.bookingDate), asc(transactions.id));
     const transactionsOut = txns.map((t) => ({ ...t, booking_date: asDate(t.booking_date), value_date: asDate(t.value_date) }));
     return c.json({ file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), parserVersion: PARSER_VERSION });
@@ -84,7 +86,7 @@ export function fileRoutes(sql: Sql) {
     const [file] = await db(sql)
       .select({ sha256: files.sha256, mime: files.mime, name: files.name })
       .from(files)
-      .where(and(eq(files.id, c.req.param("id")), eq(files.owner, c.get("owner"))));
+      .where(and(eq(files.id, c.req.param("id")), visible(files, ctxOf(c))));
     if (!file) return c.json({ error: "not found" }, 404);
     return new Response(Bun.file(pathOf(file.sha256)), { headers: rawHeaders(file.mime, file.name) });
   });
@@ -93,7 +95,7 @@ export function fileRoutes(sql: Sql) {
     const [file] = await db(sql)
       .select({ id: files.id })
       .from(files)
-      .where(and(eq(files.id, c.req.param("id")), eq(files.owner, c.get("owner"))));
+      .where(and(eq(files.id, c.req.param("id")), visible(files, ctxOf(c))));
     if (!file) return c.json({ error: "not found" }, 404);
     await jobs.enqueue(sql, "parse", { fileId: file.id }, "cpu", c.get("householdId"));
     return c.json({ queued: true });
@@ -104,6 +106,7 @@ export function fileRoutes(sql: Sql) {
     const limit = Math.min(Number(c.req.query("limit") ?? 100), 500);
     const offset = Number(c.req.query("offset") ?? 0);
     const like = text ? `%${text}%` : null;
+    const ctx = ctxOf(c);
     const rows = await db(sql)
       .select({
         id: transactions.id,
@@ -119,10 +122,10 @@ export function fileRoutes(sql: Sql) {
         account: accounts.number,
       })
       .from(transactions)
-      .innerJoin(accounts, eq(accounts.id, transactions.accountId))
+      .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), visible(accounts, ctx)))
       .where(
         and(
-          eq(transactions.owner, c.get("owner")),
+          visible(transactions, ctx),
           like === null ? undefined : or(ilike(transactions.text, like), ilike(transactions.counterparty, like), ilike(transactions.categoryHint, like)),
         ),
       )
@@ -137,7 +140,7 @@ export function fileRoutes(sql: Sql) {
    * neither income nor spending, and a linked payback nets its expense instead of being income.
    */
   app.get("/summary/monthly", async (c) => {
-    const owner = c.get("owner");
+    const ctx = ctxOf(c);
     const d = db(sql);
     const amount = transactions.amount;
     const monthOf = month(transactions.bookingDate);
@@ -149,8 +152,8 @@ export function fileRoutes(sql: Sql) {
         saved: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'savings')`,
       })
       .from(transactions)
-      .leftJoin(categories, eq(categories.id, q`coalesce(${transactions.categoryId}, 'other.uncategorised')`))
-      .where(and(eq(transactions.owner, owner), notInArray(transactions.id, d.select({ id: reimbursements.incomeId }).from(reimbursements).where(eq(reimbursements.owner, owner)))))
+      .leftJoin(categories, and(eq(categories.id, q`coalesce(${transactions.categoryId}, 'other.uncategorised')`), categoriesOf(ctx.householdId)))
+      .where(and(visible(transactions, ctx), notInArray(transactions.id, visibleIncomeIds(d, ctx))))
       .groupBy(q`1`)
       .orderBy(q`1`);
     // Reimbursement income is subtracted from the month of the expense it pays back.
@@ -161,16 +164,18 @@ export function fileRoutes(sql: Sql) {
       .from(reimbursements)
       .innerJoin(e, eq(e.id, reimbursements.expenseId))
       .innerJoin(i, eq(i.id, reimbursements.incomeId))
-      .where(eq(reimbursements.owner, owner))
+      .where(and(visible(reimbursements, ctx), visible(e, ctx), visible(i, ctx)))
       .groupBy(q`1`);
     const m = new Map(back.map((b) => [b.month, Number(b.amount)]));
     return c.json({ months: rows.map((r) => ({ ...r, spending: String(Number(r.spending ?? 0) - (m.get(r.month) ?? 0)) })) });
   });
 
   app.get("/status", async (c) => {
+    // The household's own jobs only: queue depth of other households is not for sharing.
     const counts = await db(sql)
       .select({ requires: jobsTable.requires, status: jobsTable.status, n: q<number>`count(*)::int` })
       .from(jobsTable)
+      .where(visible(jobsTable, ctxOf(c)))
       .groupBy(jobsTable.requires, jobsTable.status);
     return c.json({ jobs: counts });
   });

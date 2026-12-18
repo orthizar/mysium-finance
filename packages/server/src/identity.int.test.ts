@@ -33,6 +33,9 @@ async function migratedDb(...owners: string[]) {
   return fresh;
 }
 
+/** The `legacy_owner` of a resolved household: the string older data and queued jobs name it by. */
+const legacy = async (sql: Sql, r: { householdId: string }) => (await one(sql`select legacy_owner from households where id = ${r.householdId}`)).legacy_owner as string;
+
 integration("identity resolution", (db) => {
   test("first sign-in creates a user, a household named after them and an admin membership", async () => {
     const { sql } = db();
@@ -41,7 +44,6 @@ integration("identity resolution", (db) => {
     expect(u).toMatchObject({ oidc_issuer: ISS, oidc_subject: "s-first", username: "first" });
     const [h] = await sql`select h.name, h.legacy_owner, m.role from households h join memberships m on m.household_id = h.id where h.id = ${r.householdId} and m.user_id = ${r.userId}`;
     expect({ ...h }).toEqual({ name: "first", legacy_owner: "first", role: "admin" });
-    expect(r.owner).toBe("first");
   });
 
   test("the same (iss, sub) twice is the same user; a different issuer with the same sub is another user", async () => {
@@ -59,14 +61,14 @@ integration("identity resolution", (db) => {
     const a = await resolveIdentity(sql, who("s-rename", "before", { name: "Anna Muster" }), ISS);
     const b = await resolveIdentity(sql, who("s-rename", "after"), ISS);
     expect(b).toEqual(a);
-    expect(b.owner).toBe("before");
+    expect(await legacy(sql, b)).toBe("before");
     expect(await one(sql`select username, display_name from users where id = ${a.userId}`)).toMatchObject({ username: "after", display_name: "Anna Muster" });
     // Somebody taking the old name gets a household of their own, never the old data.
     const c = await resolveIdentity(sql, who("s-squatter", "before"), ISS);
     expect(c.userId).not.toBe(a.userId);
     expect(c.householdId).not.toBe(a.householdId);
-    expect(c.owner).not.toBe("before");
-    expect(c.owner.startsWith("before#")).toBe(true);
+    expect(await legacy(sql, c)).not.toBe("before");
+    expect((await legacy(sql, c)).startsWith("before#")).toBe(true);
   });
 
   test("composed and decomposed usernames are one user", async () => {
@@ -74,7 +76,7 @@ integration("identity resolution", (db) => {
     const a = await resolveIdentity(sql, who("s-nfc", "müller".normalize("NFC")), ISS);
     const [{ n }] = await sql`select count(*)::int as n from users where oidc_subject = 's-nfc'`;
     expect(n).toBe(1);
-    expect(a.owner).toBe("müller");
+    expect(await legacy(sql, a)).toBe("müller");
   });
 
   test("the legacy header resolves a user without binding anything, and creates an unbound one when missing", async () => {
@@ -98,7 +100,7 @@ dbTest("claiming a migrated user", async () => {
     // Matching issuer and exact username: claimed once, same user and household as the migrated ones.
     const mig = await owned("claim-a");
     const r = await resolveIdentity(sql, who("s-a", "claim-a", { name: "A" }), ISS);
-    expect(r).toEqual({ userId: mig.user_id, householdId: mig.household_id, owner: "claim-a" });
+    expect(r).toEqual({ userId: mig.user_id, householdId: mig.household_id });
     expect(await one(sql`select oidc_issuer, oidc_subject from users where id = ${mig.user_id}`)).toEqual({ oidc_issuer: ISS, oidc_subject: "s-a" });
     expect(await resolveIdentity(sql, who("s-a", "claim-a"), ISS)).toEqual(r);
 
@@ -113,7 +115,7 @@ dbTest("claiming a migrated user", async () => {
     const wrong = await resolveIdentity(sql, { ...who("s-b", "claim-b"), iss: "https://evil.example/" }, ISS);
     expect(wrong.userId).not.toBe(migB.user_id);
     expect(wrong.householdId).not.toBe(migB.household_id);
-    expect(wrong.owner).not.toBe("claim-b");
+    expect(await legacy(sql, wrong)).not.toBe("claim-b");
     expect(await one(sql`select oidc_issuer from users where id = ${migB.user_id}`)).toEqual({ oidc_issuer: null });
 
     // Without a configured OIDC_ISSUER nothing is claimed.
@@ -182,12 +184,12 @@ dbTest("two concurrent first sign-ins claim a migrated user exactly once", async
     // A burst of new subjects with one fresh username: every one gets its own user and a distinct owner string.
     const burst = await Promise.all(Array.from({ length: 6 }, (_, i) => resolveIdentity(sql, who("s-burst-" + i, "burst"), ISS)));
     expect(new Set(burst.map((r) => r.userId)).size).toBe(6);
-    expect(new Set(burst.map((r) => r.owner)).size).toBe(6);
+    expect(new Set(await Promise.all(burst.map((r) => legacy(sql, r)))).size).toBe(6);
 
     // The legacy header, first seen on several requests at once, still makes exactly one user.
-    const legacy = await Promise.all(Array.from({ length: 6 }, () => resolveIdentity(sql, { username: "race-legacy" }, ISS)));
-    expect(new Set(legacy.map((r) => r.userId)).size).toBe(1);
-    expect(legacy[0]!.owner).toBe("race-legacy");
+    const legacyRes = await Promise.all(Array.from({ length: 6 }, () => resolveIdentity(sql, { username: "race-legacy" }, ISS)));
+    expect(new Set(legacyRes.map((r) => r.userId)).size).toBe(1);
+    expect(await legacy(sql, legacyRes[0]!)).toBe("race-legacy");
   } finally {
     await fresh.drop();
   }
@@ -199,7 +201,7 @@ integration("auth middleware", (db) => {
     const { sql } = db();
     const app = new Hono<Env>();
     app.use("/v1/*", authMiddleware(sql, TOKEN, ISS));
-    app.get("/v1/me", (c) => c.json({ owner: c.get("owner"), userId: c.get("userId"), householdId: c.get("householdId") }));
+    app.get("/v1/me", (c) => c.json({ userId: c.get("userId"), householdId: c.get("householdId") }));
     const res = await app.request("/v1/me", { headers });
     return { status: res.status, json: res.status === 200 ? ((await res.json()) as any) : undefined };
   };
@@ -214,16 +216,16 @@ integration("auth middleware", (db) => {
     expect((await sql`select 1 from users where oidc_subject = 's-mw'`).length).toBe(0); // nothing was created for a refused request
   });
 
-  test("OIDC headers set owner, userId and householdId; encoded non-ASCII usernames work; the legacy header still resolves", async () => {
+  test("OIDC headers set userId and householdId; encoded non-ASCII usernames work; the legacy header still resolves", async () => {
     const r = await call({ ...auth, "x-finance-iss": ISS, "x-finance-sub": "s-mw2", "x-finance-username": encodeURIComponent("müller"), "x-finance-name": encodeURIComponent("Anna Müller") });
     expect(r.status).toBe(200);
-    expect(r.json.owner).toBe("müller");
+    expect(await legacy(db().sql, r.json)).toBe("müller");
     const again = await call({ ...auth, "x-finance-iss": ISS, "x-finance-sub": "s-mw2", "x-finance-username": "mu%CC%88ller" });
     expect(again.json).toEqual(r.json);
-    const legacy = await call({ ...auth, "x-finance-user": "legacy-mw" });
-    expect(legacy.status).toBe(200);
-    expect(legacy.json.owner).toBe("legacy-mw");
-    expect((await call({ ...auth, "x-finance-user": "legacy-mw" })).json).toEqual(legacy.json);
+    const legacy1 = await call({ ...auth, "x-finance-user": "legacy-mw" });
+    expect(legacy1.status).toBe(200);
+    expect(await legacy(db().sql, legacy1.json)).toBe("legacy-mw");
+    expect((await call({ ...auth, "x-finance-user": "legacy-mw" })).json).toEqual(legacy1.json);
   });
 
   test("malformed identities are 401: bad percent-encoding, control characters, too long, empty", async () => {
@@ -253,11 +255,11 @@ const mapping: CsvMapping = {
 };
 
 integration("household_id on every insert path", (db) => {
-  test("routes, ingest, the parse job and tokens write the household of the row's owner", async () => {
+  test("routes, ingest, the parse job and tokens write the household of the person", async () => {
     const { sql } = db();
     const me = await resolveIdentity(sql, who("s-dual", "dual"), ISS);
     const app = new Hono<Env>();
-    app.use("*", async (c, next) => (c.set("owner", me.owner), c.set("userId", me.userId), c.set("householdId", me.householdId), next()));
+    app.use("*", async (c, next) => (c.set("userId", me.userId), c.set("householdId", me.householdId), next()));
     app.route("/v1", fileRoutes(sql));
     app.route("/v1", tokenRoutes(sql));
     app.route("/v1", money(sql));
@@ -280,41 +282,44 @@ integration("household_id on every insert path", (db) => {
     await parseFile(sql, ing!.id!);
 
     // Evidence: trades, fees and holdings from a fake document, on a file stored through the test helper.
-    const evFile = await addFile(sql, me.owner, "dep.pdf", "dep", "application/pdf", "evidence-dual");
+    const evFile = await addFile(sql, "dual", "dep.pdf", "dep", "application/pdf", "evidence-dual");
     const trade = { kind: "buy", date: "2025-03-14", isin: "CH0000000001", name: "Muster Fonds", units: 10.5, price: 95.25, gross: 100000, commission: 150, tax: 20, total: -100170 };
     const doc = { kind: "evidence", doc: "dep", date: "2025-03-31", account: "DEPOT 1", fields: {}, trades: [trade], holdings: [{ date: "2025-03-31", isin: "CH0000000001", name: "Muster Fonds", currency: "CHF", units: 10.5, price: 96.5, value: 101325 }], boxes: [], checks: [{ name: "totals", ok: true, expected: 1, actual: 1 }], reconciled: true, txns: [] } as unknown as ParsedDoc;
     await parseFile(sql, evFile, async () => ({ pdf: { pages: [{ width: 1, height: 1 }], words: [{ page: 1, text: "x", x0: 0, y0: 0, x1: 1, y1: 1 }] }, ocr: false }), () => doc);
 
-    // A rule (similar category) and a reimbursement, on bookings of the same owner.
-    const [acct] = await sql`select id from accounts where owner = ${me.owner}`;
-    const [exp] = await sql`select id from transactions where owner = ${me.owner} limit 1`;
+    // A rule (similar category) and a reimbursement, on bookings of the same household.
+    const [acct] = await sql`select id from accounts where household_id = ${me.householdId}`;
+    const [exp] = await sql`select id from transactions where household_id = ${me.householdId} limit 1`;
     expect((await req("POST", `/transactions/${exp!.id}/category`, { category: "food.restaurants", similar: true })).status).toBe(200);
-    const [inc] = await sql`insert into transactions (owner, household_id, account_id, file_id, booking_date, amount, text, dedupe_key) select owner, household_id, account_id, file_id, '2025-01-12', 1000, 'Rueckzahlung', 'dual-inc' from transactions where id = ${exp!.id} returning id`;
+    const [inc] = await sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, dedupe_key) select household_id, account_id, file_id, '2025-01-12', 1000, 'Rueckzahlung', 'dual-inc' from transactions where id = ${exp!.id} returning id`;
     expect((await req("POST", `/transactions/${exp!.id}/reimbursements`, { incomeId: inc!.id })).status).toBe(200);
     expect(acct).toBeDefined();
 
-    // Every row written for this owner carries the household of that owner.
+    // Every row written for this person carries their household (and none is left without one: NOT NULL).
     const tables = { files: 2, accounts: 1, statements: 1, transactions: 1, trades: 1, holdings: 1, fees: 1, rules: 1, budgets: 1, goals: 1, reimbursements: 1, settings: 1, ingest_tokens: 1, parses: 2 };
     for (const [t, min] of Object.entries(tables)) {
-      const sel = t === "parses" ? "select p.household_id as hid, f.owner from parses p join files f on f.id = p.file_id" : `select household_id as hid, owner from ${t}`;
-      const rows = await sql.unsafe(`select hid from (${sel}) x where owner = $1`, [me.owner]);
+      const rows = await sql.unsafe(`select 1 from ${t} where household_id = $1`, [me.householdId]);
       expect({ t, n: rows.length >= min }).toEqual({ t, n: true });
-      for (const r of rows) expect({ t, hid: r.hid }).toEqual({ t, hid: me.householdId });
+      expect({ t, untagged: (await sql.unsafe(`select 1 from ${t} where household_id is null`)).length }).toEqual({ t, untagged: 0 });
     }
     // The queued jobs carry it too, and the token row carries user and household.
-    const jobs = await sql`select household_id from jobs where payload->>'fileId' = ${ing!.id!} or payload->>'owner' = ${me.owner}`;
+    const jobs = await sql`select household_id from jobs where payload->>'fileId' = ${ing!.id!} or payload->>'householdId' = ${me.householdId}`;
     expect(jobs.length).toBeGreaterThan(0);
     for (const j of jobs) expect(j.household_id).toBe(me.householdId);
     expect(await one(sql`select user_id, household_id from ingest_tokens where id = ${tok.id}`)).toEqual({ user_id: me.userId, household_id: me.householdId });
 
     // Ingest-token lookup returns user and household.
-    expect(await sqlDeps(sql).find(hashToken(tok.token))).toEqual({ id: tok.id, owner: me.owner, userId: me.userId, householdId: me.householdId });
+    expect(await sqlDeps(sql).find(hashToken(tok.token))).toEqual({ tokenId: tok.id, userId: me.userId, householdId: me.householdId });
   });
 
-  test("a token written by a backend older than 007 (no household) still resolves through its owner", async () => {
+  test("a token is dead once its user is not a member of its household, or has no user", async () => {
     const { sql } = db();
     const me = await asOwner(sql, "old-token");
-    await sql`insert into ingest_tokens (owner, name, token_hash) values (${me.owner}, 'old', 'old-token-hash')`;
-    expect(await sqlDeps(sql).find("old-token-hash")).toMatchObject({ owner: me.owner, userId: null, householdId: me.householdId });
+    const other = await asOwner(sql, "old-token-other");
+    await sql`insert into ingest_tokens (household_id, user_id, name, token_hash) values (${me.householdId}, ${me.userId}, 'ok', 'tok-ok'), (${me.householdId}, ${other.userId}, 'stranger', 'tok-stranger'), (${me.householdId}, null, 'nobody', 'tok-nobody')`;
+    expect(await sqlDeps(sql).find("tok-ok")).toEqual({ tokenId: expect.any(String), userId: me.userId, householdId: me.householdId });
+    expect(await sqlDeps(sql).find("tok-stranger")).toBeUndefined();
+    expect(await sqlDeps(sql).find("tok-nobody")).toBeUndefined();
   });
 });
+

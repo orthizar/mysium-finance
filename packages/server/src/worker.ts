@@ -1,5 +1,5 @@
 import { connect, jobs, migrate } from "@finance/core";
-import { categoriseOwner, seedCategories } from "./categorise-job";
+import { categoriseHousehold, enqueueCategorise, householdOfJob, seedCategories, type CategorisePayload } from "./categorise-job";
 import { parseFile } from "./parse-job";
 
 const sql = connect();
@@ -9,13 +9,12 @@ await seedCategories(sql);
 const handlers: Record<string, (p: any) => Promise<void>> = {
   parse: async (p: { fileId: string }) => {
     await parseFile(sql, p.fileId);
-    const [f] = await sql`select owner, household_id from files where id = ${p.fileId}`;
-    // One pending categorise per owner is enough: it covers every file parsed before it runs.
-    if (f) await sql`insert into jobs (kind, payload, household_id) select 'categorise', ${sql.json({ owner: f.owner })}, ${f.household_id}::uuid
-                     where not exists (select 1 from jobs where kind = 'categorise' and status = 'queued' and payload->>'owner' = ${f.owner})`;
+    const [f] = await sql`select household_id from files where id = ${p.fileId}`;
+    // One pending categorise per household is enough: it covers every file parsed before it runs.
+    if (f) await enqueueCategorise(sql, f.household_id as string);
   },
-  categorise: async (p: { owner: string }) => {
-    const r = await categoriseOwner(sql, p.owner);
+  categorise: async (p: CategorisePayload) => {
+    const r = await categoriseHousehold(sql, await householdOfJob(sql, p));
     console.log(`[worker] categorised ${r.labelled}/${r.total}; holdout ${r.applied}/${r.holdout} applied, precision ${r.precision?.toFixed(3) ?? "n/a"}`);
   },
 };

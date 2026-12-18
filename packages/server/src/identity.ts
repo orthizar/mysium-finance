@@ -5,13 +5,13 @@ import type { MiddlewareHandler } from "hono";
  * Who a request is, resolved from the headers the web tier sends (RFC 0001, stage 1).
  *
  * The headers are trusted only because the request carries the internal backend token; nothing else
- * in the backend reads them. Stage 1 changes who the user *is*, not what they see: queries still
- * filter by `owner`, which is the household's `legacy_owner` (the old owner string for migrated
- * data, the username at creation for new households), so a renamed IdP username keeps its data.
+ * in the backend reads them. What a user sees is decided by `household_id` and `private_to` alone
+ * (scope.ts); the household's `legacy_owner` is used only to resolve jobs queued with an `owner`
+ * payload by an older backend, and is dropped together with the `owner` columns.
  */
 
 /** Hono context variables set by the auth middleware. */
-export type Vars = { owner: string; userId: string; householdId: string };
+export type Vars = { userId: string; householdId: string };
 export type Env = { Variables: Vars };
 
 export interface Identity {
@@ -26,7 +26,6 @@ export interface Identity {
 export interface Resolved {
   userId: string;
   householdId: string;
-  owner: string;
 }
 
 const MAX = 255;
@@ -106,15 +105,22 @@ function warnMismatch(log: (m: string) => void, who: Identity, configured: strin
 const UNIQUE_VIOLATION = "23505";
 const isConflict = (e: unknown) => (e as { code?: string })?.code === UNIQUE_VIOLATION;
 
+/** A user who belongs to no household has no scope: the middleware answers 401, no handler runs. */
+export class NoHousehold extends Error {
+  constructor() {
+    super("user has no household");
+  }
+}
+
 type Q = Sql; // postgres.js Sql and TransactionSql share the tagged-template call signature
 
-/** The user's household (earliest membership) and the owner string its data carries. */
+/** The user's household (earliest membership). */
 async function household(q: Q, userId: string): Promise<Resolved> {
   const [h] = await q`
-    select m.household_id, hh.legacy_owner, hh.name from memberships m join households hh on hh.id = m.household_id
+    select m.household_id from memberships m join households hh on hh.id = m.household_id
     where m.user_id = ${userId} order by hh.created_at, m.household_id limit 1`;
-  if (!h) throw new Error("user has no household");
-  return { userId, householdId: h.household_id as string, owner: (h.legacy_owner ?? h.name) as string };
+  if (!h) throw new NoHousehold();
+  return { userId, householdId: h.household_id as string };
 }
 
 /**
@@ -196,8 +202,14 @@ export function authMiddleware(sql: Sql, internalToken: string, issuer?: string)
     if ((c.req.header("authorization") ?? "") !== `Bearer ${internalToken}`) return c.json({ error: "unauthorized" }, 401);
     const who = identityFromHeaders((n) => c.req.header(n));
     if (!who) return c.json({ error: "unauthorized" }, 401);
-    const r = await resolveIdentity(sql, who, issuer ?? process.env.OIDC_ISSUER);
-    c.set("owner", r.owner);
+    let r: Resolved;
+    try {
+      r = await resolveIdentity(sql, who, issuer ?? process.env.OIDC_ISSUER);
+    } catch (e) {
+      if (e instanceof NoHousehold) return c.json({ error: "unauthorized" }, 401);
+      throw e;
+    }
+    if (!r.userId || !r.householdId) return c.json({ error: "unauthorized" }, 401);
     c.set("userId", r.userId);
     c.set("householdId", r.householdId);
     await next();

@@ -38,7 +38,7 @@ async function fromMigrations() {
   return cols;
 }
 
-describe("schema.ts mirrors migrations 001-006", () => {
+describe("schema.ts mirrors migrations 001-008", () => {
   test("same tables and same columns", async () => {
     const mig = await fromMigrations();
     expect([...byName.keys()].sort()).toEqual([...mig.keys()].sort());

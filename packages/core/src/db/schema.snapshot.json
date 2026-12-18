@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "1abc4e15-fc40-4902-8c4d-d34a3e31dae4",
+  "id": "3fb926a9-f69f-4490-97a8-7fd6bfbea1e4",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -21,7 +21,7 @@
         "n|rel|public.accounts",
         "n|type|public.accounts",
         "n|rel|public.accounts_pkey",
-        "n|rel|public.accounts_owner_number_key"
+        "n|rel|public.accounts_household_id_number_key"
       ],
       "reads": [
         "n|sch|public"
@@ -79,7 +79,7 @@
         "n|rel|public.fees",
         "n|type|public.fees",
         "n|rel|public.fees_pkey",
-        "n|rel|public.fees_owner_dedupe_key_key"
+        "n|rel|public.fees_household_id_dedupe_key_key"
       ],
       "reads": [
         "n|sch|public"
@@ -99,7 +99,7 @@
         "n|rel|public.files",
         "n|type|public.files",
         "n|rel|public.files_pkey",
-        "n|rel|public.files_owner_sha256_key"
+        "n|rel|public.files_household_id_sha256_key"
       ],
       "reads": [
         "n|sch|public"
@@ -138,7 +138,7 @@
         "n|rel|public.holdings",
         "n|type|public.holdings",
         "n|rel|public.holdings_pkey",
-        "n|rel|public.holdings_owner_as_of_isin_key"
+        "n|rel|public.holdings_household_id_as_of_isin_key"
       ],
       "reads": [
         "n|sch|public"
@@ -275,7 +275,7 @@
         "n|rel|public.rules",
         "n|type|public.rules",
         "n|rel|public.rules_pkey",
-        "n|rel|public.rules_owner_field_pattern_key"
+        "n|rel|public.rules_household_id_field_pattern_key"
       ],
       "reads": [
         "n|sch|public"
@@ -312,8 +312,7 @@
         "n|tbl|public.settings",
         "e|tbl|public.settings",
         "n|rel|public.settings",
-        "n|type|public.settings",
-        "n|rel|public.settings_pkey"
+        "n|type|public.settings"
       ],
       "reads": [
         "n|sch|public"
@@ -352,7 +351,7 @@
         "n|rel|public.trades",
         "n|type|public.trades",
         "n|rel|public.trades_pkey",
-        "n|rel|public.trades_owner_dedupe_key_key"
+        "n|rel|public.trades_household_id_dedupe_key_key"
       ],
       "reads": [
         "n|sch|public"
@@ -372,7 +371,7 @@
         "n|rel|public.transactions",
         "n|type|public.transactions",
         "n|rel|public.transactions_pkey",
-        "n|rel|public.transactions_owner_dedupe_key_key"
+        "n|rel|public.transactions_household_id_dedupe_key_key"
       ],
       "reads": [
         "n|sch|public"
@@ -404,18 +403,18 @@
         "index",
         "public",
         "fees",
-        "fees_owner_date"
+        "fees_household_date"
       ],
       "writes": [
-        "s|idx|public.fees_owner_date",
-        "n|idx|public.fees_owner_date",
-        "e|idx|public.fees_owner_date",
-        "n|rel|public.fees_owner_date"
+        "s|idx|public.fees_household_date",
+        "n|idx|public.fees_household_date",
+        "e|idx|public.fees_household_date",
+        "n|rel|public.fees_household_date"
       ],
       "reads": [
         "n|tbl|public.fees",
         "n|sch|public",
-        "n|col|public.fees.owner",
+        "n|col|public.fees.household_id",
         "n|col|public.fees.fee_date"
       ]
     },
@@ -425,18 +424,18 @@
         "index",
         "public",
         "ingest_tokens",
-        "ingest_tokens_owner"
+        "ingest_tokens_household"
       ],
       "writes": [
-        "s|idx|public.ingest_tokens_owner",
-        "n|idx|public.ingest_tokens_owner",
-        "e|idx|public.ingest_tokens_owner",
-        "n|rel|public.ingest_tokens_owner"
+        "s|idx|public.ingest_tokens_household",
+        "n|idx|public.ingest_tokens_household",
+        "e|idx|public.ingest_tokens_household",
+        "n|rel|public.ingest_tokens_household"
       ],
       "reads": [
         "n|tbl|public.ingest_tokens",
         "n|sch|public",
-        "n|col|public.ingest_tokens.owner"
+        "n|col|public.ingest_tokens.household_id"
       ]
     },
     {
@@ -485,6 +484,49 @@
       "statementTarget": [
         "index",
         "public",
+        "settings",
+        "settings_household_key"
+      ],
+      "writes": [
+        "s|idx|public.settings_household_key",
+        "n|idx|public.settings_household_key",
+        "e|idx|public.settings_household_key",
+        "n|rel|public.settings_household_key"
+      ],
+      "reads": [
+        "n|tbl|public.settings",
+        "n|sch|public",
+        "n|col|public.settings.household_id",
+        "n|col|public.settings.key"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "settings",
+        "settings_household_user_key"
+      ],
+      "writes": [
+        "s|idx|public.settings_household_user_key",
+        "n|idx|public.settings_household_user_key",
+        "e|idx|public.settings_household_user_key",
+        "n|rel|public.settings_household_user_key"
+      ],
+      "reads": [
+        "n|tbl|public.settings",
+        "n|sch|public",
+        "n|col|public.settings.household_id",
+        "n|col|public.settings.user_id",
+        "n|col|public.settings.key"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
         "trades",
         "trades_isin"
       ],
@@ -497,7 +539,7 @@
       "reads": [
         "n|tbl|public.trades",
         "n|sch|public",
-        "n|col|public.trades.owner",
+        "n|col|public.trades.household_id",
         "n|col|public.trades.isin",
         "n|col|public.trades.trade_date"
       ]
@@ -519,7 +561,7 @@
       "reads": [
         "n|tbl|public.transactions",
         "n|sch|public",
-        "n|col|public.transactions.owner",
+        "n|col|public.transactions.household_id",
         "n|col|public.transactions.booking_date"
       ]
     },
@@ -540,7 +582,7 @@
       "reads": [
         "n|tbl|public.transactions",
         "n|sch|public",
-        "n|col|public.transactions.owner",
+        "n|col|public.transactions.household_id",
         "n|col|public.transactions.category_id"
       ]
     },
@@ -644,6 +686,29 @@
         "categories"
       ],
       "writes": [
+        "s|fk|public.categories.categories_household_id_fkey",
+        "n|fk|public.categories.categories_household_id_fkey",
+        "e|fk|public.categories.categories_household_id_fkey",
+        "n|con|public.categories.categories_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.categories",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.categories.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "categories"
+      ],
+      "writes": [
         "s|fk|public.categories.categories_parent_id_fkey",
         "n|fk|public.categories.categories_parent_id_fkey",
         "e|fk|public.categories.categories_parent_id_fkey",
@@ -657,6 +722,29 @@
         "n|col|public.categories.parent_id",
         "n|col|public.categories.id",
         "e|uniqueness|public.categories.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "fees"
+      ],
+      "writes": [
+        "s|fk|public.fees.fees_private_to_fkey",
+        "n|fk|public.fees.fees_private_to_fkey",
+        "e|fk|public.fees.fees_private_to_fkey",
+        "n|con|public.fees.fees_private_to_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.fees",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.fees.private_to",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
       ]
     },
     {
@@ -726,6 +814,29 @@
         "n|col|public.files.household_id",
         "n|col|public.households.id",
         "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "files"
+      ],
+      "writes": [
+        "s|fk|public.files.files_uploaded_by_fkey",
+        "n|fk|public.files.files_uploaded_by_fkey",
+        "e|fk|public.files.files_uploaded_by_fkey",
+        "n|con|public.files.files_uploaded_by_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.files",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.files.uploaded_by",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
       ]
     },
     {
@@ -1582,7 +1693,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -1634,7 +1745,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -1660,7 +1771,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -1699,7 +1810,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -1725,9 +1836,9 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
-      "default": "'*'",
+      "default": null,
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -1786,6 +1897,19 @@
     },
     {
       "schema": "public",
+      "table": "categories",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "fees",
       "name": "id",
       "type": "uuid",
@@ -1803,7 +1927,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -1907,6 +2031,19 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fees",
+      "name": "private_to",
+      "type": "uuid",
+      "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
@@ -1933,7 +2070,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2024,7 +2161,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2035,6 +2172,19 @@
       "schema": "public",
       "table": "files",
       "name": "private_to",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "uploaded_by",
       "type": "uuid",
       "typeSchema": null,
       "notNull": false,
@@ -2063,7 +2213,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2141,7 +2291,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2167,7 +2317,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2297,7 +2447,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2388,7 +2538,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2466,7 +2616,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2843,7 +2993,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2869,7 +3019,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2908,7 +3058,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2934,7 +3084,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2999,7 +3149,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -3038,7 +3188,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -3077,7 +3227,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -3116,7 +3266,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -3220,7 +3370,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -3259,7 +3409,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -3441,7 +3591,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -3480,7 +3630,7 @@
       "name": "owner",
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -3727,7 +3877,7 @@
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -3841,11 +3991,11 @@
     {
       "schema": "public",
       "table": "fees",
-      "name": "fees_owner_date",
+      "name": "fees_household_date",
       "nameExplicit": true,
       "columns": [
         {
-          "value": "owner",
+          "value": "household_id",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -3868,11 +4018,11 @@
     {
       "schema": "public",
       "table": "ingest_tokens",
-      "name": "ingest_tokens_owner",
+      "name": "ingest_tokens_household",
       "nameExplicit": true,
       "columns": [
         {
-          "value": "owner",
+          "value": "household_id",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -3934,12 +4084,73 @@
     },
     {
       "schema": "public",
+      "table": "settings",
+      "name": "settings_household_key",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "household_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "key",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"user_id\" is null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "settings",
+      "name": "settings_household_user_key",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "household_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "user_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "key",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"user_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
       "table": "trades",
       "name": "trades_isin",
       "nameExplicit": true,
       "columns": [
         {
-          "value": "owner",
+          "value": "household_id",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -3973,7 +4184,7 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "owner",
+          "value": "household_id",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -4000,7 +4211,7 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "owner",
+          "value": "household_id",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -4091,6 +4302,23 @@
     {
       "schema": "public",
       "table": "categories",
+      "name": "categories_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "categories",
       "name": "categories_parent_id_fkey",
       "nameExplicit": true,
       "columns": [
@@ -4098,6 +4326,23 @@
       ],
       "schemaTo": "public",
       "tableTo": "categories",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "fees",
+      "name": "fees_private_to_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "private_to"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
       "columnsTo": [
         "id"
       ],
@@ -4149,6 +4394,23 @@
       ],
       "schemaTo": "public",
       "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "files_uploaded_by_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "uploaded_by"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
       "columnsTo": [
         "id"
       ],
@@ -4688,7 +4950,7 @@
       "table": "budgets",
       "name": "budgets_pkey",
       "columns": [
-        "owner",
+        "household_id",
         "category_id"
       ],
       "nameExplicit": true,
@@ -4701,17 +4963,6 @@
       "columns": [
         "household_id",
         "user_id"
-      ],
-      "nameExplicit": true,
-      "entityType": "pks"
-    },
-    {
-      "schema": "public",
-      "table": "settings",
-      "name": "settings_pkey",
-      "columns": [
-        "owner",
-        "key"
       ],
       "nameExplicit": true,
       "entityType": "pks"
@@ -4889,10 +5140,10 @@
     {
       "schema": "public",
       "table": "accounts",
-      "name": "accounts_owner_number_key",
+      "name": "accounts_household_id_number_key",
       "nameExplicit": true,
       "columns": [
-        "owner",
+        "household_id",
         "number"
       ],
       "nullsNotDistinct": false,
@@ -4901,10 +5152,10 @@
     {
       "schema": "public",
       "table": "fees",
-      "name": "fees_owner_dedupe_key_key",
+      "name": "fees_household_id_dedupe_key_key",
       "nameExplicit": true,
       "columns": [
-        "owner",
+        "household_id",
         "dedupe_key"
       ],
       "nullsNotDistinct": false,
@@ -4913,10 +5164,10 @@
     {
       "schema": "public",
       "table": "files",
-      "name": "files_owner_sha256_key",
+      "name": "files_household_id_sha256_key",
       "nameExplicit": true,
       "columns": [
-        "owner",
+        "household_id",
         "sha256"
       ],
       "nullsNotDistinct": false,
@@ -4925,10 +5176,10 @@
     {
       "schema": "public",
       "table": "holdings",
-      "name": "holdings_owner_as_of_isin_key",
+      "name": "holdings_household_id_as_of_isin_key",
       "nameExplicit": true,
       "columns": [
-        "owner",
+        "household_id",
         "as_of",
         "isin"
       ],
@@ -4971,10 +5222,10 @@
     {
       "schema": "public",
       "table": "rules",
-      "name": "rules_owner_field_pattern_key",
+      "name": "rules_household_id_field_pattern_key",
       "nameExplicit": true,
       "columns": [
-        "owner",
+        "household_id",
         "field",
         "pattern"
       ],
@@ -4984,10 +5235,10 @@
     {
       "schema": "public",
       "table": "trades",
-      "name": "trades_owner_dedupe_key_key",
+      "name": "trades_household_id_dedupe_key_key",
       "nameExplicit": true,
       "columns": [
-        "owner",
+        "household_id",
         "dedupe_key"
       ],
       "nullsNotDistinct": false,
@@ -4996,10 +5247,10 @@
     {
       "schema": "public",
       "table": "transactions",
-      "name": "transactions_owner_dedupe_key_key",
+      "name": "transactions_household_id_dedupe_key_key",
       "nameExplicit": true,
       "columns": [
-        "owner",
+        "household_id",
         "dedupe_key"
       ],
       "nullsNotDistinct": false,
