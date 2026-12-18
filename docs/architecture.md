@@ -109,15 +109,15 @@ All amounts are integer Rappen (`bigint`). Floats never touch money.
 ## Schema
 
 `packages/core/src/db/schema.ts` declares every table in Drizzle (v1) and mirrors migrations
-001-007 exactly, including constraint names, defaults, checks and indexes. Money columns are
+001-008 exactly, including constraint names, defaults, checks and indexes. Money columns are
 `bigint({ mode: "bigint" })`, so a float amount cannot be declared. `finance_app` is declared
 with `.existing()`: ops create the role, no migration does. The server's queries use the
 typed builder through `db(sql)` (RFC 0002 step 2), and the schema is also the migration generator.
 Raw postgres.js remains only for the job queue, the migration runner, the worker's enqueue and
 the `/health` ping. `packages/server` takes the operators from `orm`, re-exported by
 `@finance/core`, and turns money (`bigint`) into decimal strings with `bigintsToStrings` before
-`c.json`, so API responses keep their format. The `owner` filters stay until row-level security
-(RFC 0001) replaces them.
+`c.json`, so API responses keep their format. Scoping is `household_id` and `private_to` only
+(see Scoping below); the `owner` columns are unused until a later release drops them.
 
 Migrations are still the append-only `NNN_name.sql` files run by `migrate()` under its advisory
 lock. `bun run db:generate <name>` diffs `schema.ts` against the single committed
@@ -130,8 +130,8 @@ what `schema.ts` produces; it runs only when `packages/core/src/db/**` changes.
 The unit tests use fakes for the database. `packages/server/src/*.int.test.ts` run the real
 migrations and the server's SQL against a Postgres: the migration runner, `parseFile` for PDF,
 camt.053 and CSV (the reconciliation gate, the coverage check and its advisory lock), the CSV
-mapping routes, the fee ledger and `/fees`, the `/spending` and `/insights` netting, and owner
-scoping. Each suite creates its own database on the server `DATABASE_URL` points to and drops it
+mapping routes, the fee ledger and `/fees`, the `/spending` and `/insights` netting, household
+scoping and private accounts, and migration 008 on seeded databases. Each suite creates its own database on the server `DATABASE_URL` points to and drops it
 afterwards; files go to a temporary directory. All data is synthetic.
 
 Without `DATABASE_URL` they skip, with the reason printed, so `bun run test` stays green. To run them:
@@ -170,8 +170,9 @@ CI runs them in the `postgres integration` job (Postgres service pinned by diges
   migrated, unclaimed user (migration 007 makes one per old `owner`) is claimed once, on the first
   sign-in whose issuer equals the backend's `OIDC_ISSUER` and whose username matches exactly
   (case-sensitive, NFC). **The backend refuses to start without `OIDC_ISSUER`**, since otherwise
-  nothing could be claimed and migrated users would get empty households. Queries still filter by
-  `owner`, which is the household's `legacy_owner`, so a renamed IdP username keeps its data.
+  nothing could be claimed and migrated users would get empty households. The household's
+  `legacy_owner` keeps a renamed IdP username on the same data and names the household for jobs an
+  older backend queued; nothing else reads it.
   Issuers compare equal after dropping one trailing slash (nothing more lenient); when an unclaimed
   migrated user matches by username but the issuer differs, the backend logs one warning per
   (username, issuer) so the operator sees why that sign-in got an empty household. Usernames and
@@ -187,5 +188,30 @@ CI runs them in the `postgres integration` job (Postgres service pinned by diges
   Known behaviours: a migrated user who never signs in keeps their data under the unclaimed row;
   the legacy `x-finance-user` header (removed next release) resolves a user without binding, and
   creates an unbound user for an unknown name.
-- Upgrading to 007: stop the old backend before the new one migrates. Rows an old backend inserts
-  meanwhile have no `household_id`; stage 2 re-runs the backfill before it enforces NOT NULL.
+- Upgrading to 007 or 008: stop the old backend and worker before the new one migrates. Rows an old
+  backend inserts meanwhile have no `household_id`: 008 re-runs the stage-1 backfill (creating a
+  household for an owner seen since), tags those rows, and then enforces `household_id NOT NULL`
+  (jobs excepted). It runs in one transaction: if a row cannot be tagged, nothing is applied and the
+  backend does not start.
+
+### Scoping (RFC 0001, stage 2)
+
+What a request may see is decided in one place, `packages/server/src/scope.ts`: for tables with
+`private_to` (accounts, files, statements, transactions, trades, holdings, fees) it is
+`household_id = ctx.householdId and (private_to is null or private_to = ctx.userId)`, for the others
+`household_id = ctx.householdId`. The auth middleware sets the typed context `{ householdId, userId }`
+and answers 401 for a user with no household. Every route puts `visible(table, ctx)` in the where
+clause of every table it reads, joins or writes, aliases included, so a shared aggregate
+(`/spending`, `/insights`, `/summary/monthly`, `/fees`) never counts a booking the caller cannot see.
+Rules, budgets, goals, CSV mappings, `own_names` and the classifier evaluation are household
+settings, shared by all members; ingest tokens are personal (a member lists and revokes their own,
+and a token stops working when its user leaves the household).
+
+Writers set `household_id` and copy `private_to`: from the account to its statements and bookings
+(a new account takes the file's), from the file to the evidence rows (trades, holdings, fees). A
+file that feeds a private account becomes private to that person. The worker acts for a household,
+not a person, so parsing and categorising see private rows of that one household
+(`householdOf`); a categorise job's payload is `{ householdId }`, and a job an older backend queued
+with `{ owner }` is resolved once through `households.legacy_owner`. Row-level security and the
+`finance_app` role are the next stage; until then this is the only wall, enforced by the tests in
+`scoping.int.test.ts`.
