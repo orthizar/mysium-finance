@@ -1,5 +1,5 @@
-import { check, counterparty, normaliseAccount, schema, type Check, type ParsedStatement, type Tx } from "@finance/core";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { check, counterparty, normaliseAccount, orm, schema, type Check, type ParsedStatement, type Tx } from "@finance/core";
+const { and, eq, ne, sql } = orm;
 
 const { accounts, files, statements, transactions } = schema;
 

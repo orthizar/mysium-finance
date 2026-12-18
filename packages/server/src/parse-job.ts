@@ -1,5 +1,5 @@
-import { db, extractDocument, parse as parseDoc, parseCamt053, PARSER_VERSION, reclassify, schema, type Check, type Extracted, type ParsedStatement, type Sql } from "@finance/core";
-import { and, eq, isNull } from "drizzle-orm";
+import { db, extractDocument, orm, parse as parseDoc, parseCamt053, PARSER_VERSION, reclassify, schema, type Check, type Extracted, type ParsedStatement, type Sql } from "@finance/core";
+const { and, eq, isNull } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { coverageOf, labelChecks, storeStatement } from "./statements";

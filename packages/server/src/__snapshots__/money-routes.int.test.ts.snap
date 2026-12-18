@@ -1,0 +1,814 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`static and read routes 1`] = `
+{
+  "/budgets": {
+    "json": {
+      "budgets": [
+        {
+          "category_id": "food.groceries",
+          "monthly_limit": "40000",
+        },
+      ],
+    },
+    "status": 200,
+  },
+  "/categories": {
+    "json": {
+      "n": 66,
+    },
+    "status": 200,
+  },
+  "/fees": {
+    "json": {
+      "fees": [],
+    },
+    "status": 200,
+  },
+  "/goals": {
+    "json": {
+      "goals": [
+        {
+          "due": "2026-06-30T00:00:00.000Z",
+          "id": "<id4>",
+          "name": "Ferien",
+          "saved": "1000",
+          "target": "500000",
+        },
+        {
+          "due": null,
+          "id": "<id5>",
+          "name": "Velo",
+          "saved": "0",
+          "target": "90000",
+        },
+      ],
+    },
+    "status": 200,
+  },
+  "/insights?month=2025-03": {
+    "json": {
+      "baselineMonths": [
+        "2025-02",
+        "2025-01",
+        "2024-12",
+      ],
+      "facts": [
+        {
+          "counts": [],
+          "id": "spend.total",
+          "numbers": [
+            "50000077.90",
+          ],
+          "percents": [],
+          "statement": "Spending in 2025-03 was CHF 50000077.90.",
+        },
+        {
+          "counts": [
+            "3",
+          ],
+          "id": "spend.vs-baseline",
+          "numbers": [
+            "50000047.90",
+            "30.00",
+          ],
+          "percents": [
+            "166666826",
+          ],
+          "statement": "Spending was CHF 50000047.90 (166666826%) above the mean of the previous 3 month(s) with spending, CHF 30.00.",
+        },
+        {
+          "counts": [],
+          "id": "category.top.1",
+          "numbers": [
+            "50000000.01",
+          ],
+          "percents": [
+            "100",
+          ],
+          "statement": "Housing was CHF 50000000.01, 100% of spending.",
+        },
+        {
+          "counts": [],
+          "id": "category.top.2",
+          "numbers": [
+            "60.00",
+          ],
+          "percents": [
+            "0",
+          ],
+          "statement": "Food was CHF 60.00, 0% of spending.",
+        },
+        {
+          "counts": [],
+          "id": "category.top.3",
+          "numbers": [
+            "17.89",
+          ],
+          "percents": [
+            "0",
+          ],
+          "statement": "Other was CHF 17.89, 0% of spending.",
+        },
+        {
+          "counts": [],
+          "id": "income.balance",
+          "numbers": [
+            "7025.00",
+            "49993052.90",
+          ],
+          "percents": [],
+          "statement": "Income was CHF 7025.00; overspent CHF 49993052.90.",
+        },
+      ],
+      "month": "2025-03",
+    },
+    "status": 200,
+  },
+  "/review": {
+    "json": {
+      "evaluation": {
+        "applied": 2,
+        "holdout": 3,
+        "precision": 0.5,
+      },
+      "total": 2,
+      "transactions": [
+        {
+          "amount": "-555",
+          "booking_date": "2025-03-26T00:00:00.000Z",
+          "category_confidence": null,
+          "category_hint": null,
+          "category_id": null,
+          "category_source": null,
+          "counterparty": null,
+          "id": "<id1>",
+          "merchant": null,
+          "text": "Kiosk Süd",
+        },
+        {
+          "amount": "-1234",
+          "booking_date": "2025-03-25T00:00:00.000Z",
+          "category_confidence": null,
+          "category_hint": null,
+          "category_id": "other.uncategorised",
+          "category_source": null,
+          "counterparty": "Kiosk Nord",
+          "id": "<id2>",
+          "merchant": null,
+          "text": "Kiosk Nord",
+        },
+      ],
+    },
+    "status": 200,
+  },
+  "/rules": {
+    "json": {
+      "rules": [
+        {
+          "category_id": "food.groceries",
+          "created_at": "<ts>",
+          "field": "merchant",
+          "id": "<id3>",
+          "pattern": "pizzeria roma",
+        },
+      ],
+    },
+    "status": 200,
+  },
+  "/spending?from=2024-12&to=2025-03": {
+    "json": {
+      "from": "2024-12",
+      "merchants": [
+        {
+          "category": "housing.rent",
+          "merchant": null,
+          "n": 1,
+          "spent": "5000000001",
+        },
+        {
+          "category": "food.groceries",
+          "merchant": "pizzeria roma",
+          "n": 4,
+          "spent": "19000",
+        },
+        {
+          "category": "other.uncategorised",
+          "merchant": null,
+          "n": 1,
+          "spent": "1234",
+        },
+      ],
+      "rows": [
+        {
+          "amount": "-3000",
+          "category": "food.groceries",
+          "month": "2024-12",
+          "n": 1,
+        },
+        {
+          "amount": "-3000",
+          "category": "food.groceries",
+          "month": "2025-01",
+          "n": 1,
+        },
+        {
+          "amount": "-3000",
+          "category": "food.groceries",
+          "month": "2025-02",
+          "n": 1,
+        },
+        {
+          "amount": "-6000",
+          "category": "food.groceries",
+          "month": "2025-03",
+          "n": 1,
+        },
+        {
+          "amount": "-5000000001",
+          "category": "housing.rent",
+          "month": "2025-03",
+          "n": 1,
+        },
+        {
+          "amount": "2500",
+          "category": "income.refunds",
+          "month": "2025-03",
+          "n": 1,
+        },
+        {
+          "amount": "700000",
+          "category": "income.salary",
+          "month": "2025-03",
+          "n": 1,
+        },
+        {
+          "amount": "-1789",
+          "category": "other.uncategorised",
+          "month": "2025-03",
+          "n": 2,
+        },
+      ],
+      "to": "2025-03",
+    },
+    "status": 200,
+  },
+  "/transactions/<id11>": {
+    "json": {
+      "error": "not found",
+    },
+    "status": 404,
+  },
+  "/transactions/<id2>": {
+    "json": {
+      "candidates": [],
+      "linked": [],
+      "transaction": {
+        "account_id": "<id7>",
+        "account_kind": "account",
+        "amount": "-1234",
+        "booking_date": "2025-03-25T00:00:00.000Z",
+        "boxes": [],
+        "category_confidence": null,
+        "category_hint": null,
+        "category_id": "other.uncategorised",
+        "category_source": null,
+        "counterparty": "Kiosk Nord",
+        "currency": "CHF",
+        "dedupe_key": "k6",
+        "details": [],
+        "file_id": "<id8>",
+        "fx": null,
+        "id": "<id2>",
+        "merchant": null,
+        "owner": "char-a",
+        "purchase_date": null,
+        "text": "Kiosk Nord",
+        "value_date": null,
+      },
+    },
+    "status": 200,
+  },
+  "/transactions/<id6>": {
+    "json": {
+      "candidates": [
+        {
+          "amount": "2500",
+          "booking_date": "2025-03-22T00:00:00.000Z",
+          "counterparty": null,
+          "id": "<id10>",
+        },
+      ],
+      "linked": [
+        {
+          "amount": "4000",
+          "booking_date": "2025-03-20T00:00:00.000Z",
+          "counterparty": null,
+          "id": "<id9>",
+        },
+      ],
+      "transaction": {
+        "account_id": "<id7>",
+        "account_kind": "account",
+        "amount": "-10000",
+        "booking_date": "2025-03-10T00:00:00.000Z",
+        "boxes": [],
+        "category_confidence": null,
+        "category_hint": null,
+        "category_id": "food.groceries",
+        "category_source": "rule",
+        "counterparty": "Pizzeria Roma",
+        "currency": "CHF",
+        "dedupe_key": "k3",
+        "details": [],
+        "file_id": "<id8>",
+        "fx": null,
+        "id": "<id6>",
+        "merchant": "pizzeria roma",
+        "owner": "char-a",
+        "purchase_date": null,
+        "text": "Pizzeria Roma",
+        "value_date": null,
+      },
+    },
+    "status": 200,
+  },
+  "/transactions/<id9>": {
+    "json": {
+      "candidates": [],
+      "linked": [],
+      "transaction": {
+        "account_id": "<id7>",
+        "account_kind": "account",
+        "amount": "4000",
+        "booking_date": "2025-03-20T00:00:00.000Z",
+        "boxes": [],
+        "category_confidence": null,
+        "category_hint": null,
+        "category_id": "income.refunds",
+        "category_source": null,
+        "counterparty": null,
+        "currency": "CHF",
+        "dedupe_key": "k4",
+        "details": [],
+        "file_id": "<id8>",
+        "fx": null,
+        "id": "<id9>",
+        "merchant": null,
+        "owner": "char-a",
+        "purchase_date": null,
+        "text": "MUSTER ANNA",
+        "value_date": null,
+      },
+    },
+    "status": 200,
+  },
+  "bad month": {
+    "json": {
+      "error": "month must be YYYY-MM",
+    },
+    "status": 400,
+  },
+  "other owner review": {
+    "evaluation": null,
+    "total": 0,
+    "transactions": [],
+  },
+  "other owner spending": {
+    "from": "2024-12",
+    "merchants": [],
+    "rows": [],
+    "to": "2025-03",
+  },
+}
+`;
+
+exports[`writes: category, rules, budgets, goals, reimbursements, recategorise 1`] = `
+{
+  "budget bad": {
+    "json": {
+      "error": "unknown category",
+    },
+    "status": 400,
+  },
+  "budget delete": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "budget set": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "budget upsert": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "budgets": {
+    "budgets": [
+      {
+        "category_id": "food.groceries",
+        "monthly_limit": "500",
+      },
+    ],
+  },
+  "budgets after": {
+    "budgets": [],
+  },
+  "cat bad": {
+    "json": {
+      "error": "unknown category",
+    },
+    "status": 400,
+  },
+  "cat missing": {
+    "json": {
+      "error": "not found",
+    },
+    "status": 404,
+  },
+  "cat plain": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "cat similar": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "cat similar again": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "detail": {
+    "candidates": [
+      {
+        "amount": "2500",
+        "booking_date": "2025-03-22T00:00:00.000Z",
+        "counterparty": null,
+        "id": "<id7>",
+      },
+    ],
+    "linked": [
+      {
+        "amount": "4000",
+        "booking_date": "2025-03-20T00:00:00.000Z",
+        "counterparty": null,
+        "id": "<id6>",
+      },
+    ],
+    "transaction": {
+      "account_id": "<id4>",
+      "account_kind": "account",
+      "amount": "-10000",
+      "booking_date": "2025-03-10T00:00:00.000Z",
+      "boxes": [],
+      "category_confidence": null,
+      "category_hint": null,
+      "category_id": "food.groceries",
+      "category_source": "rule",
+      "counterparty": "Pizzeria Roma",
+      "currency": "CHF",
+      "dedupe_key": "k3",
+      "details": [],
+      "file_id": "<id5>",
+      "fx": null,
+      "id": "<id3>",
+      "merchant": "pizzeria roma",
+      "owner": "char-b",
+      "purchase_date": null,
+      "text": "Pizzeria Roma",
+      "value_date": null,
+    },
+  },
+  "foreign cat": {
+    "json": {
+      "error": "not found",
+    },
+    "status": 404,
+  },
+  "goal add": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "goal add 2": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "goal bad": {
+    "json": {
+      "error": "name and target required",
+    },
+    "status": 400,
+  },
+  "goal delete": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "goal patch": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "goals": {
+    "goals": [
+      {
+        "due": "2026-06-30T00:00:00.000Z",
+        "id": "<id2>",
+        "name": "Ferien",
+        "saved": "78",
+        "target": "1000",
+      },
+    ],
+  },
+  "jobs": [
+    {
+      "payload": {
+        "owner": "char-b",
+      },
+      "requires": "cpu",
+      "status": "queued",
+    },
+    {
+      "payload": {
+        "owner": "char-b",
+      },
+      "requires": "cpu",
+      "status": "queued",
+    },
+    {
+      "payload": {
+        "owner": "char-b",
+      },
+      "requires": "cpu",
+      "status": "queued",
+    },
+  ],
+  "recategorise": {
+    "json": {
+      "queued": true,
+    },
+    "status": 200,
+  },
+  "reimb again": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "reimb foreign": {
+    "json": {
+      "error": "invalid pair",
+    },
+    "status": 400,
+  },
+  "reimb invalid": {
+    "json": {
+      "error": "invalid pair",
+    },
+    "status": 400,
+  },
+  "reimb link": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "reimb rows": [
+    {
+      "n": 1,
+    },
+  ],
+  "reimb rows after": [
+    {
+      "n": 0,
+    },
+  ],
+  "reimb unlink": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "rows": [
+    {
+      "category_confidence": 1,
+      "category_id": "food.restaurants",
+      "category_source": "user",
+    },
+    {
+      "category_confidence": 1,
+      "category_id": "food.groceries",
+      "category_source": "user",
+    },
+  ],
+  "rule delete": {
+    "json": {
+      "ok": true,
+    },
+    "status": 200,
+  },
+  "rules": {
+    "rules": [
+      {
+        "category_id": "food.restaurants",
+        "created_at": "<ts>",
+        "field": "merchant",
+        "id": "<id1>",
+        "pattern": "KIOSK NORD",
+      },
+    ],
+  },
+  "rules after": {
+    "rules": [],
+  },
+}
+`;
+
+exports[`categoriseOwner: labels, user labels kept, evaluation stored, owner scoped 1`] = `
+{
+  "again": {
+    "applied": 0,
+    "at": "<ts>",
+    "holdout": 0,
+    "labelled": 9,
+    "precision": null,
+    "threshold": 0.9,
+    "total": 10,
+  },
+  "ev": {
+    "value": {
+      "applied": 0,
+      "at": "<ts>",
+      "holdout": 0,
+      "precision": null,
+      "threshold": 0.9,
+    },
+  },
+  "res": {
+    "applied": 0,
+    "at": "<ts>",
+    "holdout": 0,
+    "labelled": 9,
+    "precision": null,
+    "threshold": 0.9,
+    "total": 10,
+  },
+  "rows": [
+    {
+      "category_confidence": 1,
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "counterparty": "Pizzeria Roma",
+      "merchant": "PIZZERIA ROMA",
+      "text": "Pizzeria Roma",
+    },
+    {
+      "category_confidence": 1,
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "counterparty": "Pizzeria Roma",
+      "merchant": "PIZZERIA ROMA",
+      "text": "Pizzeria Roma",
+    },
+    {
+      "category_confidence": 1,
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "counterparty": "Pizzeria Roma",
+      "merchant": "PIZZERIA ROMA",
+      "text": "Pizzeria Roma",
+    },
+    {
+      "category_confidence": 1,
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "counterparty": "Pizzeria Roma",
+      "merchant": "PIZZERIA ROMA",
+      "text": "Pizzeria Roma",
+    },
+    {
+      "category_confidence": 1,
+      "category_id": "transfer.own",
+      "category_source": "transfer",
+      "counterparty": "MUSTER ANNA",
+      "merchant": "MUSTER ANNA",
+      "text": "MUSTER ANNA",
+    },
+    {
+      "category_confidence": 1,
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "counterparty": "Refund",
+      "merchant": "REFUND",
+      "text": "Refund",
+    },
+    {
+      "category_confidence": 1,
+      "category_id": "food.restaurants",
+      "category_source": "rule",
+      "counterparty": "Kiosk Nord",
+      "merchant": "KIOSK NORD",
+      "text": "Kiosk Nord",
+    },
+    {
+      "category_confidence": 1,
+      "category_id": "food.restaurants",
+      "category_source": "user",
+      "counterparty": "Kiosk Süd",
+      "merchant": "KIOSK SÜD",
+      "text": "Kiosk Süd",
+    },
+    {
+      "category_confidence": 1,
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "counterparty": "Big rent",
+      "merchant": "BIG RENT",
+      "text": "Big rent",
+    },
+    {
+      "category_confidence": 1,
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "counterparty": "Lohn",
+      "merchant": "LOHN",
+      "text": "Lohn",
+    },
+  ],
+  "rows2": [
+    {
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "text": "Pizzeria Roma",
+    },
+    {
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "text": "Pizzeria Roma",
+    },
+    {
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "text": "Pizzeria Roma",
+    },
+    {
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "text": "Pizzeria Roma",
+    },
+    {
+      "category_id": "transfer.own",
+      "category_source": "transfer",
+      "text": "MUSTER ANNA",
+    },
+    {
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "text": "Refund",
+    },
+    {
+      "category_id": "food.restaurants",
+      "category_source": "rule",
+      "text": "Kiosk Nord",
+    },
+    {
+      "category_id": "food.restaurants",
+      "category_source": "user",
+      "text": "Kiosk Süd",
+    },
+    {
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "text": "Big rent",
+    },
+    {
+      "category_id": "food.restaurants",
+      "category_source": "model",
+      "text": "Lohn",
+    },
+  ],
+  "untouched": [
+    {
+      "n": 1,
+    },
+  ],
+}
+`;

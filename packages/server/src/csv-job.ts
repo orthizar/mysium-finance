@@ -1,5 +1,5 @@
-import { db, decodeCsv, PARSER_VERSION, parseCsv, schema, validateMapping, type Check, type CsvMapping, type ParsedStatement, type Sql } from "@finance/core";
-import { and, eq } from "drizzle-orm";
+import { db, decodeCsv, orm, PARSER_VERSION, parseCsv, schema, validateMapping, type Check, type CsvMapping, type ParsedStatement, type Sql } from "@finance/core";
+const { and, eq } = orm;
 import { coverageOf, storeStatement } from "./statements";
 import { pathOf } from "./store";
 
