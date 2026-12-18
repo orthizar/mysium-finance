@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import Link from "next/link";
 import { backendJson } from "@/lib/api";
 import { SHORTCUT_PATH } from "@/lib/shortcut";
 import { Tokens, type Token } from "./tokens";
@@ -11,6 +12,19 @@ export default async function Settings() {
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold">Settings</h1>
+
+      <section className="space-y-2 rounded-xl border border-border bg-card p-4">
+        <h2 className="font-medium">Household</h2>
+        <p className="text-sm text-muted-foreground">See who shares these accounts, add or remove people, and choose which accounts stay private.</p>
+        <div className="flex flex-wrap gap-2 text-sm">
+          <Link href="/settings/household" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4">
+            Manage household
+          </Link>
+          <Link href="/accounts" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4">
+            Accounts
+          </Link>
+        </div>
+      </section>
 
       <section className="space-y-3 rounded-xl border border-border bg-card p-4">
         <h2 className="font-medium">Share from iPhone</h2>

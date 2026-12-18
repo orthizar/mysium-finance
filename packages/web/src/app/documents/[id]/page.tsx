@@ -3,10 +3,12 @@ import { notFound } from "next/navigation";
 import { KIND, StatusChip } from "@/components/doc-meta";
 import { backend } from "@/lib/api";
 import { money } from "@/lib/format";
+import { isPrivate } from "@/lib/household";
+import { PrivateBadge } from "@/components/private-badge";
 import { Review, type ReviewTxn } from "./review";
 
 interface Detail {
-  file: { id: string; name: string; kind: string; mime: string };
+  file: { id: string; name: string; kind: string; mime: string; private?: boolean };
   parse: {
     status: "ok" | "review" | "failed";
     parser_version: string;
@@ -31,6 +33,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
       <Link href="/documents" className="text-sm text-brand-ink">← Documents</Link>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">{KIND[d.file.kind] ?? d.file.kind}</h1>
+        {isPrivate(d.file) && <PrivateBadge />}
         {p && <StatusChip f={{ status: p.status, job: null }} />}
       </div>
       <p className="break-all text-xs text-muted-foreground">

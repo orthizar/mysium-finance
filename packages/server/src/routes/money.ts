@@ -63,6 +63,7 @@ export function money() {
         category_id: transactions.categoryId,
         category_source: transactions.categorySource,
         category_confidence: transactions.categoryConfidence,
+        private: q<boolean>`${transactions.privateTo} is not null`,
       })
       .from(transactions)
       .where(and(visible(transactions, ctx), uncategorised))
@@ -260,6 +261,7 @@ export function money() {
       boxes: r.boxes,
       dedupe_key: r.dedupeKey,
       merchant: r.merchant,
+      private: r.privateTo !== null,
       category_id: r.categoryId,
       category_source: r.categorySource,
       category_confidence: r.categoryConfidence,

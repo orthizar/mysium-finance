@@ -2,6 +2,8 @@ import Link from "next/link";
 import { backendJson } from "@/lib/api";
 import { KIND, StatusChip, type FileRow } from "@/components/doc-meta";
 import { day } from "@/lib/format";
+import { isPrivate } from "@/lib/household";
+import { PrivateBadge } from "@/components/private-badge";
 
 export const metadata = { title: "Documents" };
 
@@ -12,7 +14,12 @@ export default async function Documents({ searchParams }: { searchParams: Promis
   const list = show === "review" ? review : files;
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Documents</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Documents</h1>
+        <Link href="/accounts" className="inline-flex min-h-11 items-center text-sm text-brand-ink underline">
+          Accounts
+        </Link>
+      </div>
       <div className="flex gap-2 text-sm">
         <Link href="/documents" aria-current={show !== "review" ? "page" : undefined} className="rounded-full border border-border px-3 py-1.5 aria-[current=page]:bg-muted">
           All {files.length}
@@ -35,6 +42,7 @@ export default async function Documents({ searchParams }: { searchParams: Promis
                   {f.error ?? f.name}
                 </p>
               </div>
+              {isPrivate(f) && <PrivateBadge />}
               <StatusChip f={f} />
             </Link>
           </li>

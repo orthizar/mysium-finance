@@ -1,10 +1,10 @@
-import { backend } from "@/lib/api";
+import { apiBackend } from "@/lib/api";
 
 /** Same-origin proxy for client-side mutations; the backend token stays on the server. */
 async function proxy(req: Request, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;
   const url = new URL(req.url);
-  const r = await backend(`/v1/${path.map(encodeURIComponent).join("/")}${url.search}`, {
+  const r = await apiBackend(req, `/v1/${path.map(encodeURIComponent).join("/")}${url.search}`, {
     method: req.method,
     headers: { "content-type": req.headers.get("content-type") ?? "application/json" },
     body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.text(),

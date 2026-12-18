@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { day, money } from "@/lib/format";
+import { isPrivate } from "@/lib/household";
+import { PrivateBadge } from "@/components/private-badge";
 
 export interface Txn {
   id: string;
@@ -10,6 +12,8 @@ export interface Txn {
   category_hint: string | null;
   account_kind?: string;
   category_id?: string | null;
+  /** Additive: only its owner can see it. Missing means shared. */
+  private?: boolean;
 }
 
 export function TxnRow({ t, category }: { t: Txn; category?: string }) {
@@ -25,6 +29,7 @@ export function TxnRow({ t, category }: { t: Txn; category?: string }) {
           {t.account_kind === "card" ? " · Card" : ""}
         </p>
       </div>
+      {isPrivate(t) && <PrivateBadge />}
       <span className={`shrink-0 tabular-nums ${amount > 0 ? "text-good" : ""}`}>{money(amount)}</span>
       </Link>
     </li>

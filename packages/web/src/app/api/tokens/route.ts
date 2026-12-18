@@ -1,7 +1,7 @@
-import { backend } from "@/lib/api";
+import { apiBackend } from "@/lib/api";
 
 export async function POST(req: Request) {
-  const r = await backend("/v1/tokens", {
+  const r = await apiBackend(req, "/v1/tokens", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: await req.text(),
