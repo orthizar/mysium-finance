@@ -1,8 +1,13 @@
-import { cleanMapping, type CsvMapping, type Sql } from "@finance/core";
+import { cleanMapping, db, orm, schema, type CsvMapping, type Sql } from "@finance/core";
 import { Hono } from "hono";
 import { checkStorable, loadMappings, MAPPINGS_KEY } from "../csv-job";
 
 type Env = { Variables: { owner: string } };
+const { and, eq, sql: q } = orm;
+const { settings } = schema;
+
+/** The stored array without the entry of this name, as one SQL expression over the current value. */
+const without = (name: string) => q`(select coalesce(jsonb_agg(e), '[]'::jsonb) from jsonb_array_elements(${settings.value}) e where e->>'name' <> ${name})`;
 
 /** Replace the mapping of the same name, or append. The SQL below does the same atomically; this documents and tests the rule. */
 export const withMapping = (list: CsvMapping[], m: CsvMapping): CsvMapping[] => [...list.filter((x) => x.name !== m.name), m];
@@ -19,15 +24,18 @@ export function csvRoutes(sql: Sql) {
     if (bad) return c.json({ error: bad }, 400);
     const clean = cleanMapping(m as CsvMapping);
     // One statement: the conflict update runs under the row lock, so concurrent PUTs cannot drop each other's mapping.
-    await sql`insert into settings (owner, key, value) values (${c.get("owner")}, ${MAPPINGS_KEY}, ${sql.json([clean] as never)})
-              on conflict (owner, key) do update set value =
-                (select coalesce(jsonb_agg(e), '[]'::jsonb) from jsonb_array_elements(settings.value) e where e->>'name' <> ${clean.name}) || excluded.value`;
+    await db(sql)
+      .insert(settings)
+      .values({ owner: c.get("owner"), key: MAPPINGS_KEY, value: [clean] })
+      .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value: q`${without(clean.name)} || excluded.value` } });
     return c.json({ ok: true });
   });
 
   app.delete("/csv-mappings/:name", async (c) => {
-    await sql`update settings set value = (select coalesce(jsonb_agg(e), '[]'::jsonb) from jsonb_array_elements(value) e where e->>'name' <> ${c.req.param("name")})
-              where owner = ${c.get("owner")} and key = ${MAPPINGS_KEY}`;
+    await db(sql)
+      .update(settings)
+      .set({ value: without(c.req.param("name")) })
+      .where(and(eq(settings.owner, c.get("owner")), eq(settings.key, MAPPINGS_KEY)));
     return c.json({ ok: true });
   });
   return app;
