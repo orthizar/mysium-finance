@@ -287,7 +287,7 @@ jobs:
         run: |
           set -eu
           # The workflow identity: this repo's release workflow on main (the release commit's push).
-          repo_re=$(printf '%s' "$GITHUB_REPOSITORY" | sed 's/[.[\*^$()+?{|]/\\&/g')
+          repo_re=${GITHUB_REPOSITORY//./\\.} # owner/repo names only use [A-Za-z0-9._-]; the dot is the one regex metacharacter
           identity="^https://github\.com/${repo_re}/\.github/workflows/release\.yml@refs/(heads/main|tags/${TAG//./\\.})$"
           for c in server web; do
             ref=$(cat "rel/$c.ref")
