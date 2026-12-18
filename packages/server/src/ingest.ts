@@ -1,4 +1,4 @@
-import { decodeXml, jobs, kindFromName, MAX_XML_BYTES, type Sql } from "@finance/core";
+import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, schema, type Sql } from "@finance/core";
 import { unzipSync } from "fflate";
 import { matchOnUpload } from "./csv-job";
 import { put } from "./store";
@@ -32,13 +32,21 @@ export async function ingest(sql: Sql, owner: string, name: string, bytes: Uint8
     if (why) return [{ name, skipped: why }];
   }
   const sha = await put(bytes);
-  const [row] = await sql`
-    insert into files (owner, sha256, name, mime, size, kind)
-    values (${owner}, ${sha}, ${name}, ${MIME[ext] ?? "application/octet-stream"}, ${bytes.length}, ${ext === "pdf" ? kindFromName(name) : ext === "xml" ? "camt053" : ext === "csv" ? "csv" : "receipt"})
-    on conflict (owner, sha256) do nothing returning id`;
+  const [row] = await db(sql)
+    .insert(schema.files)
+    .values({
+      owner,
+      sha256: sha,
+      name,
+      mime: MIME[ext] ?? "application/octet-stream",
+      size: bytes.length,
+      kind: ext === "pdf" ? kindFromName(name) : ext === "xml" ? "camt053" : ext === "csv" ? "csv" : "receipt",
+    })
+    .onConflictDoNothing({ target: [schema.files.owner, schema.files.sha256] })
+    .returning({ id: schema.files.id });
   if (!row) return [{ name, duplicate: true }];
   await jobs.enqueue(sql, "parse", { fileId: row.id });
-  return [{ name, id: row.id as string }];
+  return [{ name, id: row.id }];
 }
 
 /** Decode the head of an XML file as the parser will (BOM, UTF-16, declared encoding) and look for the camt.053 namespace. */

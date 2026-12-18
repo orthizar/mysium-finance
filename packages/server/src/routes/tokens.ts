@@ -1,4 +1,5 @@
-import type { Sql } from "@finance/core";
+import { db, schema, type Sql } from "@finance/core";
+import { and, desc, eq, isNull, sql as q } from "drizzle-orm";
 import { Hono } from "hono";
 import { ingest, type Ingested } from "../ingest";
 
@@ -36,14 +37,19 @@ export interface TokenDeps {
   ingest(owner: string, name: string, bytes: Uint8Array): Promise<Ingested[]>;
 }
 
+const { ingestTokens } = schema;
+
 export function sqlDeps(sql: Sql): TokenDeps {
   return {
     async find(hash) {
-      const [r] = await sql`select id, owner from ingest_tokens where token_hash = ${hash} and revoked_at is null`;
-      return r as { id: string; owner: string } | undefined;
+      const [r] = await db(sql)
+        .select({ id: ingestTokens.id, owner: ingestTokens.owner })
+        .from(ingestTokens)
+        .where(and(eq(ingestTokens.tokenHash, hash), isNull(ingestTokens.revokedAt)));
+      return r;
     },
     async touch(id) {
-      await sql`update ingest_tokens set last_used_at = now() where id = ${id}`;
+      await db(sql).update(ingestTokens).set({ lastUsedAt: q`now()` }).where(eq(ingestTokens.id, id));
     },
     ingest: (owner, name, bytes) => ingest(sql, owner, name, bytes),
   };
@@ -96,22 +102,30 @@ export function ingestRoute(deps: TokenDeps, limiter = new RateLimiter(60, 10 * 
 export function tokenRoutes(sql: Sql) {
   const app = new Hono<{ Variables: { owner: string } }>();
   app.get("/tokens", async (c) => {
-    const rows = await sql`select id, name, created_at, last_used_at from ingest_tokens
-                           where owner = ${c.get("owner")} and revoked_at is null order by created_at desc`;
+    const rows = await db(sql)
+      .select({ id: ingestTokens.id, name: ingestTokens.name, created_at: ingestTokens.createdAt, last_used_at: ingestTokens.lastUsedAt })
+      .from(ingestTokens)
+      .where(and(eq(ingestTokens.owner, c.get("owner")), isNull(ingestTokens.revokedAt)))
+      .orderBy(desc(ingestTokens.createdAt));
     return c.json({ tokens: rows });
   });
   app.post("/tokens", async (c) => {
     const body = await c.req.json<{ name?: string }>().catch(() => ({}) as { name?: string });
     const label = (body.name ?? "").trim().slice(0, 60) || "iPhone";
     const token = newToken();
-    const [row] = await sql`insert into ingest_tokens (owner, name, token_hash)
-                            values (${c.get("owner")}, ${label}, ${hashToken(token)}) returning id, name, created_at`;
+    const [row] = await db(sql)
+      .insert(ingestTokens)
+      .values({ owner: c.get("owner"), name: label, tokenHash: hashToken(token) })
+      .returning({ id: ingestTokens.id, name: ingestTokens.name, created_at: ingestTokens.createdAt });
     return c.json({ ...row, token }, 201);
   });
   app.delete("/tokens/:id", async (c) => {
-    const r = await sql`update ingest_tokens set revoked_at = now()
-                        where id = ${c.req.param("id")} and owner = ${c.get("owner")} and revoked_at is null`;
-    return r.count ? c.json({ revoked: true }) : c.json({ error: "not found" }, 404);
+    const r = await db(sql)
+      .update(ingestTokens)
+      .set({ revokedAt: q`now()` })
+      .where(and(eq(ingestTokens.id, c.req.param("id")), eq(ingestTokens.owner, c.get("owner")), isNull(ingestTokens.revokedAt)))
+      .returning({ id: ingestTokens.id });
+    return r.length ? c.json({ revoked: true }) : c.json({ error: "not found" }, 404);
   });
   return app;
 }

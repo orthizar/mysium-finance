@@ -39,9 +39,4 @@ app.route("/v1", fileRoutes(sql));
 app.route("/v1", money(sql));
 app.route("/v1", csvRoutes(sql));
 
-app.get("/v1/status", async (c) => {
-  const counts = await sql`select requires, status, count(*)::int as n from jobs group by 1, 2`;
-  return c.json({ jobs: counts });
-});
-
 export default { port: Number(process.env.PORT ?? 8080), fetch: app.fetch, maxRequestBodySize: MAX_UPLOAD };

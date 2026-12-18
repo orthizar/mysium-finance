@@ -33,7 +33,7 @@ const upload = async (sql: Sql, owner: string, ...files: [string, Uint8Array | s
   app.use("*", async (c, next) => (c.set("owner", owner), next()));
   app.route("/v1", fileRoutes(sql));
   const form = new FormData();
-  for (const [n, b] of files) form.append("file", new File([typeof b === "string" ? new TextEncoder().encode(b) : b], n));
+  for (const [n, b] of files) form.append("file", new File([(typeof b === "string" ? new TextEncoder().encode(b) : b) as BlobPart], n));
   const res = await app.request("/v1/files", { method: "POST", body: form });
   if (!(res.headers.get("content-type") ?? "").includes("json")) throw new Error(`${res.status} ${await res.clone().text()}`);
   return { status: res.status, json: (await res.json()) as any };
@@ -110,6 +110,18 @@ integration("backend: files, ingest, transactions, summary", (db) => {
     const [f] = await sql`select mime, kind from files where id = ${ok.json.results[0].id}`;
     expect({ ...f }).toEqual({ mime: "text/csv", kind: "csv" });
     expect((await upload(sql, owner, ["y.csv", csv])).json.results).toEqual([{ name: "y.csv", duplicate: true }]);
+  });
+
+  test("status counts jobs by requires and status", async () => {
+    const { sql } = db();
+    const call = appFor(sql);
+    await upload(sql, "status-a", ["s1.pdf", "status one"], ["s2.pdf", "status two"]);
+    const res = await call("status-a", "GET", "/status");
+    expect(res.status).toBe(200);
+    const queued = res.json.jobs.find((j: any) => j.requires === "cpu" && j.status === "queued");
+    expect(Object.keys(queued).sort()).toEqual(["n", "requires", "status"]);
+    expect(typeof queued.n).toBe("number");
+    expect(queued.n).toBeGreaterThanOrEqual(2);
   });
 
   test("file list, detail, raw and reparse, scoped to the owner", async () => {
