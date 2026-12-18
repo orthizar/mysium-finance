@@ -312,8 +312,13 @@ jobs:
           docker pull --quiet "$img"
           umask 022
           printf 'verify-token\n' > internal_token # the image runs as uid 99, so it must be world-readable
+          # The backend refuses a superuser: the two roles of docs/architecture.md (Database roles), throwaway passwords.
+          pg=$(docker ps -q --filter publish=5432)
+          docker exec "$pg" psql -U postgres -d finance -v ON_ERROR_STOP=1 -c "create role finance_owner login password 'verify-only'" \
+            -c "create role finance_app login password 'verify-only'" -c "alter database finance owner to finance_owner"
           cid=$(docker run -d --network host \
-            -e DATABASE_URL=postgres://postgres:verify-only@127.0.0.1:5432/finance \
+            -e DATABASE_URL=postgres://finance_app:verify-only@127.0.0.1:5432/finance \
+            -e DATABASE_MIGRATE_URL=postgres://finance_owner:verify-only@127.0.0.1:5432/finance \
             -e FINANCE_INTERNAL_TOKEN_FILE=/run/secrets/internal_token \
             -e FINANCE_FILES_DIR=/tmp/files -e PORT=8080 \
             -v "$PWD/internal_token:/run/secrets/internal_token:ro" "$img" backend)
@@ -326,7 +331,6 @@ jobs:
           [ -n "$ok" ] || { echo "::error::/health never answered ok"; exit 1; }
           # Migrations ran: every migration file shipped in the image is recorded.
           expected=$(docker run --rm --entrypoint sh "$img" -c 'ls /app/packages/core/src/db/migrations/*.sql | wc -l')
-          pg=$(docker ps -q --filter publish=5432)
           applied=$(docker exec "$pg" psql -U postgres -d finance -Atc 'select count(*) from schema_migrations')
           echo "migrations: $applied applied, $expected shipped"
           [ "$expected" -gt 0 ] && [ "$applied" = "$expected" ] || { echo "::error::migrations not fully applied"; exit 1; }

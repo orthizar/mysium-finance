@@ -1,6 +1,6 @@
 # RFC 0001: Households, stable OIDC subject and row-level security
 
-- Status: Accepted (2026-12-17)
+- Status: Accepted (2026-12-17). Implemented: stages 1 (`007`), 2 (`008`) and 3 (`009`); stage 4 (the sharing UI) is open.
 - Milestone: 0.3 Foundations
 - Depends on: none. 0002 (Drizzle) declares the policies below in TypeScript.
 
@@ -25,7 +25,7 @@ transaction.
 
 ## Design
 
-### Tables (migration `007_households.sql`)
+### Tables (migration `007_households.sql`; `008` adds `categories.household_id` and `fees.private_to`)
 
 ```sql
 create table users (
@@ -85,6 +85,13 @@ private rows of that one household. The household condition is part of the polic
 the permissive policies would OR together and expose every household. `app.worker` is only set
 by the worker process.
 
+As built in `009_households_rls.sql` (docs/architecture.md has the full list): `settings` and `ingest_tokens` also hide
+another member's personal rows (`user_id is null or user_id = app_user()`); the `categories` preset is
+readable only inside a context and writable only by `finance_owner`; `users`, `households` and
+`memberships` are select-only for the app (a user sees themself, their memberships and those households)
+and every write goes through the `security definer` function `resolve_identity`; `find_ingest_token`
+is the second definer function.
+
 ### Roles
 
 | Role | Login | Owns tables | BYPASSRLS | Used by |
@@ -133,17 +140,22 @@ household; invitation links are out of scope for 0.3. The 0.3 UI shows one house
 
 ## Migration/rollout
 
-1. `007_households.sql`: create the new tables and nullable `household_id`/`private_to`. For
-   each distinct `owner` across all tables, insert an unclaimed user (`oidc_issuer` null,
-   `username = owner`), a household and an admin membership; backfill `household_id`.
-2. `008_households_enforce.sql`: set `household_id not null`, swap unique keys, enable RLS and
-   policies, create `finance_app` grants. `owner` columns stay, unused, for one release.
+1. **Stage 1, `007_households.sql` (done):** create the new tables and nullable
+   `household_id`/`private_to`. For each distinct `owner` across all tables, insert an unclaimed user
+   (`oidc_issuer` null, `username = owner`), a household and an admin membership; backfill `household_id`.
+2. **Stage 2, `008_households_scoping.sql` (done):** re-run the backfill, set `household_id not null`,
+   swap unique keys; the application scopes every query by `household_id` and `private_to`
+   (`scope.ts`). `owner` columns stay, unused, for one release. (This RFC first called it
+   `008_households_enforce.sql` and put RLS in it; RLS got its own migration.)
+   **Stage 3, `009_households_rls.sql` (done):** enable and force RLS and create the policies, the
+   `security definer` functions and the `finance_app` grants; the worker runs in the job's household
+   context. See docs/architecture.md, Row-level security.
 3. First sign-in after upgrade: a user whose `preferred_username` equals an unclaimed row and
    whose issuer equals `OIDC_ISSUER` claims it (binds `iss`/`sub`). Claiming happens once, only
    when the issuer matches, and the row is then no longer claimable; an unclaimed row cannot be
    claimed by another issuer. No admin step is needed.
 4. A later release drops `owner` (`0NN_drop_owner.sql`).
-5. Operators create `finance_app` and switch `DATABASE_URL`; `compose.yaml` ships an init script
+5. Operators create `finance_owner` and `finance_app` and switch `DATABASE_URL` (done, stage 3); `compose.yaml` ships an init script
    for new installs, and the upgrade notes give the two SQL statements for existing ones.
 
 ## Alternatives rejected
