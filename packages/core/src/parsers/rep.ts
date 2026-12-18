@@ -2,6 +2,16 @@ import { wordLines, type PdfText, type Word } from "../pdf";
 import { box, check, isoDate, joinThousands, rappen, sum, text, type ParsedStatement, type ParsedTxn } from "./common";
 
 /**
+ * The header row "Datum … Gutschrift … Lastschrift". Three indexOf calls instead of
+ * `/^Datum\b.*Gutschrift.*Lastschrift/`, which is quadratic on many repetitions of "Gutschrift".
+ */
+export function isStatementHeader(line: string): boolean {
+  if (!line.startsWith("Datum") || /\w/.test(line[5] ?? "")) return false;
+  const g = line.indexOf("Gutschrift", 5);
+  return g >= 0 && line.indexOf("Lastschrift", g + "Gutschrift".length) >= 0;
+}
+
+/**
  * PostFinance account statement (Kontoauszug, `REP_*`).
  *
  * Columns are found from the header row on each page; an amount belongs to the
@@ -39,7 +49,7 @@ export function parseRep(pdf: PdfText): ParsedStatement {
     const per = /Kontoauszug\s+(\d{2}\.\s?\d{2}\.\s?\d{4})\s*-\s*(\d{2}\.\s?\d{2}\.\s?\d{4})/.exec(lt);
     if (per) [periodStart, periodEnd] = [isoDate(per[1]!), isoDate(per[2]!)];
 
-    if (/^Datum\b.*Gutschrift.*Lastschrift/.test(lt)) {
+    if (isStatementHeader(lt)) {
       const at = (label: string) => line.find((w) => w.text.startsWith(label));
       const found: [Col, string, number][] = [
         ["credit", "Gutschrift", 0],
