@@ -1,5 +1,5 @@
-import { counterparty, decodeCsv, PARSER_VERSION, parseCsv, validateMapping, type Check, type CsvMapping, type ParsedStatement, type Sql } from "@finance/core";
-import { overlapping } from "./statement-guard";
+import { decodeCsv, PARSER_VERSION, parseCsv, validateMapping, type Check, type CsvMapping, type ParsedStatement, type Sql } from "@finance/core";
+import { coverageOf, storeStatement } from "./statements";
 import { pathOf } from "./store";
 
 /** A CSV may only be a few MB of text; anything larger is not a bank export. */
@@ -57,7 +57,7 @@ export async function parseCsvFile(sql: Sql, file: { id: string; owner: string; 
     };
     if (!pick.ok) return review(pick.checks, pick.reason);
     const r = pick.statement;
-    const cover = await overlapping(tx as unknown as Sql, file.owner, r.account, r.periodStart, r.periodEnd, fileId, false);
+    const cover = await coverageOf(tx as unknown as Sql, file.owner, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId);
     const checks = [...r.checks, cover];
     const summary = { account: r.account, kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
     if (!cover.ok) return review(checks, null, summary, "csv:" + pick.mapping.name);
@@ -66,21 +66,7 @@ export async function parseCsvFile(sql: Sql, file: { id: string; owner: string; 
     await tx`delete from statements where file_id = ${fileId}`;
     await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary)
              values (${fileId}, ${"csv:" + pick.mapping.name}, ${PARSER_VERSION}, 'ok', ${tx.json(checks as never)}, ${tx.json([])}, ${tx.json(summary as never)})`;
-    const [acct] = await tx`
-      insert into accounts (owner, kind, number) values (${file.owner}, ${r.kind}, ${r.account})
-      on conflict (owner, number) do update set kind = excluded.kind returning id`;
-    await tx`insert into statements (owner, account_id, file_id, period_start, period_end, opening, closing, reconciled)
-             values (${file.owner}, ${acct!.id}, ${fileId}, ${r.periodStart ?? null}, ${r.periodEnd ?? null}, ${r.opening}, ${r.closing}, true)`;
-    const seen = new Map<string, number>();
-    for (const t of r.txns) {
-      const base = [r.account, t.date, t.amount, t.text.toLowerCase().replace(/\s+/g, " ")].join("|");
-      const n2 = (seen.get(base) ?? 0) + 1;
-      seen.set(base, n2);
-      await tx`insert into transactions (owner, account_id, file_id, booking_date, value_date, amount, text, details, counterparty, boxes, dedupe_key)
-               values (${file.owner}, ${acct!.id}, ${fileId}, ${t.date}, ${t.valueDate ?? null}, ${t.amount}, ${t.text}, ${t.details},
-                 ${counterparty(t.text, t.details)}, ${tx.json([])}, ${base + "|" + n2})
-               on conflict (owner, dedupe_key) do nothing`;
-    }
+    await storeStatement(tx as unknown as Sql, file.owner, fileId, r);
   });
 }
 

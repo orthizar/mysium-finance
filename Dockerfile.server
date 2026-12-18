@@ -4,6 +4,12 @@
 FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
 LABEL org.opencontainers.image.source="https://github.com/orthizar/mysium-finance" org.opencontainers.image.licenses="AGPL-3.0-only"
 WORKDIR /app
+# Optional OCR for photos and scanned PDFs (about 60 MB). Build with --build-arg WITH_OCR=false for a
+# smaller image; the server then reports scans as "OCR engine not available" and creates no bookings.
+ARG WITH_OCR=true
+RUN if [ "$WITH_OCR" = "true" ]; then \
+      apk add --no-cache tesseract-ocr tesseract-ocr-data-deu tesseract-ocr-data-fra tesseract-ocr-data-ita tesseract-ocr-data-eng poppler-utils libheif-tools; \
+    fi
 ENV NODE_ENV=production PORT=8080
 COPY package.json bun.lock ./
 COPY packages/core/package.json packages/core/
