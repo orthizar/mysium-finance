@@ -49,8 +49,9 @@ humans keep them true as part of the work, not afterwards.
 
 - **Before work:** the change has an issue with a milestone and area label. Open one if it is
   missing (a `trivial` PR is the only exception). Say in the issue which PR will close it.
-- **During work:** if the scope changes or a decision is made, comment on the issue. A PR that
-  covers only part of an issue says `Refs #N`, not `Fixes #N`, and the issue lists what remains.
+- **During work:** if the scope changes or a decision is made, comment on the issue. When a PR
+  covers only part of an issue, move the remainder into a new issue first, then use `Fixes #N` on the
+  original: `pr-checks` accepts only `Closes`, `Fixes` or `Resolves` (or the `trivial` label).
 - **Every gap is an issue.** A "Known gaps" item in a PR body that will not be fixed in that PR
   gets its own issue, linked from the PR. Gaps that need a real document, database or service
   say so in the issue.
