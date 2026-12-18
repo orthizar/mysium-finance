@@ -77,7 +77,7 @@ export async function assertPoliciesApply(sql: Sql): Promise<void> {
   const [r] = await sql`
     select current_user as role, exists (
       select 1 from pg_policy p join pg_class c on c.oid = p.polrelid
-      where c.relname = 'files' and c.relnamespace = 'public'::regnamespace
+      where p.polname = 'household' and c.relname = 'files' and c.relnamespace = 'public'::regnamespace
         and (0 = any(p.polroles) or (select oid from pg_roles where rolname = current_user) = any(p.polroles))) as ok`;
   if (!r?.ok)
     throw new Error(`refusing to start: no row-level security policy applies to the database role "${r?.role}". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).`);

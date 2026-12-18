@@ -38,6 +38,7 @@ export function fileRoutes() {
         kind: files.kind,
         size: files.size,
         uploaded_at: files.uploadedAt,
+        private: q<boolean>`${files.privateTo} is not null`,
         status: parses.status,
         summary: parses.summary,
         checks: parses.checks,
@@ -55,7 +56,7 @@ export function fileRoutes() {
     const d = dbOf(c);
     const ctx = ctxOf(c);
     const [file] = await d
-      .select({ id: files.id, name: files.name, kind: files.kind, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt })
+      .select({ id: files.id, name: files.name, kind: files.kind, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt, private: q<boolean>`${files.privateTo} is not null` })
       .from(files)
       .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)));
     if (!file) return c.json({ error: "not found" }, 404);
@@ -75,6 +76,7 @@ export function fileRoutes() {
         category_hint: transactions.categoryHint,
         fx: transactions.fx,
         boxes: transactions.boxes,
+        private: q<boolean>`${transactions.privateTo} is not null`,
       })
       .from(transactions)
       .where(and(eq(transactions.fileId, file.id), visible(transactions, ctx)))
@@ -121,6 +123,7 @@ export function fileRoutes() {
         file_id: transactions.fileId,
         account_kind: accounts.kind,
         account: accounts.number,
+        private: q<boolean>`${transactions.privateTo} is not null`,
       })
       .from(transactions)
       .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), visible(accounts, ctx)))

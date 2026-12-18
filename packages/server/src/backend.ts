@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import { openDatabase } from "./database";
 import { authMiddleware, requiredIssuer, type Env } from "./identity";
+import { accountRoutes } from "./routes/accounts";
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes, MAX_UPLOAD } from "./routes/files";
+import { householdRoutes } from "./routes/household";
 import { money } from "./routes/money";
 import { ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
 
@@ -30,5 +32,7 @@ app.route("/v1", tokenRoutes());
 app.route("/v1", fileRoutes());
 app.route("/v1", money());
 app.route("/v1", csvRoutes());
+app.route("/v1", householdRoutes());
+app.route("/v1", accountRoutes());
 
 export default { port: Number(process.env.PORT ?? 8080), fetch: app.fetch, maxRequestBodySize: MAX_UPLOAD };

@@ -1,0 +1,104 @@
+import { orm, schema } from "@finance/core";
+import { Hono } from "hono";
+import type { Env } from "../identity";
+import { ctxOf, dbOf, txOf, visible, type Ctx } from "../scope";
+import { fail } from "./errors";
+
+const { and, asc, eq, inArray, isNull, sql: q } = orm;
+const { accounts, files, fees, holdings, statements, trades, transactions } = schema;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Whether the caller is an admin of the request's household (the policy shows a member only their own membership). */
+const isAdmin = async (c: Parameters<typeof dbOf>[0], ctx: Ctx) => {
+  const r = await txOf(c)`select role from memberships where household_id = ${ctx.householdId} and user_id = ${ctx.userId}`;
+  return r[0]?.role === "admin";
+};
+
+type Acct = { id: string; number: string; kind: string; privateTo: string | null };
+const present = (a: Acct, ctx: Ctx, admin: boolean, transactionCount: number) => ({
+  id: a.id,
+  number: a.number,
+  kind: a.kind,
+  private: a.privateTo !== null,
+  mine: a.privateTo === ctx.userId,
+  canMakePrivate: admin && a.privateTo === null,
+  canMakeShared: a.privateTo === ctx.userId,
+  transactionCount,
+});
+
+/** Accounts the caller can see, and the privacy toggle (RFC 0001 stage 4). Mounted under /v1. */
+export function accountRoutes() {
+  const app = new Hono<Env>();
+
+  app.get("/accounts", async (c) => {
+    const ctx = ctxOf(c);
+    const admin = await isAdmin(c, ctx);
+    const rows = await dbOf(c)
+      .select({
+        id: accounts.id,
+        number: accounts.number,
+        kind: accounts.kind,
+        privateTo: accounts.privateTo,
+        n: q<number>`(select count(*)::int from ${transactions} where ${transactions.accountId} = ${accounts.id} and ${visible(transactions, ctx)})`,
+      })
+      .from(accounts)
+      .where(visible(accounts, ctx))
+      .orderBy(asc(accounts.number), asc(accounts.id));
+    return c.json({ accounts: rows.map((r) => present(r, ctx, admin, r.n)) });
+  });
+
+  /**
+   * Make an account private to the caller (an admin) or shared again (its owner), in the request's
+   * one transaction: the account, its statements and bookings, and the files that feed it. A file
+   * becomes private only if EVERY account it feeds is private to the same person (a definer function
+   * answers that, since the caller cannot see other members' private accounts); on making shared, a
+   * file whose accounts are no longer all private to the caller goes back to shared. Trades, holdings
+   * and fees have no account: they follow their file. Rows and files of other accounts are not touched.
+   */
+  app.patch("/accounts/:id/privacy", async (c) => {
+    const ctx = ctxOf(c);
+    const id = c.req.param("id");
+    let want: unknown;
+    try {
+      want = ((await c.req.json()) as { private?: unknown } | null)?.private;
+    } catch {
+      want = undefined;
+    }
+    if (typeof want !== "boolean") return fail(c, "invalid");
+    if (!UUID.test(id)) return fail(c, "not_found");
+    const d = dbOf(c);
+    const [a] = await d.select({ id: accounts.id, number: accounts.number, kind: accounts.kind, privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.id, id), visible(accounts, ctx))).for("update");
+    if (!a) return fail(c, "not_found");
+    const admin = await isAdmin(c, ctx);
+    if (want === (a.privateTo !== null)) return fail(c, "no_change");
+    if (want && !admin) return fail(c, "not_admin");
+    const to = want ? ctx.userId : null;
+
+    {
+      await d.update(accounts).set({ privateTo: to }).where(and(eq(accounts.id, id), visible(accounts, ctx)));
+      // Candidate files: those whose statements or bookings are in this account (rows the caller can see).
+      const fed = await d.select({ f: statements.fileId }).from(statements).where(and(eq(statements.accountId, id), visible(statements, ctx)));
+      const fedT = await d.select({ f: transactions.fileId }).from(transactions).where(and(eq(transactions.accountId, id), visible(transactions, ctx)));
+      const candidates = [...new Set([...fed, ...fedT].map((x) => x.f))];
+      await d.update(statements).set({ privateTo: to }).where(and(eq(statements.accountId, id), visible(statements, ctx)));
+      await d.update(transactions).set({ privateTo: to }).where(and(eq(transactions.accountId, id), visible(transactions, ctx)));
+      if (candidates.length) {
+      const onlyMine = new Set(
+        ((await txOf(c)`select files_private_to_only as id from files_private_to_only(${candidates}::uuid[], ${ctx.userId})`) as unknown as { id: string }[]).map((x) => x.id),
+      );
+      const toPrivate = want ? candidates.filter((f) => onlyMine.has(f)) : [];
+      const toShared = want ? [] : candidates.filter((f) => !onlyMine.has(f));
+      if (toPrivate.length) await d.update(files).set({ privateTo: ctx.userId }).where(and(inArray(files.id, toPrivate), isNull(files.privateTo), visible(files, ctx)));
+      if (toShared.length) await d.update(files).set({ privateTo: null }).where(and(inArray(files.id, toShared), eq(files.privateTo, ctx.userId)));
+      for (const [ids, value] of [[toPrivate, ctx.userId], [toShared, null]] as const) {
+        if (!ids.length) continue;
+        for (const t of [trades, holdings, fees]) await d.update(t).set({ privateTo: value }).where(and(inArray(t.fileId, [...ids]), visible(t, ctx)));
+      }
+      }
+    }
+    const [n] = await d.select({ n: q<number>`count(*)::int` }).from(transactions).where(and(eq(transactions.accountId, id), visible(transactions, ctx)));
+    return c.json({ account: present({ ...a, privateTo: to }, ctx, admin, n?.n ?? 0) });
+  });
+
+  return app;
+}

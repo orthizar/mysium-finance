@@ -457,7 +457,7 @@ integration("household scoping", (db) => {
     await sql`delete from jobs`;
   });
 
-  test("the middleware refuses a user who belongs to no household", async () => {
+  test("a user who belongs to no household gets a new one at the next request (stage 4)", async () => {
     const { sql } = db();
     const ISS = "https://idp.example/";
     const app = new Hono<Env>();
@@ -468,9 +468,11 @@ integration("household scoping", (db) => {
     expect(first.status).toBe(200);
     const me = await resolveIdentity(sql, { iss: ISS, sub: "s-nohouse", username: "nohouse" }, ISS);
     await sql`delete from memberships where user_id = ${me.userId}`;
-    const refused = await app.request("/v1/me", { headers });
-    expect(refused.status).toBe(401);
-    expect(await refused.json()).toEqual({ error: "unauthorized" });
+    const again = await app.request("/v1/me", { headers });
+    expect(again.status).toBe(200);
+    const back = (await again.json()) as { userId: string; householdId: string };
+    expect(back.userId).toBe(me.userId);
+    expect(back.householdId).not.toBe(me.householdId);
   });
 
   // ---- Review fixes: private rows never reach, overwrite or train on what a housemate does ----

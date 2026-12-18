@@ -206,7 +206,7 @@ What a request may see is decided in one place, `packages/server/src/scope.ts`: 
 `private_to` (accounts, files, statements, transactions, trades, holdings, fees) it is
 `household_id = ctx.householdId and (private_to is null or private_to = ctx.userId)`, for the others
 `household_id = ctx.householdId`. The auth middleware sets the typed context `{ householdId, userId }`
-and answers 401 for a user with no household. Every route puts `visible(table, ctx)` in the where
+and gives a user with no household (they left or were removed) a new one named after them, as at first sign-in. Every route puts `visible(table, ctx)` in the where
 clause of every table it reads, joins or writes, aliases included, so a shared aggregate
 (`/spending`, `/insights`, `/summary/monthly`, `/fees`) never counts a booking the caller cannot see.
 Rules, budgets, goals, CSV mappings, `own_names` and the classifier evaluation are household
@@ -377,12 +377,43 @@ returns one live token's id, user and household. The tables themselves are unrea
 - *Connection reuse*: transaction-local settings only; a test alternates contexts on a pool of one connection.
 - *The worker flag*: it widens only a context with no user and still names one household; a request never sets it.
 - *Default privileges and sequences*: none are set, so a new table is closed to `finance_app` until a migration grants it and a policy covers it; a coverage test fails for any table with a household that lacks forced RLS and a policy, and for any table `finance_app` can write that is neither under RLS nor `jobs`.
-- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above.
+- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above and the household management functions (stage 4).
 - *COPY and TRUNCATE*: `finance_app` has neither TRUNCATE nor REFERENCES nor TRIGGER; COPY follows insert and the policies.
 - *The users table*: unreadable beyond oneself; sign-in goes through the definer function.
 - *Error messages*: a denied write reports `new row violates row-level security policy` with the table name and no data; handlers answer their existing errors.
 - *The application holding the owner login*: it does not; only the one-shot `migrate` service does, and tests keep the backend, the worker and their compose services free of it.
 - *Temporary tables, objects in the schema, large objects, role attributes*: revoked or not grantable to `finance_app` (init script and tests); it can still change its own session defaults, which is why the timeouts are a safety net.
+
+### Household management (RFC 0001, stage 4)
+
+`finance_app` cannot read other users or write memberships, so the management endpoints (`routes/household.ts`) call five `security definer`
+functions of migration 010: `list_household_members`, `add_household_member`, `remove_household_member`, `set_household_member_role` and
+`files_private_to_only`. Like the stage 3 functions they are owned by `finance_owner`, pin `search_path`, qualify every name, and are executable by
+`finance_app` only. None takes a household: it is `app_household()`, and the caller is `app_user()`; a context whose user is not a member of its
+household is refused. The admin check, the last-admin rule and the empty-household rule live inside the functions (a mutation test removes the
+admin check from a throwaway copy and shows the suite fail). Concurrent membership changes are serialised by one advisory lock, so two admins
+removing or demoting each other cannot leave a household without an admin. `finance_owner` gets read-only policies on the tables the functions
+inspect and one narrow update policy on `ingest_tokens.revoked_at`; they apply to nobody who connects as `finance_app`.
+
+Errors are `{ error, code }` with stable codes (`invalid`, `not_admin`, `not_found`, `unknown_user`, `already_member`, `other_household`,
+`last_admin`, `no_change`, `ambiguous_user`) and never carry an id, a username or a household of anybody else.
+
+- **One household per person, roles admin and member.** A household keeps at least one admin; the last one can be neither removed nor demoted.
+- **Adding** is by the exact username (trimmed, NFC, case-sensitive) of a user who has signed in (migrated, unclaimed users count). A user who
+  belongs to another household is moved only if that household is empty (no files, accounts, rules, budgets, goals, settings, own categories,
+  tokens or jobs) and they are its only member: that household is then deleted. Otherwise the answer is 409 `other_household` and nothing changes.
+  Accepted: an admin can probe whether a username exists (404 `unknown_user` against 409 or 201). Usernames are display names from the identity
+  provider, not secrets, and inviting by email or code needs infrastructure this self-hosted app does not have.
+- **Removing or leaving.** The person's ingest tokens for that household are revoked (and stay revoked if they are added again). Their private
+  rows stay in the household with `private_to` unchanged: nobody else can read them, an admin included, and nothing is deleted; they are the
+  person's again if they are re-added. With no membership left, the person's next request creates a household named after them with them as
+  admin, exactly like a first sign-in (`finance_ensure_household`; one household even for concurrent requests).
+- **Private accounts.** Only an admin makes a shared account private (to themself); only its owner makes it shared. In one transaction the
+  account, its statements and bookings, and the files that feed it change together. A file becomes private only if every account it feeds is
+  private to that same person; `files_private_to_only` decides that, because a member cannot see other members' private accounts (a camt file
+  feeding two accounts, one private to each of two admins, stays shared). Making an account shared sends a private file back to shared when its
+  accounts no longer are all that person's. Trades, holdings and fees have no account: they follow their file. Rows and files of other
+  accounts are never touched. Private accounts hide data from other members, not from the database operator.
 
 ### Threat model (row-level security)
 
