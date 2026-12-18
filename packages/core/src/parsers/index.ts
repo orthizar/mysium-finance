@@ -34,5 +34,9 @@ export const parsers: Record<Exclude<DocKind, "unknown">, (pdf: PdfText) => Pars
   cre: parseCre,
 };
 
-export const parse = (kind: DocKind, pdf: PdfText): ParsedDoc | undefined =>
-  kind === "unknown" ? undefined : parsers[kind](pdf);
+/**
+ * Run the parser for a stored file's kind. `kind` comes from the database and may name a type
+ * that has no parser (photos are stored as 'receipt'); those return undefined and go to review.
+ */
+export const parse = (kind: string, pdf: PdfText): ParsedDoc | undefined =>
+  Object.hasOwn(parsers, kind) ? parsers[kind as keyof typeof parsers](pdf) : undefined;

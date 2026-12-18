@@ -117,6 +117,15 @@ jobs:
             echo "::error::/signin never answered 200"; exit 1
           else
             docker run --rm --entrypoint bun "$ref" -e "await import('/app/packages/server/src/parse-job.ts'); console.log('ok')"
+            # The release image is built WITH_OCR=true; without the engine every scan would only go to review.
+            docker run --rm --entrypoint sh "$ref" -c 'set -eu
+              command -v pdftoppm >/dev/null || { echo "pdftoppm missing"; exit 1; }
+              command -v heif-convert >/dev/null || { echo "heif-convert missing"; exit 1; }
+              langs=$(tesseract --list-langs 2>&1)
+              for l in deu fra ita eng; do
+                printf "%s\n" "$langs" | grep -qx "$l" || { echo "tesseract language $l missing"; exit 1; }
+              done
+              echo "ocr ok"'
           fi
       - run: mkdir -p dist # sbom-action does not create the output directory
       - name: SBOM (SPDX JSON)

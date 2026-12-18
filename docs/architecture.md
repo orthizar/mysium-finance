@@ -21,6 +21,42 @@ confirmations, fund trade confirmations, interest closings) are kept as **eviden
 never create bookings. Counting them would count the money twice. Fund data goes to `trades`
 and `holdings`.
 
+## Scans and photos (OCR)
+
+Photos (JPEG, PNG, HEIC, WebP) and image-only PDFs go through an optional OCR step in the
+`parse` job (`packages/core/src/ocr.ts`). It runs only when a PDF has no text layer, never for
+a PDF that has one.
+
+- **Same output as the PDF extractor.** The engine returns words with boxes; they are scaled
+  to PDF points (300 dpi assumed for photos) into the same `PdfText`, so parsers are untouched.
+  Words below Tesseract confidence 30 are dropped, which makes totals fail rather than guess.
+- **Never booked automatically.** A parsed OCR document is stored in *Needs review* with its
+  checks, but creates no accounts, statements, bookings, trades or holdings, even when it
+  reconciles. A scan is often a copy of a PDF statement already imported, and one misread
+  character in a booking text changes its dedupe key, so the money would be counted twice.
+  Documents with no parser (receipts, unknown scans) stay in review with the note "read by OCR".
+- **Optional and local.** The engine is the `tesseract` CLI plus poppler's `pdftoppm`
+  (and `heif-convert` for HEIC), run as subprocesses; no document content leaves the machine.
+  If they are missing, or `FINANCE_OCR=off`, scans get the review note "OCR engine not
+  available". The Docker image installs them unless built with `--build-arg WITH_OCR=false`.
+  `FINANCE_OCR_LANGS` sets the languages (default `deu+fra+ita+eng`).
+- **Bounded.** Pages are rasterised and read one at a time, one subprocess at a time, with
+  one Tesseract thread; pages are rendered at 300 dpi for the size pdf.js read, but always with
+  `pdftoppm -scale-to`, so the longest raster side stays within 4000 px whatever page box poppler
+  uses, and the dpi is read back from the rendered PNG; each subprocess is killed after 120 s, and all OCR of
+  one document stops after 8 minutes, inside the parse job's 10 minute lease, so another worker
+  never claims a file that is still being read. A scan over `FINANCE_OCR_MAX_PAGES` pages
+  (default 20) is not read and goes to review with a note. Only PNG, JPEG, HEIC/HEIF and WebP
+  reach the engine, and only when the file's magic bytes match its declared type and its header
+  says at most 40 megapixels (read without decoding; for HEIF the size of the primary item,
+  which is what libheif decodes). A HEIC is decoded by `heif-convert` under a 1 GiB address-space
+  limit, and the decoded PNG is checked against the same 40 megapixels before Tesseract sees it.
+  Any other file, and any OCR failure, ends as a review parse with a note.
+- **Preprocessing not adopted.** Deskew and contrast (ImageMagick) were tried on synthetic
+  skewed pages and did not change Tesseract's result, which already handles small skew, so
+  they stay out until a real scan needs them.
+- Tests render synthetic pages with `pdftoppm`; the engine tests skip when Tesseract is absent.
+
 ### Fee ledger
 
 Investment costs go to a separate `fees` table: the commission on a fund purchase and the

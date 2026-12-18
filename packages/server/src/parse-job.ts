@@ -1,19 +1,43 @@
-import { counterparty, extractWords, parse, PARSER_VERSION, type Sql } from "@finance/core";
+import { counterparty, extractDocument, parse as parseDoc, PARSER_VERSION, type Extracted, type Sql } from "@finance/core";
 import { feeRows, tradeKey } from "./fee-key";
 import { pathOf } from "./store";
+
+/** Note on a parse of an OCR'd document that a parser read; it is never booked automatically. */
+export const OCR_NOT_BOOKED = "read by OCR; bookings from scans are not created automatically, check against the original";
+
+async function readAndExtract(file: { sha256: string; mime: string }): Promise<Extracted> {
+  return extractDocument(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()), file.mime);
+}
 
 /** Whether a parse may create an account, a statement and bookings. */
 export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: string }): boolean {
   return r.reconciled && !r.proof && !!r.account;
 }
 
-/** Parse one stored file and replace its statement and bookings. Idempotent. */
-export async function parseFile(sql: Sql, fileId: string) {
+/**
+ * Parse one stored file and replace its statement and bookings. Idempotent.
+ * `extract` and `parse` are replaceable for tests only.
+ */
+export async function parseFile(sql: Sql, fileId: string, extract = readAndExtract, parse = parseDoc) {
   const [file] = await sql`select id, owner, sha256, kind, mime from files where id = ${fileId}`;
   if (!file) return;
-  if (file.mime !== "application/pdf") return; // receipts arrive with the inference step
-  const pdf = await extractWords(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()));
-  const r = parse(file.kind, pdf);
+  // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed.
+  // extractDocument turns OCR failures (crash, timeout, limits) into a note, which ends as a
+  // 'review' parse. A file that cannot be read, or text extraction that throws, is NOT swallowed:
+  // the job fails and is retried, and the file's existing statements and bookings are kept.
+  const ex: Extracted = await extract(file as unknown as { sha256: string; mime: string });
+  const { pdf, ocr } = ex;
+  let note = ex.note;
+  let r: ReturnType<typeof parseDoc>;
+  try {
+    r = pdf.words.length ? parse(file.kind, pdf) : undefined;
+  } catch (e) {
+    // Misread OCR text can break a parser in ways clean text never does. That is a review parse
+    // with a note, not a failed job that retries the same scan. A text PDF still fails loudly.
+    if (!ocr) throw e;
+    r = undefined;
+    note = `read by OCR; the parser could not make sense of it: ${(e as Error).message}`.slice(0, 300);
+  }
 
   await sql.begin(async (tx) => {
     await tx`update parses set current = false where file_id = ${fileId}`;
@@ -24,7 +48,18 @@ export async function parseFile(sql: Sql, fileId: string) {
     await tx`delete from holdings where file_id = ${fileId}`;
     if (!r) {
       await tx`insert into parses (file_id, parser, parser_version, status, pages, error)
-               values (${fileId}, ${file.kind}, ${PARSER_VERSION}, 'review', ${tx.json(pdf.pages)}, 'no parser for this document type yet')`;
+               values (${fileId}, ${file.kind}, ${PARSER_VERSION}, 'review', ${tx.json(pdf.pages)}, ${note ?? (ocr ? "read by OCR; no parser for this document type yet" : "no parser for this document type yet")})`;
+      return;
+    }
+    if (ocr) {
+      // OCR'd documents never create bookings, statements, trades or holdings, even when they
+      // reconcile. A scan or photo is often a copy of a PDF statement that is already imported,
+      // and a single misread character in a booking text changes its dedupe key, so the same
+      // money would be booked twice; a misread amount can also cancel out in the totals. The
+      // parse is kept, in review, so the user sees what was read and can upload the original.
+      await tx`insert into parses (file_id, parser, parser_version, status, checks, pages, summary, error)
+               values (${fileId}, ${file.kind}, ${PARSER_VERSION}, 'review', ${tx.json(r.checks as never)}, ${tx.json(pdf.pages)},
+                       ${tx.json({ kind: r.kind, ocr: true, count: 0 } as never)}, ${OCR_NOT_BOOKED})`;
       return;
     }
     const status = r.reconciled ? "ok" : "review";
