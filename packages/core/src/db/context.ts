@@ -66,7 +66,7 @@ export async function assertSafeRole(sql: Sql): Promise<void> {
   const [r] = await sql`select current_user as role, rolsuper, rolbypassrls from pg_roles where rolname = current_user`;
   if (!r) throw new Error("cannot read the current database role");
   if (r.rolsuper || r.rolbypassrls)
-    throw new Error(`refusing to start: database role "${r.role}" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Database roles).`);
+    throw new Error(`refusing to start: database role "${r.role}" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Row-level security).`);
 }
 
 /**
@@ -80,5 +80,5 @@ export async function assertPoliciesApply(sql: Sql): Promise<void> {
       where c.relname = 'files' and c.relnamespace = 'public'::regnamespace
         and (0 = any(p.polroles) or (select oid from pg_roles where rolname = current_user) = any(p.polroles))) as ok`;
   if (!r?.ok)
-    throw new Error(`refusing to start: no row-level security policy applies to the database role "${r?.role}". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Database roles).`);
+    throw new Error(`refusing to start: no row-level security policy applies to the database role "${r?.role}". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).`);
 }

@@ -32,7 +32,8 @@ services:
     environment:
       <<: *server-env
       OIDC_ISSUER: ${OIDC_ISSUER}
-      DATABASE_MIGRATE_URL: postgres://finance_owner@db:5432/finance
+      # Only for the one-off upgrade start of an existing install (docs/architecture.md, Row-level security).
+      DATABASE_MIGRATE_URL: ${FINANCE_MIGRATE_URL:-postgres://finance_owner@db:5432/finance}
       DATABASE_MIGRATE_PASSWORD_FILE: /run/secrets/finance_owner_password
     secrets: [internal_token, finance_app_password, finance_owner_password]
     volumes: [files:/data/files]
