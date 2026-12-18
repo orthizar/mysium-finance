@@ -1,4 +1,4 @@
-import { counterparty, extractWords, kindFromName, parse, PARSER_VERSION, type Sql } from "@finance/core";
+import { counterparty, extractWords, parse, PARSER_VERSION, reclassify, type Sql } from "@finance/core";
 import { pathOf } from "./store";
 
 /** Parse one stored file and replace its statement and bookings. Idempotent. */
@@ -7,12 +7,10 @@ export async function parseFile(sql: Sql, fileId: string) {
   if (!file) return;
   if (file.mime !== "application/pdf") return; // receipts arrive with the inference step
   // Files stored before a kind was known (or before its parser existed) are classified again.
-  if (file.kind === "unknown") {
-    const kind = kindFromName(file.name);
-    if (kind !== "unknown") {
-      await sql`update files set kind = ${kind} where id = ${fileId}`;
-      file.kind = kind;
-    }
+  const kind = reclassify(file.kind, file.name);
+  if (kind !== file.kind) {
+    await sql`update files set kind = ${kind} where id = ${fileId}`;
+    file.kind = kind;
   }
   const pdf = await extractWords(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()));
   const r = parse(file.kind, pdf);

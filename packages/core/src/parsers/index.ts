@@ -28,6 +28,11 @@ export function kindFromName(name: string): DocKind {
   return "unknown";
 }
 
+/** The kind to store for a file: only "unknown" is ever reclassified; a known kind is kept. */
+export function reclassify(kind: string, name: string): string {
+  return kind === "unknown" ? kindFromName(name) : kind;
+}
+
 export const parsers: Record<Exclude<DocKind, "unknown">, (pdf: PdfText) => ParsedDoc> = {
   rep: parseRep,
   kk: parseKk,

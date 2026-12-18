@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { PdfText, Word } from "../pdf";
 import { parseLohnausweis } from "./lohnausweis";
-import { kindFromName } from "./index";
+import { kindFromName, reclassify } from "./index";
 
 /** One line per row: label words at the left, the amount at the right. Synthetic. */
 function doc(rows: [string, string?][]): PdfText {
@@ -226,6 +226,22 @@ test("Ziffer 13 and beyond are ignored", () => {
   const r = parseLohnausweis(placed([P, L1, G, N, [550, [[64, "13."], [77, "Spesen"], [520, "999.00"]]]]));
   expect(r.reconciled).toBe(true);
   expect(r.fields).toMatchObject({ gross: 100_000, net: 100_000, withholdingTax: 0 });
+});
+
+test("a stray line starting with 2 before Ziffer 1 fails the gate instead of shifting fields", () => {
+  const stray: [number, [number, string][]] = [60, [[40, "2"], [60, "Hauptstrasse"]]];
+  const r = parseLohnausweis(placed([P, stray, L1, G, N]));
+  expect(r.reconciled).toBe(false);
+  expect(mark(r)).toContain("Ziffer headings in order");
+  expect(parseLohnausweis(placed([P, L1, G, N])).reconciled).toBe(true);
+});
+
+test("reclassify changes only unknown files", () => {
+  expect(reclassify("unknown", "2025_Lohnausweis.pdf")).toBe("lohnausweis");
+  expect(reclassify("unknown", "foo.pdf")).toBe("unknown");
+  expect(reclassify("rep", "Lohnausweis.pdf")).toBe("rep");
+  expect(reclassify("unknown", "REP_1.pdf")).toBe("rep");
+  expect(reclassify("tax", "TAX_1.pdf")).toBe("tax");
 });
 
 test("a missing Ziffer 8 does not reconcile", () => {

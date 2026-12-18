@@ -36,7 +36,7 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   const page = pages[0]!;
   const width = pdf.pages[0]?.width ?? 595;
   type Z = Record<string, { v: number; n: number; l: Word[] }>;
-  const fresh = () => ({ z: {} as Z, head: 0, key: "", negs: new Set<string>() });
+  const fresh = () => ({ z: {} as Z, head: 0, key: "", negs: new Set<string>(), order: 0 });
   let st = fresh();
   const certs: (typeof st)[] = [];
   for (const pg of pages) {
@@ -48,6 +48,9 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
       const sub = /^(2\.[123]|10\.[12])(?:\s|$)/.exec(start)?.[1];
       const lead = sub ? ([, sub.split(".")[0]] as string[]) : HEAD.exec(start);
       const n = lead ? Number(lead[1]!.replace(/\s/g, "")) : 0;
+      // A heading that goes backwards means an earlier line was mistaken for one
+      // (a stray "2 Hauptstrasse" before Ziffer 1): ambiguous, so the gate fails.
+      if (n >= 1 && n <= 12 && n < st.head && lead) st.order++;
       if (n >= 1 && n <= 15 && n >= st.head && (st.head > 0 || n <= 2)) {
         st.head = n;
         st.key = String(n);
@@ -98,6 +101,7 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   const checks = [
     check("gross and net found", 1, found("8") && found("11") ? 1 : 0),
     check("no negative components", 0, negs.size),
+    check("Ziffer headings in order", 0, certs[0]!.order),
     // Another certificate on later pages must agree; a different one is ambiguous.
     ...certs.slice(1).flatMap((c, i) => [
       check(`certificate ${i + 2} repeats gross (8)`, v("8"), c.z["8"]!.v),
