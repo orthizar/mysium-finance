@@ -19,7 +19,8 @@ discussing, share an anonymised `dump.ts` excerpt.
 
 ## Everything else
 
-- `bun run test`, `bun run typecheck` and the web build must pass.
+- `bun run test`, `bun run typecheck` and the web build must pass. Changes to server SQL or migrations
+  should also run the Postgres integration tests (see [docs/architecture.md](docs/architecture.md#integration-tests-real-postgres)).
 - Conventional Commits; the body explains why.
 - Amounts are integer Rappen. Migrations are append-only.
 

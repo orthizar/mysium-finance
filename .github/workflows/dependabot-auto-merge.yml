@@ -1,0 +1,88 @@
+name: dependabot-auto-merge
+# Enables auto-merge on Dependabot patch and minor updates. GitHub then merges the PR itself,
+# and only once every check the ruleset requires is green (and any required review is given).
+# Majors, 0.x minors and anything this file cannot classify with certainty stay manual.
+# Setup checklist: docs/dependabot-auto-merge.md.
+#
+# This runs on a schedule from the default branch, not on pull_request_target (never allowed in
+# this repo, see pr-checks.yml). There is no checkout and no PR code is executed. The PR author
+# is read from the API (`gh pr list --author app/dependabot`), not from an event actor. The cost
+# is a delay of up to 30 minutes after a PR opens.
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+jobs:
+  auto-merge:
+    name: auto-merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Enable auto-merge on patch and minor updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          # Echoes "yes" when the PR is a patch or minor update, else "no".
+          # $1 = PR title, $2 = head ref.
+          classify() {
+            local title=$1 ref=$2
+            # Grouped PRs ("bump the <group> group ..."): the title lists no versions. Only the
+            # groups that .github/dependabot.yml restricts to [minor, patch] are trusted. The
+            # security group (actions-security) and anything unknown stay manual.
+            local group_re='bump the ([a-z0-9-]+) group'
+            # Single bumps ("bump <dep> from <old> to <new>"): both versions must parse.
+            local ver_re='^v?([0-9]+)\.([0-9]+)(\.[0-9]+)?([^0-9.].*)?$'
+            local single_re=' bump .* from ([^ ]+) to ([^ ]+)'
+            local old new omaj omin nmaj nmin
+
+            if [[ "$ref" != dependabot/* ]]; then echo no; return; fi
+            if [[ "$title" =~ $group_re ]]; then
+              case "${BASH_REMATCH[1]}" in
+                bun-minor-patch | actions-minor-patch | docker-images | compose-images) echo yes ;;
+                *) echo no ;;
+              esac
+              return
+            fi
+            if [[ "$title" =~ $single_re ]]; then
+              old=${BASH_REMATCH[1]}
+              new=${BASH_REMATCH[2]}
+              if [[ "$old" =~ $ver_re ]]; then
+                omaj=${BASH_REMATCH[1]}
+                omin=${BASH_REMATCH[2]}
+                if [[ "$new" =~ $ver_re ]]; then
+                  nmaj=${BASH_REMATCH[1]}
+                  nmin=${BASH_REMATCH[2]}
+                  if [ "$omaj" = "$nmaj" ]; then
+                    # In 0.x a minor bump may break; only patches are automatic there.
+                    if [ "$omaj" != 0 ] || [ "$omin" = "$nmin" ]; then echo yes; return; fi
+                  fi
+                fi
+              fi
+            fi
+            echo no
+          }
+
+          # Open, non-draft Dependabot PRs without auto-merge. Fields are tab separated; the
+          # title is data and is never placed in the script text.
+          gh pr list --author "app/dependabot" --state open --limit 100 \
+            --json number,title,headRefName,isDraft,autoMergeRequest \
+            --jq '.[] | select(.isDraft | not) | select(.autoMergeRequest == null)
+                  | [.number, .headRefName, .title] | @tsv' \
+          | while IFS=$'\t' read -r number ref title; do
+              if [ "$(classify "$title" "$ref")" = yes ]; then
+                echo "PR #$number: enabling auto-merge"
+                gh pr merge --auto --squash "$number"
+              else
+                echo "PR #$number: manual"
+              fi
+            done

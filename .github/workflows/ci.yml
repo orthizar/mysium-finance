@@ -93,6 +93,36 @@ jobs:
         with:
           path: packages/web/.next/cache
           key: next-${{ hashFiles('bun.lock') }}-${{ hashFiles('packages/web/**/*.ts', 'packages/web/**/*.tsx', 'packages/web/**/*.css', 'packages/web/next.config.*') }}
+  # The server's SQL runs against a real Postgres here (the unit tests use fakes). Not a required
+  # check; it reports on every change like `check`. REQUIRE_DATABASE makes a missing database a
+  # failure instead of a skip, so this job can never go green without having run the tests.
+  integration:
+    name: postgres integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    container: oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          # A throwaway database that only this job's container can reach: no password to keep.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgres://postgres@postgres:5432/postgres
+      REQUIRE_DATABASE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bun install --frozen-lockfile
+      - run: cd packages/server && bun test src/*.int.test.ts
 
   # ---- schema-drift (RFC 0002) ---------------------------------------------------------------
   # Not a required check. Runs only when the database code changes (see "Detect" below) and

@@ -81,6 +81,30 @@ gh release verify-asset vX.Y.Z rel/images.txt --repo orthizar/mysium-finance
 
 Pin deployments by digest (`image: ghcr.io/...:X.Y.Z@sha256:...`), not by tag alone.
 
+## Post-release verification
+
+After `publish`, the `verify` job of the release workflow checks what a user would pull,
+not what the build jobs reported. It has `contents: read` and `attestations: read` only, so it
+cannot change the (immutable) release or the images. It:
+
+1. downloads the published release's assets, checks `checksums.txt`, and runs
+   `gh release verify`, `gh release verify-asset` and `gh attestation verify` on `images.txt`;
+2. reads the `IMAGE:VERSION@DIGEST` lines from `images.txt` (one server, one web, for this
+   repository and this version) and, for each digest, runs the commands from
+   [Verifying a release](#verifying-a-release): provenance and SBOM attestations, and the cosign
+   keyless signature with the identity of this repository's release workflow on `main` or the
+   tag. It also checks that the `X.Y.Z` tag still resolves to that digest;
+3. pulls the server by digest and starts it against a Postgres service container (pinned by
+   digest). It requires `/health` to answer, every migration shipped in the image to be recorded
+   in `schema_migrations`, and `/v1/status` to refuse a call without the token and answer one with it;
+4. pulls the web image by digest and requires `/signin` to answer 200.
+
+If `verify` fails, the separate `report-failure` job (the only one with `issues: write`) opens an
+issue "Release X.Y.Z failed verification" with the run link, or comments on the open one. A
+published release cannot be edited or deleted: fix forward with a new release, and if the
+image itself is bad, say so in the issue and do not deploy that digest. To re-check without a
+new release, re-run the failed jobs of the release workflow run (within 30 days).
+
 ## Decisions
 
 - **No `:latest` tag.** A mutable tag defeats immutable releases: what `:latest` means
