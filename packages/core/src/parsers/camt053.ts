@@ -12,8 +12,14 @@ export function xmlRappen(s: string | undefined): number | undefined {
   return Number.isSafeInteger(v) ? v : undefined;
 }
 
-const day = (n: XmlNode | undefined) => (val(n, "Dt") ?? val(n, "DtTm"))?.slice(0, 10);
-const balDay = (b: XmlNode | undefined) => (val(b, "Dt", "Dt") ?? val(b, "Dt", "DtTm"))?.slice(0, 10);
+/** A real calendar date (`YYYY-MM-DD`, optionally followed by a time or zone), as `YYYY-MM-DD`; otherwise undefined. */
+export function isoDate(s: string | undefined): string | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T+Z-])/.exec((s ?? "").trim());
+  if (!m) return undefined;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  return y >= 1 && mo >= 1 && mo <= 12 && d >= 1 && d <= last ? m[0].slice(0, 10) : undefined;
+}
 
 /** Signed Rappen of an element holding `Amt Ccy=…` and `CdtDbtInd`. */
 function amount(n: XmlNode) {
@@ -36,6 +42,17 @@ export function parseCamt053(xml: string | Uint8Array): ParsedStatement[] {
 }
 
 function statement(st: XmlNode): ParsedStatement {
+  // A date that is present but not a calendar date would abort the database insert; count it instead.
+  let badDates = 0;
+  const iso = (s: string | undefined) => {
+    if (s === undefined || s === "") return undefined;
+    const d = isoDate(s);
+    if (!d) badDates++;
+    return d;
+  };
+  const day = (n: XmlNode | undefined) => iso(val(n, "Dt") ?? val(n, "DtTm"));
+  const balDay = (b: XmlNode | undefined) => iso(val(b, "Dt", "Dt") ?? val(b, "Dt", "DtTm"));
+  const frTo = (k: string) => iso(val(one(st, "FrToDt"), k));
   const id = one(st, "Acct", "Id");
   const account = (val(id, "IBAN") ?? val(id, "Othr", "Id") ?? "").replace(/\s+/g, "");
 
@@ -84,10 +101,14 @@ function statement(st: XmlNode): ParsedStatement {
   const declared = nb !== undefined && /^\d+$/.test(nb) ? Number(nb) : undefined;
   // Every entry as the file states it (any status), for the file's own summary totals.
   const raw = all(st, "Ntry").map((e) => amount(e)?.value);
+  // Read every date eagerly so a malformed one is counted even when another source wins.
+  const [frm, to, opDay, clDay] = [frTo("FrDtTm"), frTo("ToDtTm"), balDay(op), balDay(cl)];
+  const dates = txns.map((t) => t.date).sort();
   const checks: Check[] = [
     check("account found", 1, account ? 1 : 0),
     check("opening and closing balance found", 1, opening && closing ? 1 : 0),
     check("every booked entry readable", 0, unreadable),
+    check("every date readable", 0, badDates),
     // The file's own entry count must be matched, and a non-empty statement must not parse to nothing.
     ...(declared === undefined ? [] : [check("entry count matches file", declared, all(st, "Ntry").length), check("entries parsed", declared > 0 ? 1 : 0, txns.length > 0 || declared === 0 ? 1 : 0)]),
     // The model holds CHF only; a foreign-currency account must not be summed as francs.
@@ -96,12 +117,11 @@ function statement(st: XmlNode): ParsedStatement {
   ];
   if (opening && closing) checks.push(check("opening + entries = closing", closing.value, opening.value + sum(txns.map((t) => t.amount))));
 
-  const dates = txns.map((t) => t.date).sort();
   return {
     kind: "account",
     account,
-    periodStart: val(one(st, "FrToDt"), "FrDtTm")?.slice(0, 10) ?? balDay(op) ?? dates[0],
-    periodEnd: val(one(st, "FrToDt"), "ToDtTm")?.slice(0, 10) ?? balDay(cl) ?? dates.at(-1),
+    periodStart: frm ?? opDay ?? dates[0],
+    periodEnd: to ?? clDay ?? dates.at(-1),
     opening: opening?.value ?? 0,
     closing: closing?.value ?? 0,
     txns,

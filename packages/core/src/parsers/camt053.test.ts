@@ -193,3 +193,24 @@ test("an invalid character reference is a clean parse error", () => {
     expect(e).not.toThrow(RangeError);
   }
 });
+
+test("a date that is not a calendar date fails closed through a named check", () => {
+  const withDate = (dt: string) =>
+    parseCamt053(doc(stmt("CH9300762011623852957", bal("OPBD", "0.00", "CRDT", "2025-01-01"), bal("CLBD", "1.00", "CRDT", "2025-01-31"), [ntry("1.00", "CRDT", dt, "Muster AG")])))[0]!;
+  const good = withDate("2025-01-15");
+  expect(good.reconciled).toBe(true);
+  expect(good.checks.find((c) => c.name === "every date readable")!.ok).toBe(true);
+  for (const bad of ["garbage", "2024-02-30", "2025-13-01", "2025-00-10", "2025-01-310", "2025-1-5"]) {
+    const s = withDate(bad);
+    expect(s.reconciled).toBe(false);
+    expect(s.checks.filter((c) => !c.ok).map((c) => c.name)).toContain("every date readable");
+  }
+  // Leap day is real; a time suffix on a valid date is accepted.
+  expect(withDate("2024-02-29").txns[0]!.date).toBe("2024-02-29");
+  expect(withDate("2025-01-15T10:00:00+01:00").txns[0]!.date).toBe("2025-01-15");
+  // A bad balance date or period bound is caught even when another source would supply the period.
+  const badBal = parseCamt053(doc(stmt("CH9300762011623852957", bal("OPBD", "0.00", "CRDT", "2025-02-30"), bal("CLBD", "0.00", "CRDT", "2025-01-31"), [])))[0]!;
+  expect(badBal.reconciled).toBe(false);
+  const badPeriod = parseCamt053(doc(stmt("CH9300762011623852957", bal("OPBD", "0.00", "CRDT", "2025-01-01"), bal("CLBD", "0.00", "CRDT", "2025-01-31"), []).replace("<Id>S1</Id>", "<Id>S1</Id><FrToDt><FrDtTm>2025-01-01T00:00:00</FrDtTm><ToDtTm>nope</ToDtTm></FrToDt>")))[0]!;
+  expect(badPeriod.reconciled).toBe(false);
+});
