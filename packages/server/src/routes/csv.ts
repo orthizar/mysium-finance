@@ -2,7 +2,7 @@ import { cleanMapping, db, orm, schema, type CsvMapping, type Sql } from "@finan
 import { Hono } from "hono";
 import { checkStorable, loadMappings, MAPPINGS_KEY } from "../csv-job";
 
-type Env = { Variables: { owner: string } };
+import type { Env } from "../identity";
 const { and, eq, sql: q } = orm;
 const { settings } = schema;
 
@@ -26,7 +26,7 @@ export function csvRoutes(sql: Sql) {
     // One statement: the conflict update runs under the row lock, so concurrent PUTs cannot drop each other's mapping.
     await db(sql)
       .insert(settings)
-      .values({ owner: c.get("owner"), key: MAPPINGS_KEY, value: [clean] })
+      .values({ owner: c.get("owner"), householdId: c.get("householdId"), key: MAPPINGS_KEY, value: [clean] })
       .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value: q`${without(clean.name)} || excluded.value` } });
     return c.json({ ok: true });
   });

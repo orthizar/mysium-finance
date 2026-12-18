@@ -14,11 +14,11 @@ export interface Ingested {
 }
 
 /** Store an upload (a ZIP is expanded) and queue a parse for each new file. */
-export async function ingest(sql: Sql, owner: string, name: string, bytes: Uint8Array): Promise<Ingested[]> {
+export async function ingest(sql: Sql, who: { owner: string; householdId: string }, name: string, bytes: Uint8Array): Promise<Ingested[]> {
   if (/\.zip$/i.test(name) || (bytes[0] === 0x50 && bytes[1] === 0x4b)) {
     const entries = unzipSync(bytes, { filter: (f) => ACCEPT.test(f.name) && !f.name.startsWith("__MACOSX") });
     const out: Ingested[] = [];
-    for (const [n, b] of Object.entries(entries)) out.push(...(await ingest(sql, owner, n.replace(/^.*\//, ""), b)));
+    for (const [n, b] of Object.entries(entries)) out.push(...(await ingest(sql, who, n.replace(/^.*\//, ""), b)));
     return out;
   }
   if (!ACCEPT.test(name)) return [{ name, skipped: "not a PDF, camt.053 XML, CSV, image or ZIP" }];
@@ -28,14 +28,15 @@ export async function ingest(sql: Sql, owner: string, name: string, bytes: Uint8
   if (ext === "xml" && !isCamt053(bytes)) return [{ name, skipped: "XML, but not camt.053" }];
   // A CSV is stored only when one of the owner's mappings reconciles it; otherwise it is refused, never guessed.
   if (ext === "csv") {
-    const why = await matchOnUpload(sql, owner, bytes);
+    const why = await matchOnUpload(sql, who.owner, bytes);
     if (why) return [{ name, skipped: why }];
   }
   const sha = await put(bytes);
   const [row] = await db(sql)
     .insert(schema.files)
     .values({
-      owner,
+      owner: who.owner,
+      householdId: who.householdId,
       sha256: sha,
       name,
       mime: MIME[ext] ?? "application/octet-stream",
@@ -45,7 +46,7 @@ export async function ingest(sql: Sql, owner: string, name: string, bytes: Uint8
     .onConflictDoNothing({ target: [schema.files.owner, schema.files.sha256] })
     .returning({ id: schema.files.id });
   if (!row) return [{ name, duplicate: true }];
-  await jobs.enqueue(sql, "parse", { fileId: row.id });
+  await jobs.enqueue(sql, "parse", { fileId: row.id }, "cpu", who.householdId);
   return [{ name, id: row.id }];
 }
 

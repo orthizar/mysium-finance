@@ -6,7 +6,7 @@ import { pathOf } from "../store";
 
 export const MAX_UPLOAD = 200 * 1024 * 1024;
 
-type Env = { Variables: { owner: string } };
+import type { Env } from "../identity";
 const { and, asc, desc, eq, ilike, notInArray, or, sql: q } = orm;
 const { accounts, categories, files, jobs: jobsTable, parses, reimbursements, transactions } = schema;
 
@@ -24,7 +24,7 @@ export function fileRoutes(sql: Sql) {
     if (!uploads.length) return c.json({ error: "no file" }, 400);
     if (uploads.reduce((a, f) => a + f.size, 0) > MAX_UPLOAD) return c.json({ error: "too large" }, 413);
     const results = [];
-    for (const f of uploads) results.push(...(await ingest(sql, c.get("owner"), f.name, new Uint8Array(await f.arrayBuffer()))));
+    for (const f of uploads) results.push(...(await ingest(sql, { owner: c.get("owner"), householdId: c.get("householdId") }, f.name, new Uint8Array(await f.arrayBuffer()))));
     return c.json({ results });
   });
 
@@ -95,7 +95,7 @@ export function fileRoutes(sql: Sql) {
       .from(files)
       .where(and(eq(files.id, c.req.param("id")), eq(files.owner, c.get("owner"))));
     if (!file) return c.json({ error: "not found" }, 404);
-    await jobs.enqueue(sql, "parse", { fileId: file.id });
+    await jobs.enqueue(sql, "parse", { fileId: file.id }, "cpu", c.get("householdId"));
     return c.json({ queued: true });
   });
 

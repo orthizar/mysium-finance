@@ -7,8 +7,8 @@ export interface Job<P = Record<string, unknown>> {
   attempts: number;
 }
 
-export async function enqueue(sql: Sql, kind: string, payload: object, requires: "cpu" | "llm" = "cpu") {
-  await sql`insert into jobs (kind, payload, requires) values (${kind}, ${sql.json(payload as never)}, ${requires})`;
+export async function enqueue(sql: Sql, kind: string, payload: object, requires: "cpu" | "llm" = "cpu", householdId: string | null = null) {
+  await sql`insert into jobs (kind, payload, requires, household_id) values (${kind}, ${sql.json(payload as never)}, ${requires}, ${householdId})`;
 }
 
 const LEASE = "10 minutes";

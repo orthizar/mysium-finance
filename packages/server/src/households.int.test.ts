@@ -1,7 +1,10 @@
 import { migrate, type Sql } from "@finance/core";
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { freshDb } from "./int-support";
+import { freshDb, integration } from "./int-support";
+
+/** A top-level database test: skipped without DATABASE_URL, a failure under REQUIRE_DATABASE (the suite itself creates its own databases). */
+const dbTest = (name: string, fn: () => Promise<void>) => integration(name, () => void test(name, fn, 30_000));
 
 // Migration 007 (RFC 0001 stage 1) on an empty database and on one that already holds two owners' data.
 // Synthetic data only.
@@ -38,7 +41,7 @@ async function seed(sql: Sql, owner: string, n: number) {
   await sql`insert into jobs (kind, payload) values ('categorise', ${sql.json({ owner })})`;
 }
 
-test("007 on an empty database creates the tables and no users", async () => {
+dbTest("007 on an empty database creates the tables and no users", async () => {
   const fresh = await freshDb({ migrate: false });
   try {
     await migrate(fresh.sql);
@@ -57,7 +60,7 @@ test("007 on an empty database creates the tables and no users", async () => {
   }
 });
 
-test("007 backfills two owners: users, households, memberships and every row tagged; re-running it changes nothing", async () => {
+dbTest("007 backfills two owners: users, households, memberships and every row tagged; re-running it changes nothing", async () => {
   const fresh = await freshDb({ migrate: false });
   const { sql } = fresh;
   try {

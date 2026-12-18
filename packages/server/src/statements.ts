@@ -78,14 +78,18 @@ export function labelChecks(stmts: { account: string; periodStart?: string; peri
 
 /** Insert a statement with its bookings; shared by the PDF, XML and CSV parsers. The account is stored without whitespace, upper case. */
 export async function storeStatement(tx: Tx, owner: string, fileId: string, r: ParsedStatement) {
+  // The rows carry the household of the file they come from.
+  const [file] = await tx.select({ householdId: files.householdId }).from(files).where(eq(files.id, fileId));
+  const householdId = file?.householdId ?? null;
   const account = normaliseAccount(r.account);
   const [acct] = await tx
     .insert(accounts)
-    .values({ owner, kind: r.kind, number: account })
+    .values({ owner, householdId, kind: r.kind, number: account })
     .onConflictDoUpdate({ target: [accounts.owner, accounts.number], set: { kind: r.kind } })
     .returning({ id: accounts.id });
   await tx.insert(statements).values({
     owner,
+    householdId,
     accountId: acct!.id,
     fileId,
     periodStart: r.periodStart ?? null,
@@ -103,6 +107,7 @@ export async function storeStatement(tx: Tx, owner: string, fileId: string, r: P
       .insert(transactions)
       .values({
         owner,
+        householdId,
         accountId: acct!.id,
         fileId,
         bookingDate: t.date,

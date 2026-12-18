@@ -1,6 +1,7 @@
 import { connect, migrate } from "@finance/core";
 import { Hono } from "hono";
 import { seedCategories } from "./categorise-job";
+import { authMiddleware, type Env } from "./identity";
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes, MAX_UPLOAD } from "./routes/files";
 import { money } from "./routes/money";
@@ -16,7 +17,6 @@ await migrate(sql);
 await seedCategories(sql);
 const INTERNAL = (await Bun.file(process.env.FINANCE_INTERNAL_TOKEN_FILE ?? "/run/secrets/internal_token").text()).trim();
 
-type Env = { Variables: { owner: string } };
 const app = new Hono<Env>();
 
 app.get("/health", async (c) => {
@@ -24,13 +24,7 @@ app.get("/health", async (c) => {
   return c.json({ ok: true });
 });
 
-app.use("/v1/*", async (c, next) => {
-  const auth = c.req.header("authorization") ?? "";
-  const owner = c.req.header("x-finance-user") ?? "";
-  if (auth !== `Bearer ${INTERNAL}` || !owner) return c.json({ error: "unauthorized" }, 401);
-  c.set("owner", owner);
-  await next();
-});
+app.use("/v1/*", authMiddleware(sql, INTERNAL));
 
 app.route("/", ingestRoute(sqlDeps(sql)));
 app.route("/v1", tokenRoutes(sql));

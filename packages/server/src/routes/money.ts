@@ -6,7 +6,7 @@ import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights
 const { and, count, desc, eq, gt, isNull, lt, notInArray, or, sql: q } = orm;
 const { budgets, categories, fees, goals, reimbursements, rules, settings, transactions } = schema;
 
-type Env = { Variables: { owner: string } };
+import type { Env } from "../identity";
 
 /** A `date` column as postgres.js returned it before Drizzle: a `Date` at UTC midnight (JSON: an ISO timestamp). */
 const asDate = (s: string | null): Date | null => (s === null ? null : new Date(s));
@@ -38,7 +38,7 @@ function netSpending(d: Db, owner: string, from: string, to: string) {
 export function money(sql: Sql) {
   const app = new Hono<Env>();
   const d = db(sql);
-  const recategorise = (owner: string) => jobs.enqueue(sql, "categorise", { owner });
+  const recategorise = (owner: string, householdId: string) => jobs.enqueue(sql, "categorise", { owner }, "cpu", householdId);
   const uncategorised = or(eq(transactions.categoryId, "other.uncategorised"), isNull(transactions.categoryId));
 
   app.get("/categories", (c) => c.json({ categories: CATEGORIES }));
@@ -83,9 +83,9 @@ export function money(sql: Sql) {
       if (pattern) {
         await d
           .insert(rules)
-          .values({ owner, field: "merchant", pattern, categoryId: category })
+          .values({ owner, householdId: c.get("householdId"), field: "merchant", pattern, categoryId: category })
           .onConflictDoUpdate({ target: [rules.owner, rules.field, rules.pattern], set: { categoryId: q`excluded.category_id` } });
-        await recategorise(owner);
+        await recategorise(owner, c.get("householdId"));
       }
     }
     return c.json({ ok: true });
@@ -102,7 +102,7 @@ export function money(sql: Sql) {
   );
   app.delete("/rules/:id", async (c) => {
     await d.delete(rules).where(and(eq(rules.id, c.req.param("id")), eq(rules.owner, c.get("owner"))));
-    await recategorise(c.get("owner"));
+    await recategorise(c.get("owner"), c.get("householdId"));
     return c.json({ ok: true });
   });
 
@@ -184,7 +184,7 @@ export function money(sql: Sql) {
     else
       await d
         .insert(budgets)
-        .values({ owner, categoryId: cat, monthlyLimit: BigInt(Math.round(limit)) })
+        .values({ owner, householdId: c.get("householdId"), categoryId: cat, monthlyLimit: BigInt(Math.round(limit)) })
         .onConflictDoUpdate({ target: [budgets.owner, budgets.categoryId], set: { monthlyLimit: q`excluded.monthly_limit` } });
     return c.json({ ok: true });
   });
@@ -200,7 +200,7 @@ export function money(sql: Sql) {
   app.post("/goals", async (c) => {
     const g = await c.req.json<{ name: string; target: number; saved?: number; due?: string }>();
     if (!g.name || !(g.target > 0)) return c.json({ error: "name and target required" }, 400);
-    await d.insert(goals).values({ owner: c.get("owner"), name: g.name.slice(0, 80), target: BigInt(Math.round(g.target)), saved: BigInt(Math.round(g.saved ?? 0)), due: g.due ?? null });
+    await d.insert(goals).values({ owner: c.get("owner"), householdId: c.get("householdId"), name: g.name.slice(0, 80), target: BigInt(Math.round(g.target)), saved: BigInt(Math.round(g.saved ?? 0)), due: g.due ?? null });
     return c.json({ ok: true });
   });
   app.patch("/goals/:id", async (c) => {
@@ -286,7 +286,7 @@ export function money(sql: Sql) {
       .innerJoin(i, q`true`)
       .where(and(eq(e.id, c.req.param("id")), eq(i.id, incomeId), eq(e.owner, owner), eq(i.owner, owner), lt(e.amount, 0n), gt(i.amount, 0n)));
     if (!ok) return c.json({ error: "invalid pair" }, 400);
-    await d.insert(reimbursements).values({ owner, expenseId: c.req.param("id"), incomeId }).onConflictDoNothing({ target: reimbursements.incomeId });
+    await d.insert(reimbursements).values({ owner, householdId: c.get("householdId"), expenseId: c.req.param("id"), incomeId }).onConflictDoNothing({ target: reimbursements.incomeId });
     return c.json({ ok: true });
   });
   app.delete("/reimbursements/:incomeId", async (c) => {
@@ -295,7 +295,7 @@ export function money(sql: Sql) {
   });
 
   app.post("/recategorise", async (c) => {
-    await recategorise(c.get("owner"));
+    await recategorise(c.get("owner"), c.get("householdId"));
     return c.json({ queued: true });
   });
 

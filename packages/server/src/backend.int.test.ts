@@ -3,7 +3,8 @@ import type { CsvMapping, Sql } from "@finance/core";
 import { zipSync } from "fflate";
 import { Hono } from "hono";
 import { ingest } from "./ingest";
-import { integration } from "./int-support";
+import type { Env } from "./identity";
+import { asOwner, integration } from "./int-support";
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes } from "./routes/files";
 import { hashToken, ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
@@ -13,9 +14,12 @@ import { hashToken, ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
 
 type Call = (owner: string, method: string, path: string, body?: unknown) => Promise<{ status: number; json: any; res: Response }>;
 function appFor(sql: Sql): Call {
-  const app = new Hono<{ Variables: { owner: string } }>();
+  const app = new Hono<Env>();
   app.use("*", async (c, next) => {
-    c.set("owner", c.req.header("x-owner") ?? "");
+    const r = await asOwner(sql, c.req.header("x-owner") ?? "");
+    c.set("owner", r.owner);
+    c.set("userId", r.userId);
+    c.set("householdId", r.householdId);
     await next();
   });
   app.route("/v1", fileRoutes(sql));
@@ -29,8 +33,9 @@ function appFor(sql: Sql): Call {
 }
 
 const upload = async (sql: Sql, owner: string, ...files: [string, Uint8Array | string][]) => {
-  const app = new Hono<{ Variables: { owner: string } }>();
-  app.use("*", async (c, next) => (c.set("owner", owner), next()));
+  const app = new Hono<Env>();
+  const r = await asOwner(sql, owner);
+  app.use("*", async (c, next) => (c.set("owner", r.owner), c.set("userId", r.userId), c.set("householdId", r.householdId), next()));
   app.route("/v1", fileRoutes(sql));
   const form = new FormData();
   for (const [n, b] of files) form.append("file", new File([(typeof b === "string" ? new TextEncoder().encode(b) : b) as BlobPart], n));
@@ -283,8 +288,9 @@ integration("backend: ingest tokens and CSV mappings", (db) => {
     const { sql } = db();
     const call = appFor(sql);
     const { json: t } = await call("deps-a", "POST", "/tokens", {});
-    expect({ ...(await sqlDeps(sql).find(hashToken(t.token)))! }).toEqual({ id: t.id, owner: "deps-a" });
-    expect(await ingest(sql, "deps-a", "n.txt", new Uint8Array([1]))).toEqual([{ name: "n.txt", skipped: "not a PDF, camt.053 XML, CSV, image or ZIP" }]);
+    const me = await asOwner(sql, "deps-a");
+    expect({ ...(await sqlDeps(sql).find(hashToken(t.token)))! }).toEqual({ id: t.id, owner: "deps-a", userId: me.userId, householdId: me.householdId });
+    expect(await ingest(sql, me, "n.txt", new Uint8Array([1]))).toEqual([{ name: "n.txt", skipped: "not a PDF, camt.053 XML, CSV, image or ZIP" }]);
   });
 
   test("CSV mappings: list, replace by name, delete, scoped to the owner", async () => {

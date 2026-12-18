@@ -46,7 +46,7 @@ export function pickMapping(text: string, mappings: CsvMapping[]): Pick {
 const rawText = async (sha256: string) => decodeCsv(new Uint8Array(await Bun.file(pathOf(sha256)).arrayBuffer()));
 
 /** Parse a stored CSV by the owner's mappings and replace its statement and bookings. Idempotent. */
-export async function parseCsvFile(sql: Sql, file: { id: string; owner: string; sha256: string }) {
+export async function parseCsvFile(sql: Sql, file: { id: string; owner: string; householdId: string | null; sha256: string }) {
   const fileId = file.id;
   const mappings = await loadMappings(sql, file.owner);
   const pick = pickMapping(await rawText(file.sha256), mappings);
@@ -55,7 +55,7 @@ export async function parseCsvFile(sql: Sql, file: { id: string; owner: string; 
     // a deleted or edited mapping must not wipe good data, so otherwise they stay and only a review parse is recorded.
     const review = async (checks: Check[], error: string | null, summary: object = {}, parser = "csv") => {
       await tx.update(parses).set({ current: false }).where(eq(parses.fileId, fileId));
-      await tx.insert(parses).values({ fileId, parser, parserVersion: PARSER_VERSION, status: "review", checks, pages: [], summary, error });
+      await tx.insert(parses).values({ fileId, householdId: file.householdId, parser, parserVersion: PARSER_VERSION, status: "review", checks, pages: [], summary, error });
     };
     if (!pick.ok) return review(pick.checks, pick.reason);
     const r = pick.statement;
@@ -66,7 +66,7 @@ export async function parseCsvFile(sql: Sql, file: { id: string; owner: string; 
     await tx.update(parses).set({ current: false }).where(eq(parses.fileId, fileId));
     await tx.delete(transactions).where(eq(transactions.fileId, fileId));
     await tx.delete(statements).where(eq(statements.fileId, fileId));
-    await tx.insert(parses).values({ fileId, parser: "csv:" + pick.mapping.name, parserVersion: PARSER_VERSION, status: "ok", checks, pages: [], summary });
+    await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: PARSER_VERSION, status: "ok", checks, pages: [], summary });
     await storeStatement(tx, file.owner, fileId, r);
   });
 }
