@@ -152,14 +152,15 @@ export type ParsedDoc = ParsedStatement | ParsedEvidence;
  */
 export function joinThousands(line: Word[]): Word[] {
   const near = (a: Word, b: Word) => b.x0 - a.x1 < 8;
-  const endsInDecimals = (i: number): boolean => {
-    for (let j = i; j + 1 < line.length && near(line[j]!, line[j + 1]!); j++) {
-      const next = line[j + 1]!.text;
-      if (/^\d{3}[.\s]/.test(next)) return true;
-      if (!/^\d{3}$/.test(next)) return false;
-    }
-    return false;
-  };
+  // Does the run of near words starting at i end in a group with decimals? Filled right to
+  // left so each word is looked at once: a scan per word was quadratic on a long run of "123".
+  const ends: boolean[] = new Array(line.length).fill(false);
+  for (let j = line.length - 2; j >= 0; j--) {
+    if (!near(line[j]!, line[j + 1]!)) continue;
+    const next = line[j + 1]!.text;
+    ends[j] = /^\d{3}[.\s]/.test(next) || (/^\d{3}$/.test(next) && ends[j + 1]!);
+  }
+  const endsInDecimals = (i: number): boolean => ends[i]!;
   const out: Word[] = [];
   let open = false; // the last word is a joined run that still lacks its decimals
   line.forEach((w, i) => {
