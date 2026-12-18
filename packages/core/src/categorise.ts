@@ -36,7 +36,8 @@ export function merchantKey(counterparty: string): string {
   return s.split(" ").filter((w) => w.length > 2).slice(0, 2).join(" ") || s;
 }
 
-const TRANSFER_OWN = /^KONTOÜBERTRAG|ÜBERTRAG (AUF|VON)/i;
+// Two alternatives, grouped so the anchor visibly belongs to the first only.
+const TRANSFER_OWN = /(?:^KONTOÜBERTRAG)|(?:ÜBERTRAG (?:AUF|VON))/i;
 const TRANSFER_CARD = /LADUNG KREDITKARTENKONTO|Online Ladung Kartenkonto|^Ihre Zahlung|POSTFINANCE.*(KREDITKARTEN|CREDIT CARDS)/i;
 
 /**

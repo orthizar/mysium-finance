@@ -27,8 +27,11 @@ export function counterparty(text: string, details: string[]): string {
   return clean(segs.find((s) => !SKIP.some((r) => r.test(s))) ?? text);
 }
 
-const clean = (s: string) =>
-  s
-    .replace(/\s+\((CH|DE|FR|IT|AT)\)$/i, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
+/** "Name  (CH)" to "Name". A linear scan: `\s+\(..\)$` backtracks quadratically on long runs of spaces. */
+export function stripCountry(s: string): string {
+  const m = /\((?:CH|DE|FR|IT|AT)\)$/i.exec(s);
+  if (!m || m.index === 0 || !/\s/.test(s[m.index - 1]!)) return s;
+  return s.slice(0, m.index).trimEnd();
+}
+
+const clean = (s: string) => stripCountry(s).replace(/\s{2,}/g, " ").trim();
