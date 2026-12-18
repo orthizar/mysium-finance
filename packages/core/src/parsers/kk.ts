@@ -1,7 +1,32 @@
 import { wordLines, type PdfText } from "../pdf";
 import { box, check, isoDate, rappen, sum, text, type ParsedStatement, type ParsedTxn } from "./common";
 
-const DD = /^(\d{2}\.\d{2}\.\d{2})\s+(?:(\d{2}\.\d{2}\.\d{2})\s+)?(.*)$/;
+/**
+ * A booking line: booking date, an optional purchase date, then the text. Returns the same three
+ * groups the old `/^(\d{2}\.\d{2}\.\d{2})\s+(?:(\d{2}\.\d{2}\.\d{2})\s+)?(.*)$/` gave, as a linear scan:
+ * that regex backtracks quadratically on long runs of spaces. Like it, a text containing a line
+ * break does not match.
+ */
+export function bookingLine(s: string): [string, string, string | undefined, string] | undefined {
+  const DATE = /^\d{2}\.\d{2}\.\d{2}$/;
+  const space = (c: string | undefined) => c !== undefined && /\s/.test(c);
+  const skip = (i: number) => {
+    while (space(s[i])) i++;
+    return i;
+  };
+  const first = s.slice(0, 8);
+  if (!DATE.test(first) || !space(s[8])) return undefined;
+  let i = skip(8);
+  let second: string | undefined;
+  const cand = s.slice(i, i + 8);
+  if (DATE.test(cand) && space(s[i + 8])) {
+    second = cand;
+    i = skip(i + 8);
+  }
+  const text = s.slice(i);
+  if (/[\n\r\u2028\u2029]/.test(text)) return undefined;
+  return [s, first, second, text];
+}
 
 /**
  * "… USD 12.50": a three-letter currency and an amount as the last two whitespace-separated
@@ -80,7 +105,7 @@ export function parseKk(pdf: PdfText): ParsedStatement {
       continue;
     }
     const sign = prepaid ? 1 : -1;
-    const m = DD.exec(rest);
+    const m = bookingLine(rest);
     if (m && chf !== undefined) {
       const foreign = foreignTail(m[3]!);
       cur = {
