@@ -12,12 +12,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "pdfjs-dist": "5.4.296",
+    "pdfjs-dist": "6.5.438",
     "postgres": "4.3.0"
   },
   "devDependencies": {
     "@types/bun": "^1.4.1",
-    "typescript": "^6.0.3"
+    "typescript": "^7.0.2"
   },
   "license": "AGPL-3.0-only"
 }

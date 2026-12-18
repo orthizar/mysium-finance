@@ -38,7 +38,7 @@ export function Review({ fileId, pages, txns, mime }: { fileId: string; pages: {
     (async () => {
       const pdfjs = await import("pdfjs-dist");
       pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
-      const doc = await pdfjs.getDocument(`/api/files/${fileId}/raw`).promise;
+      const doc = await pdfjs.getDocument({ url: `/api/files/${fileId}/raw` }).promise;
       for (let n = 1; n <= doc.numPages && !cancelled; n++) {
         const page = await doc.getPage(n);
         const canvas = canvases.current[n - 1];
