@@ -16,7 +16,8 @@ export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export function connect(url = process.env.DATABASE_URL, passwordFile = process.env.DATABASE_PASSWORD_FILE, max = 5): Sql {
   if (!url) throw new Error("DATABASE_URL is not set");
   const pwFile = passwordFile;
-  const password = pwFile ? require("node:fs").readFileSync(pwFile, "utf8").trim() : undefined;
+  // A password written in the URL wins over the file (the one-off upgrade start with the old superuser, docs/architecture.md).
+  const password = pwFile && !new URL(url).password ? require("node:fs").readFileSync(pwFile, "utf8").trim() : undefined;
   return postgres(url, { max, password, transform: { undefined: null } });
 }
 

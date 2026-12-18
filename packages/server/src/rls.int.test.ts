@@ -1,6 +1,8 @@
 import { assertPoliciesApply, assertSafeRole, connect, orm, schema, withCtx, type Scoped, type Sql } from "@finance/core";
 import { describe, expect, test } from "bun:test";
 import { freshDb, integration, urlAs, type Db } from "./int-support";
+import { parseFile } from "./parse-job";
+import { workerRun } from "./scope";
 import { hashToken } from "./routes/tokens";
 
 // RFC 0001 stage 3: row-level security is the second wall. Everything here runs as finance_app and
@@ -281,6 +283,31 @@ integration("row-level security (finance_app, no application filters)", (db) => 
       // A transaction that fails leaves nothing behind either.
       await expect(withCtx(one, ctxA, async (tx) => { await tx`select 1/0`; })).rejects.toThrow();
       expect(await seenAs(undefined)).toEqual({ files: 0, h: "" });
+    } finally {
+      await one.end({ timeout: 5 });
+    }
+  });
+
+  test("a long extraction holds no connection: with a pool of one, a request completes while a parse is still extracting", { timeout: 30_000 }, async () => {
+    const one = connect(db().appUrl, undefined, 1);
+    try {
+      const state = { extracting: false };
+      const slow = async () => {
+        state.extracting = true;
+        await Bun.sleep(2000); // OCR can take minutes; nothing may be held meanwhile
+        state.extracting = false;
+        return { pdf: { pages: [{ width: 1, height: 1 }], words: [{ page: 1, text: "x", x0: 0, y0: 0, x1: 1, y1: 1 }] }, ocr: false } as never;
+      };
+      const [{ id: fileId }] = (await db().sql`insert into files (household_id, sha256, name, mime, size, kind) values (${A.h}, 'slowfile', 'slow.pdf', 'application/pdf', 1, 'statement') returning id`) as unknown as [{ id: string }];
+      const parse = parseFile(workerRun(one, A.h), fileId, slow, (() => undefined) as never);
+      while (!state.extracting) await Bun.sleep(20);
+      const t0 = performance.now();
+      const seen = await withCtx(one, { householdId: B.h, userId: B.users[0]! }, async (tx) => (await tx`select count(*)::int n from files`)[0]!.n as number);
+      const want = await expectedCount(db().sql, "files", { householdId: B.h, userId: B.users[0]! });
+      expect({ whileExtracting: state.extracting, fast: performance.now() - t0 < 1000, seen }).toEqual({ whileExtracting: true, fast: true, seen: want });
+      await parse;
+      // The write happened in its own transaction afterwards (a review parse: no parser for the stub document).
+      expect((await db().sql`select status from parses where file_id = ${fileId} and current`)[0]!.status).toBe("review");
     } finally {
       await one.end({ timeout: 5 });
     }
