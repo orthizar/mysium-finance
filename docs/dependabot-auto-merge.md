@@ -21,13 +21,15 @@ If you add a group there, add it to the workflow only if it has the same restric
 
 ## Why it is safe
 
-The workflow uses `pull_request_target`, because a Dependabot `pull_request` run only gets a
-read-only token. That trigger is dangerous when it checks out or runs PR code. This one has no
-checkout and no third-party action. It reads the PR title and branch name through env variables
-and runs only `gh pr merge`. It runs only when both `github.actor` and the PR author are
-`dependabot[bot]`. Its permissions are `contents: write` and `pull-requests: write` at job level,
-and none at workflow level. `pr-checks.yml` says "never `pull_request_target`" because it
-handles every contributor's PR; that rule stands there.
+The workflow runs on a `schedule` (every 30 minutes) and on `workflow_dispatch`, from the
+default branch. There is no `pull_request_target`: this repository does not allow it, and
+zizmor rejects it. There is no checkout and no PR code is executed. The job lists open PRs
+with `gh pr list --author app/dependabot`, so the author comes from the API and not from an
+event actor, which can be spoofed. Titles are passed as data and never placed in script text.
+Permissions are `contents: write` and `pull-requests: write` at job level, none at workflow
+level. The cost is a delay: auto-merge is enabled up to 30 minutes after a PR opens, and
+GitHub then waits for the required checks as usual. Skipped: drafts, PRs that already have
+auto-merge, and heads not named `dependabot/*`.
 
 A malicious dependency release is the real risk, not the workflow. The 7-day `cooldown` in
 `dependabot.yml`, the required CI and `dependency-review.yml` are the defence. A merged bump
@@ -46,7 +48,7 @@ still reaches users only through a release PR that a human merges.
 - [ ] Settings > Actions > General: workflow permissions can stay read-only by default; the
       workflow requests its own write scopes.
 - [ ] Optional: with "Require branches to be up to date", Dependabot rebases and CI reruns; the
-      `synchronize` trigger enables auto-merge again after a rebase.
+      next scheduled run enables auto-merge again if a push cleared it.
 
 ## Known limit
 
