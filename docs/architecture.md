@@ -106,6 +106,27 @@ endpoint (for example, a laptop) is offline, without blocking anything else.
 
 All amounts are integer Rappen (`bigint`). Floats never touch money.
 
+## Integration tests (real Postgres)
+
+The unit tests use fakes for the database. `packages/server/src/*.int.test.ts` run the real
+migrations and the server's SQL against a Postgres: the migration runner, `parseFile` for PDF,
+camt.053 and CSV (the reconciliation gate, the coverage check and its advisory lock), the CSV
+mapping routes, the fee ledger and `/fees`, the `/spending` and `/insights` netting, and owner
+scoping. Each suite creates its own database on the server `DATABASE_URL` points to and drops it
+afterwards; files go to a temporary directory. All data is synthetic.
+
+Without `DATABASE_URL` they skip, with the reason printed, so `bun run test` stays green. To run them:
+
+```bash
+docker run -d --name finance-pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:55432:5432 postgres:17-alpine
+export DATABASE_URL=postgres://postgres@127.0.0.1:55432/postgres
+(cd packages/server && REQUIRE_DATABASE=1 bun test src/*.int.test.ts)   # or: bun run test
+docker rm -f finance-pg
+```
+
+CI runs them in the `postgres integration` job (Postgres service pinned by digest) with
+`REQUIRE_DATABASE=1`, which turns a missing database into a failure instead of a skip.
+
 ## Security model
 
 - Only `web` is exposed. It talks to `backend` server-side with a shared internal token and
