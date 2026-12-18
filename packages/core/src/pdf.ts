@@ -20,7 +20,9 @@ export interface PdfText {
  * (one glyph per line, reversed order), so every parser works from positions.
  */
 export async function extractWords(data: Uint8Array): Promise<PdfText> {
-  const doc = await getDocument({ data, useSystemFonts: false, isEvalSupported: false }).promise;
+  // pdfjs-dist 6 dropped `isEvalSupported` (it no longer evaluates code) and moved destroy() to the loading task.
+  const task = getDocument({ data, useSystemFonts: false });
+  const doc = await task.promise;
   const pages: PdfText["pages"] = [];
   const words: Word[] = [];
   for (let n = 1; n <= doc.numPages; n++) {
@@ -36,7 +38,7 @@ export async function extractWords(data: Uint8Array): Promise<PdfText> {
       words.push({ page: n, text: item.str.trim(), x0: e, x1: e + item.width, y0: vp.height - f - h, y1: vp.height - f });
     }
   }
-  await doc.destroy();
+  await task.destroy();
   return { pages, words };
 }
 
