@@ -287,6 +287,37 @@ test("a category that nets to a refund is never reported with a negative amount"
   expect(a.facts.some((f) => f.id === "category.change.food")).toBe(false);
 });
 
+test("digits glued to a prefix or a dot cannot hide from the gate", () => {
+  const spend = computeAggregates([{ month: "2025-04", category: "food.groceries", amount: -10000 }], "2025-04");
+  const facts = spend.facts.filter((f) => f.id === "spend.total"); // 100.00
+  const ok = (t: string, months: string[] = []) => citesOnlyEvidence(t, facts, months);
+  for (const t of ["Spending was CHF999999.", "Spending was CHF1500000.", "CHF 100.00 and CHF.5", "CHF 100.00 abc123", "CHF 100.00 xyz9", "CHF 100.00 in Q4", "CHF 100.00 v2"]) {
+    expect(ok(t)).toBe(false);
+  }
+  // Still accepted: the fact in its usual forms, and the aggregate's own month as a date.
+  expect(ok("Spending was CHF 100.00.")).toBe(true);
+  expect(ok("Spending was CHF 100.")).toBe(true);
+  expect(ok("Spending was 100.00 CHF.")).toBe(true);
+  expect(ok("Spending in 2025-04 was CHF 100.00.", ["2025-04"])).toBe(true);
+  expect(ok("Spending in 2025-04 was CHF 100.00.")).toBe(false); // month not declared
+  expect(ok("In 2025-04x, CHF 100.00.", ["2025-04"])).toBe(false);
+  expect(ok("Spending was CHF 100.00, second highest.")).toBe(true); // ordinal words carry no digits
+});
+
+test("a baseline month netted to zero by reimbursements still counts as a month", () => {
+  const a = computeAggregates(
+    [
+      { month: "2025-03", category: "food.groceries", amount: 0 },
+      { month: "2025-02", category: "food.groceries", amount: -40000 },
+      { month: "2025-04", category: "food.groceries", amount: -30000 },
+    ],
+    "2025-04",
+  );
+  const vs = a.facts.find((f) => f.id === "spend.vs-baseline")!;
+  expect(vs.counts).toEqual(["2"]);
+  expect(vs.numbers).toEqual(["100.00", "200.00"]); // mean (0 + 400) / 2 = 200; 300 spent is 100 above
+});
+
 test("number formats and symbols outside the evidence's own form are refused", () => {
   const spend = computeAggregates(rows, "2025-04").facts.filter((f) => f.id === "spend.total"); // 2100.00
   const ok = (t: string) => citesOnlyEvidence(t, spend, []);

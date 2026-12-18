@@ -103,6 +103,8 @@ export function computeAggregates(rows: MonthCategory[], month: string): Aggrega
   const spent = total(month);
   if (spent <= 0) return { month, baselineMonths, facts };
 
+  // A baseline month counts when it has any expense booking, even if reimbursements or refunds net it
+  // to zero or below: it is real data and lowers the mean (decided in #48, pinned by tests).
   const have = baselineMonths.filter((m) => spend.has(m));
   const avg = (f: (m: string) => number) => (have.length ? divRound(have.reduce((a, m) => a + f(m), 0), have.length) : 0);
 
@@ -248,8 +250,13 @@ export function citesOnlyEvidence(text: string, facts: Fact[], months: string[] 
   let rest = text;
   for (const m of months.filter(isMonth)) rest = rest.replace(new RegExp(`(?<![\\w.-])${m}(?![\\w.-])`, "g"), " ");
 
+  // Every digit must be checked. The scan skips numbers glued to a word or a dot ("CHF999999", "Q4",
+  // "CHF.5"); counting digits scanned against digits present refuses any such text. The only digits
+  // allowed outside the scan are the aggregate's own months, removed above.
+  let scanned = 0;
   for (const m of rest.matchAll(/(?<![\w.])([-−])?\s?(\d[\d'’]*(?:\.\d+)?)/g)) {
     if (m[1]) return false;
+    scanned += m[2]!.replace(/\D/g, "").length;
     const n = m[2]!.replace(/['’]/g, "");
     const start = m.index!;
     const end = start + m[0].length;
@@ -261,7 +268,7 @@ export function citesOnlyEvidence(text: string, facts: Fact[], months: string[] 
     const ok = unit === "chf" ? chfs.has(n) : unit === "percent" ? percents.has(n) : unit === "count" ? counts.has(n) : false;
     if (!ok) return false;
   }
-  return true;
+  return scanned === (rest.match(/\d/g) ?? []).length;
 }
 
 export interface InsightCandidate {
