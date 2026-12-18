@@ -1,5 +1,4 @@
-import { db, schema, type Sql } from "@finance/core";
-import { and, desc, eq, isNull, sql as q } from "drizzle-orm";
+import { db, orm, schema, type Sql } from "@finance/core";
 import { Hono } from "hono";
 import { ingest, type Ingested } from "../ingest";
 
@@ -37,6 +36,7 @@ export interface TokenDeps {
   ingest(owner: string, name: string, bytes: Uint8Array): Promise<Ingested[]>;
 }
 
+const { and, desc, eq, isNull, sql: q } = orm;
 const { ingestTokens } = schema;
 
 export function sqlDeps(sql: Sql): TokenDeps {

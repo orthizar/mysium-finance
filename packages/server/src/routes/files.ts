@@ -1,5 +1,4 @@
-import { bigintsToStrings, db, jobs, PARSER_VERSION, schema, type Sql } from "@finance/core";
-import { and, asc, desc, eq, ilike, notInArray, or, sql as q } from "drizzle-orm";
+import { bigintsToStrings, db, jobs, orm, PARSER_VERSION, schema, type Sql } from "@finance/core";
 import { Hono } from "hono";
 import { ingest } from "../ingest";
 import { rawHeaders } from "../raw";
@@ -8,6 +7,7 @@ import { pathOf } from "../store";
 export const MAX_UPLOAD = 200 * 1024 * 1024;
 
 type Env = { Variables: { owner: string } };
+const { and, asc, desc, eq, ilike, notInArray, or, sql: q } = orm;
 const { accounts, categories, files, jobs: jobsTable, parses, reimbursements, transactions } = schema;
 
 /** Postgres `date` columns are read as strings; the API has always sent them as ISO timestamps (midnight UTC). */

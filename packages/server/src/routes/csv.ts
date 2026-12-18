@@ -1,9 +1,9 @@
-import { cleanMapping, db, schema, type CsvMapping, type Sql } from "@finance/core";
-import { and, eq, sql as q } from "drizzle-orm";
+import { cleanMapping, db, orm, schema, type CsvMapping, type Sql } from "@finance/core";
 import { Hono } from "hono";
 import { checkStorable, loadMappings, MAPPINGS_KEY } from "../csv-job";
 
 type Env = { Variables: { owner: string } };
+const { and, eq, sql: q } = orm;
 const { settings } = schema;
 
 /** The stored array without the entry of this name, as one SQL expression over the current value. */
