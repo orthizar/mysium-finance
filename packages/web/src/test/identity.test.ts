@@ -45,9 +45,9 @@ describe("identityHeaders", () => {
     expect(h["x-finance-name"]).toBe("Zo%C3%AB");
     expect(decodeURIComponent(h["x-finance-name"]!)).toBe("Zoë");
   });
-  test("CR/LF in a name is encoded, never forwarded raw", () => {
+  test("CR/LF in a name drops the name, never forwarded raw", () => {
     const h = identityHeaders({ ...id, name: "a\r\nx: y" })!;
-    expect(h["x-finance-name"]).toBe("a%0D%0Ax%3A%20y");
+    expect(h["x-finance-name"]).toBeUndefined();
     expect(Object.values(h).join("")).not.toMatch(/[\r\n]/);
   });
   test("rejects missing or odd iss/sub/username", () => {
@@ -74,6 +74,33 @@ describe("browser boundary", () => {
       const src = readFileSync(f, "utf8");
       if (!/^\s*["']use client["']/m.test(src)) continue;
       expect(src, f).not.toMatch(/lib\/(api|identity)["']|@\/auth["']|FINANCE_INTERNAL_TOKEN/);
+    }
+  });
+});
+
+describe("allow-list: sub entries and usernames never mix", () => {
+  test("a username equal to a sub: entry does not match it", () => {
+    expect(isAllowed("sub:victim", "sub:victim", "attacker")).toBe(false);
+    expect(isAllowed("anna, sub:victim", "sub:victim", "attacker")).toBe(false);
+    expect(isAllowed("sub:victim", "anna", "victim")).toBe(true);
+  });
+  test("plain entries match only the username, not the subject", () => {
+    expect(isAllowed("s1", "anna", "s1")).toBe(false);
+  });
+  test("usernames compare after trim and NFC on both sides", () => {
+    expect(isAllowed("mu\u0308ller", "m\u00fcller", "s1")).toBe(true);
+    expect(isAllowed("m\u00fcller", "mu\u0308ller", "s1")).toBe(true);
+    expect(isAllowed("Anna", "anna", "s1")).toBe(false); // no case folding
+  });
+});
+
+describe("invisible and bidirectional characters", () => {
+  test("a username with a zero-width, bidi or control character gets no headers; a display name with one is left out", () => {
+    for (const c of ["\u200B", "\u200D", "\u200E", "\u202E", "\u2060", "\u2066", "\uFEFF", "\u0001", "\u0085"]) {
+      expect(identityHeaders({ iss: "https://i/", sub: "s", username: "an" + c + "na" })).toBeNull();
+      const h = identityHeaders({ iss: "https://i/", sub: "s", username: "anna", name: "A" + c + "B" });
+      expect(h).not.toBeNull();
+      expect(h!["x-finance-name"]).toBeUndefined();
     }
   });
 });

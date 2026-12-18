@@ -5,16 +5,23 @@
 
 export type Identity = { iss: string; sub: string; username: string; name?: string };
 
+/** Invisible, bidirectional and control characters: never part of a username or display name (the backend refuses the same set). */
+const INVISIBLE = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const canon = (v: string) => v.trim().normalize("NFC");
+
 /**
  * May this profile sign in? `allowedList` is the raw FINANCE_ALLOWED_USERS value. An entry
- * matches when it equals the username, or `sub:` plus the subject. Entries are trimmed, empty
- * ones ignored; an empty list admits nobody. A profile without a subject or a username is
- * always refused (the subject is the key, the username only a label).
+ * starting with `sub:` matches only the subject (`sub:` plus the subject); every other entry
+ * matches only the username, after trim and NFC on both sides (as the backend compares). A
+ * username can therefore never satisfy a `sub:` entry, however it is spelled. Empty entries are
+ * ignored; an empty list admits nobody. A profile without a subject or a username is always
+ * refused (the subject is the key, the username only a label).
  */
 export function isAllowed(allowedList: string | undefined, username: string, sub: string): boolean {
   if (!sub.trim() || !username.trim()) return false;
+  const name = canon(username);
   const allowed = (allowedList ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  return allowed.some((entry) => entry === username || entry === `sub:${sub}`);
+  return allowed.some((entry) => (entry.startsWith("sub:") ? entry === `sub:${sub}` : canon(entry) === name));
 }
 
 /** Printable ASCII only: no CR/LF, no control characters, no non-latin1 that fetch would reject. */
@@ -24,7 +31,7 @@ const safe = (v: unknown): v is string => typeof v === "string" && v.trim() !== 
 
 /** Non-empty text whose percent-encoded form is a valid header value (printable ASCII, 1..255). */
 const enc = (v: unknown): string | null => {
-  if (typeof v !== "string" || v.trim() === "") return null;
+  if (typeof v !== "string" || v.trim() === "" || INVISIBLE.test(v)) return null;
   let e: string;
   try {
     e = encodeURIComponent(v); // throws on lone surrogates
