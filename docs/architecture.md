@@ -149,9 +149,21 @@ CI runs them in the `postgres integration` job (Postgres service pinned by diges
 ## Security model
 
 - Only `web` is exposed. It talks to `backend` server-side with a shared internal token and
-  the signed-in username; the browser never sees that token.
+  the signed-in identity (`x-finance-iss`, `x-finance-sub`, `x-finance-username`,
+  `x-finance-name`; the legacy `x-finance-user` is still sent for one release). The browser
+  never sees the token or these headers; client components only call `/api/v1/...` on web.
+  `iss` and `sub` are plain printable ASCII; username and name (and the legacy header) are
+  percent-encoded with `encodeURIComponent` and the backend decodes them with
+  `decodeURIComponent`. Missing, odd, over-long (255) or wrongly encoded values get 401, never
+  a forward.
 - `POST /api/ingest` is the only backend route meant for exposure. It takes per-device
   tokens, which are stored hashed, revocable, rate-limited and size-limited.
+- Sign-in is OpenID Connect with an explicit allow-list (`FINANCE_ALLOWED_USERS`): entries are
+  usernames or `sub:<subject>`. A profile without `sub` or username is refused. The session
+  holds `iss`, `sub`, username and display name; `preferred_username` (or
+  `OIDC_USERNAME_CLAIM`) is display-only and never a key. On the first sign-in after the
+  upgrade, a user whose username matches an unclaimed pre-existing row claims it once, only
+  when the token's issuer equals `OIDC_ISSUER`.
 - Identity (RFC 0001, stage 1): the web app sends `x-finance-iss`, `x-finance-sub`,
   `x-finance-username` and `x-finance-name` (username and name percent-encoded). The backend
   resolves them to a `users` row by `(iss, sub)`; the username is display and claim only. A
@@ -165,4 +177,3 @@ CI runs them in the `postgres integration` job (Postgres service pinned by diges
   creates an unbound user for an unknown name.
 - Upgrading to 007: stop the old backend before the new one migrates. Rows an old backend inserts
   meanwhile have no `household_id`; stage 2 re-runs the backfill before it enforces NOT NULL.
-- Sign-in is OpenID Connect with an explicit allow-list (`FINANCE_ALLOWED_USERS`).
