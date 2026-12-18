@@ -97,6 +97,20 @@ export interface ParsedTrade {
   box?: Box;
 }
 
+/** A cost paid on an investment, in positive Rappen. Reporting detail only, never a booking. */
+export interface ParsedFee {
+  kind: "commission" | "custody";
+  date: string;
+  isin?: string;
+  amount: number;
+}
+
+/** The fees a trade carries: a buy's commission, or a custody-fee document's total. */
+export function feesOf(t: ParsedTrade): ParsedFee[] {
+  if (t.kind === "fee") return t.gross > 0 ? [{ kind: "custody", date: t.date, amount: t.gross }] : [];
+  return t.commission > 0 ? [{ kind: "commission", date: t.date, isin: t.isin, amount: t.commission }] : [];
+}
+
 export interface ParsedHolding {
   date: string;
   isin: string;
