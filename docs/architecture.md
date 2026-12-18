@@ -172,6 +172,18 @@ CI runs them in the `postgres integration` job (Postgres service pinned by diges
   (case-sensitive, NFC). **The backend refuses to start without `OIDC_ISSUER`**, since otherwise
   nothing could be claimed and migrated users would get empty households. Queries still filter by
   `owner`, which is the household's `legacy_owner`, so a renamed IdP username keeps its data.
+  Issuers compare equal after dropping one trailing slash (nothing more lenient); when an unclaimed
+  migrated user matches by username but the issuer differs, the backend logs one warning per
+  (username, issuer) so the operator sees why that sign-in got an empty household. Usernames and
+  names containing control, zero-width or bidirectional characters (Unicode `Cc`/`Cf`) are refused
+  (a display name is dropped). Look-alike characters from other scripts (a Cyrillic `a` for a Latin
+  one) cannot be solved by normalisation: they stay distinct usernames, a known limit. In
+  `FINANCE_ALLOWED_USERS`, an entry starting with `sub:` matches only the subject and any other entry
+  only the username (trim and NFC on both sides), so a username can never satisfy a `sub:` entry.
+  **Residual risk (accepted by RFC 0001):** claiming a migrated user by username means an IdP that
+  lets users edit `preferred_username` lets someone take over an unclaimed migrated user's data
+  before the real person signs in. Disable username editing at the IdP, and have every migrated
+  user sign in once soon after upgrading (a claimed user can no longer be claimed).
   Known behaviours: a migrated user who never signs in keeps their data under the unclaimed row;
   the legacy `x-finance-user` header (removed next release) resolves a user without binding, and
   creates an unbound user for an unknown name.
