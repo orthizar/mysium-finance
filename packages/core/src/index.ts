@@ -6,6 +6,9 @@ export * as jobs from "./jobs";
 export { connect, db, migrate, type Db, type Sql, type Tx } from "./db";
 export * as schema from "./db/schema";
 export { bigintsToStrings } from "./db/json";
+/** The query operators (`eq`, `and`, `sql`, ...) for packages that do not depend on drizzle-orm themselves. */
+export * as orm from "drizzle-orm";
+export { alias } from "drizzle-orm/pg-core";
 export * from "./categories";
 export * from "./categorise";
 export * from "./insights";
