@@ -1,4 +1,7 @@
-import { check, counterparty, normaliseAccount, type Check, type ParsedStatement, type Sql } from "@finance/core";
+import { check, counterparty, normaliseAccount, orm, schema, type Check, type ParsedStatement, type Tx } from "@finance/core";
+const { and, eq, ne, sql } = orm;
+
+const { accounts, files, statements, transactions } = schema;
 
 /** A statement's period as ISO dates, inclusive; a missing bound is open. */
 export interface Period {
@@ -52,13 +55,16 @@ export function coverage(s: Period & { kind: string }, existing: Stored[]): Chec
  * `exceptFile` are ignored. The per-account advisory lock serialises parses of the same
  * account, so two files cannot both pass.
  */
-export async function coverageOf(tx: Sql, owner: string, account: string, s: Period & { kind: string }, exceptFile: string): Promise<Check> {
+export async function coverageOf(tx: Tx, owner: string, account: string, s: Period & { kind: string }, exceptFile: string): Promise<Check> {
   const number = normaliseAccount(account);
-  await tx`select pg_advisory_xact_lock(hashtextextended(${`statement|${owner}|${number}`}, 0))`;
-  const rows = await tx`select s.period_start::text as start, s.period_end::text as "end", s.opening::text as opening, s.closing::text as closing, f.kind
-                        from statements s join accounts a on a.id = s.account_id join files f on f.id = s.file_id
-                        where s.owner = ${owner} and a.number = ${number} and s.file_id <> ${exceptFile}`;
-  return coverage(s, (rows as unknown as { start: string | null; end: string | null; opening: string; closing: string; kind: string }[]).map((x) => ({ ...x, opening: Number(x.opening), closing: Number(x.closing) })));
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`statement|${owner}|${number}`}, 0))`);
+  const rows = await tx
+    .select({ start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, kind: files.kind })
+    .from(statements)
+    .innerJoin(accounts, eq(accounts.id, statements.accountId))
+    .innerJoin(files, eq(files.id, statements.fileId))
+    .where(and(eq(statements.owner, owner), eq(accounts.number, number), ne(statements.fileId, exceptFile)));
+  return coverage(s, rows.map((x) => ({ ...x, opening: Number(x.opening), closing: Number(x.closing) })));
 }
 
 /** Check names of a file with several statements, made unique by position and period. */
@@ -71,23 +77,46 @@ export function labelChecks(stmts: { account: string; periodStart?: string; peri
 }
 
 /** Insert a statement with its bookings; shared by the PDF, XML and CSV parsers. The account is stored without whitespace, upper case. */
-export async function storeStatement(tx: Sql, owner: string, fileId: string, r: ParsedStatement) {
+export async function storeStatement(tx: Tx, owner: string, fileId: string, r: ParsedStatement) {
   const account = normaliseAccount(r.account);
-  const [acct] = await tx`
-    insert into accounts (owner, kind, number) values (${owner}, ${r.kind}, ${account})
-    on conflict (owner, number) do update set kind = excluded.kind returning id`;
-  await tx`insert into statements (owner, account_id, file_id, period_start, period_end, opening, closing, reconciled)
-           values (${owner}, ${acct!.id}, ${fileId}, ${r.periodStart ?? null}, ${r.periodEnd ?? null}, ${r.opening}, ${r.closing}, ${r.reconciled})`;
+  const [acct] = await tx
+    .insert(accounts)
+    .values({ owner, kind: r.kind, number: account })
+    .onConflictDoUpdate({ target: [accounts.owner, accounts.number], set: { kind: r.kind } })
+    .returning({ id: accounts.id });
+  await tx.insert(statements).values({
+    owner,
+    accountId: acct!.id,
+    fileId,
+    periodStart: r.periodStart ?? null,
+    periodEnd: r.periodEnd ?? null,
+    opening: BigInt(r.opening),
+    closing: BigInt(r.closing),
+    reconciled: r.reconciled,
+  });
   const seen = new Map<string, number>();
   for (const t of r.txns) {
     const base = [account, t.date, t.amount, t.text.toLowerCase().replace(/\s+/g, " ")].join("|");
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
-    await tx`insert into transactions (owner, account_id, file_id, booking_date, value_date, purchase_date, amount, text, details,
-               counterparty, category_hint, fx, boxes, dedupe_key)
-             values (${owner}, ${acct!.id}, ${fileId}, ${t.date}, ${t.valueDate ?? null}, ${t.purchaseDate ?? null}, ${t.amount}, ${t.text},
-               ${t.details}, ${counterparty(t.text, t.details)}, ${t.categoryHint ?? null}, ${t.foreign ? tx.json(t.foreign) : null},
-               ${tx.json(t.boxes as never)}, ${base + "|" + n})
-             on conflict (owner, dedupe_key) do nothing`;
+    await tx
+      .insert(transactions)
+      .values({
+        owner,
+        accountId: acct!.id,
+        fileId,
+        bookingDate: t.date,
+        valueDate: t.valueDate ?? null,
+        purchaseDate: t.purchaseDate ?? null,
+        amount: BigInt(t.amount),
+        text: t.text,
+        details: t.details,
+        counterparty: counterparty(t.text, t.details),
+        categoryHint: t.categoryHint ?? null,
+        fx: t.foreign ?? null,
+        boxes: t.boxes,
+        dedupeKey: base + "|" + n,
+      })
+      .onConflictDoNothing({ target: [transactions.owner, transactions.dedupeKey] });
   }
 }
