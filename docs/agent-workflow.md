@@ -68,7 +68,7 @@ Never put real data, names or credentials in an issue. They are public.
 - One worktree and one branch per agent. Agents never share a working tree.
 - Hand out disjoint files. Anything shared is touched by one agent only: the
   migration number sequence, `bun.lock`, `parsers/index.ts`.
-- The orchestrator reserves migration numbers and per branch up front,
+- The orchestrator reserves migration numbers per branch up front,
   or merges branches one at a time and rebases the rest.
 - Do not run `bun install` in a worktree unless dependencies changed, since it rewrites `bun.lock`.
 
