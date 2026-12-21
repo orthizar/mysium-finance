@@ -3,19 +3,39 @@
 Thanks for helping. The most valuable contribution is **a parser for another bank**, and
 it is also the one that needs the most care.
 
-## Adding a bank
+## Adding a parser
+
+A parser is a directory `packages/core/src/parsers/<institution>/<doc>/`
+([RFC 0005](docs/rfcs/0005-parser-contract-and-synthetic-documents.md)):
+
+| File | Content |
+|---|---|
+| `index.ts` | exports `parser: Parser` (`contract.ts`): `id` = `<institution>.<doc>`, `kind`, `detect`, `parse` |
+| `README.md` | what the document is, which printed totals are checked, every tolerance |
+| `fixtures/<case>.words.json` | `{ "synthetic": true, "generator": "hand", "parser": "<id>", "name": "<file name>", "pages", "words" }` |
+| `fixtures/<case>.expected.json` | the result, amounts in Rappen |
 
 1. Run `bun scripts/dump.ts statement.pdf` in `packages/core` to see the layout as positioned
    words.
-2. Write `packages/core/src/parsers/<bank>.ts` returning a `ParsedStatement`, with checks
-   derived from the document's own totals (opening + bookings = closing, section totals).
-3. Register it in `parsers/index.ts`. `PARSER_VERSION` is derived from the sources; do not edit it.
-4. Run `bun scripts/check.ts <dir>` over as many real statements as you have. All must
+2. Write `index.ts`. Checks come from the document's own totals (opening + bookings = closing,
+   section totals) and use `total()`; other checks use `check()`. The host (`host.ts`), not your
+   parser, decides whether it reconciles: all checks pass, and anything that carries bookings,
+   trades or holdings has at least one `total`. A tolerance is only the issuer's documented
+   rounding: set `tolerance: { rappen, reason }` and repeat the reason in the README.
+3. Import it in `parsers/registry.ts`. The parser version is derived from your module, what it
+   imports and the host rules; do not edit it.
+4. Add at least one reconciling fixture and one that must not reconcile (`<case>.broken`).
+   `parsers/fixtures.test.ts` picks them up. Write them by hand with invented values
+   (`MUSTER ANNA`, `Pizzeria Roma`, IBAN `CH93 0076 2011 6238 5295 7`); never copy from a real
+   document. **Submitting a fixture dedicates it to the public domain under
+   [CC0-1.0](https://creativecommons.org/publicdomain/zero/1.0/)**; the code stays AGPL-3.0-only.
+5. Run `bun scripts/check.ts <dir>` over as many real statements as you have, locally. All must
    reconcile. Report the counts in your PR (for example, "47/47 statements reconcile").
-5. Add unit tests with **synthetic** data only.
+
+camt.053 and CSV are not plug-ins yet: they live directly in `parsers/`.
 
 **Never attach real statements** to issues or PRs, and never commit them. If a layout needs
-discussing, share an anonymised `dump.ts` excerpt.
+discussing, share a `dump.ts` excerpt with every name, number and amount replaced by hand.
 
 ## Everything else
 

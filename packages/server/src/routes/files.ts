@@ -1,4 +1,4 @@
-import { bigintsToStrings, jobs, orm, PARSER_VERSION, schema } from "@finance/core";
+import { bigintsToStrings, jobs, orm, schema, versionOf } from "@finance/core";
 import { Hono } from "hono";
 import { ingest } from "../ingest";
 import { rawHeaders } from "../raw";
@@ -82,7 +82,7 @@ export function fileRoutes() {
       .where(and(eq(transactions.fileId, file.id), visible(transactions, ctx)))
       .orderBy(asc(transactions.bookingDate), asc(transactions.id));
     const transactionsOut = txns.map((t) => ({ ...t, booking_date: asDate(t.booking_date), value_date: asDate(t.value_date) }));
-    return c.json({ file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), parserVersion: PARSER_VERSION });
+    return c.json({ file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), parserVersion: versionOf(p?.parser) });
   });
 
   app.get("/files/:id/raw", async (c) => {

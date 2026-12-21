@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { PdfText, Word } from "../pdf";
-import { depotNumber, parseDep } from "./dep";
+import type { PdfText, Word } from "../../../pdf";
+import { depotNumber, parseDep } from ".";
 
 // One synthetic line per entry: tokens are laid out left to right, 6 pt apart.
 function doc(lines: string[][]): PdfText {

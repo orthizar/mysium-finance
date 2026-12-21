@@ -1,5 +1,6 @@
-import { wordLines, type PdfText } from "../pdf";
-import { box, check, isoDate, rappen, sum, text, type ParsedStatement, type ParsedTxn } from "./common";
+import { wordLines, type PdfText } from "../../../pdf";
+import { box, check, isoDate, rappen, sum, text, total, type Check, type ParsedStatement, type ParsedTxn } from "../../common";
+import { detector, type Parser } from "../../contract";
 
 /**
  * A booking line: booking date, an optional purchase date, then the text. Returns the same three
@@ -48,6 +49,8 @@ export function foreignTail(s: string): { index: number; currency: string; amoun
   if (!/^[A-Z]{3}$/.test(currency) || !/^[\d'.]+\.\d{2}$/.test(amount)) return undefined;
   return { index: k - 1, currency, amount };
 }
+
+const ROUNDING = "card bill balance rounded to 5 Rappen";
 
 /**
  * PostFinance Visa bill (`KK_Abrechnung_*`). Amounts: credits carry a minus,
@@ -138,12 +141,13 @@ export function parseKk(pdf: PdfText): ParsedStatement {
   const payments = txns.filter((t) => paymentSet.has(t));
   const charges = txns.filter((t) => !payments.includes(t));
   const s = prepaid ? 1 : -1;
-  const checks = [
+  const checks: Check[] = [
     check("summary found", 1, summary ? 1 : 0),
     // The new balance is rounded to 5 Rappen (Swiss cash rounding): 329.69 prints as 329.70.
-    check("previous + payments + transactions = new (5 Rp. rounding)", next ?? 0, round5((last ?? 0) + (pay ?? 0) + (tx ?? 0))),
-    check("payments = Total Zahlungen", s * (totalPayments ?? pay ?? 0), sum(payments.map((t) => t.amount))),
-    check("transactions = Total Transaktionen", s * (tx ?? 0), sum(charges.map((t) => t.amount))),
+    // The sum is rounded before comparing, so no difference is accepted on top.
+    { ...total("previous + payments + transactions = new (5 Rp. rounding)", next ?? 0, round5((last ?? 0) + (pay ?? 0) + (tx ?? 0))), tolerance: { rappen: 0, reason: ROUNDING } },
+    total("payments = Total Zahlungen", s * (totalPayments ?? pay ?? 0), sum(payments.map((t) => t.amount))),
+    total("transactions = Total Transaktionen", s * (tx ?? 0), sum(charges.map((t) => t.amount))),
   ];
   // A credit card balance is debt (stored negative); a prepaid balance is money held.
   return {
@@ -159,5 +163,17 @@ export function parseKk(pdf: PdfText): ParsedStatement {
   };
 }
 
-
 const round5 = (r: number) => Math.round(r / 5) * 5;
+
+export const parser: Parser = {
+  id: "postfinance.kk",
+  kind: "kk",
+  institution: "PostFinance",
+  country: "CH",
+  docType: "card",
+  detect: detector(
+    (name) => name.startsWith("KK_Abrechnung"),
+    (page1) => page1.some((l) => /^(Rechnungs|Übersichts)periode/.test(l)),
+  ),
+  parse: (doc) => parseKk(doc.pdf!),
+};

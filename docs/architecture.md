@@ -13,8 +13,9 @@
    is marked *Needs review* and creates no bookings.
 4. **`categorise` job**: labels every booking a person has not labelled, in layers (below).
 5. Re-parsing a file replaces its statement and bookings in one transaction, so it is
-   idempotent. `PARSER_VERSION` is a hash of the parser sources, so any parser change makes older
-   parses show as outdated without a manual bump.
+   idempotent. Each parser's version is a hash of its module, the code it imports and the host's
+   reconciliation rules, so a change makes the parses it affects show as outdated without a manual
+   bump. Parsers are plug-ins ([RFC 0005](rfcs/0005-parser-contract-and-synthetic-documents.md)).
 
 Documents that only confirm money already shown on a statement (single-booking
 confirmations, fund trade confirmations, interest closings) are kept as **evidence** and

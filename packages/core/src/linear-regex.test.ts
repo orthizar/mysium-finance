@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { counterparty, stripCountry } from "./counterparty";
-import { bookingLine, foreignTail } from "./parsers/kk";
-import { isStatementHeader } from "./parsers/rep";
+import { bookingLine, foreignTail } from "./parsers/postfinance/kk";
+import { isStatementHeader } from "./parsers/postfinance/rep";
 import { ruleLabel } from "./categorise";
 
 /** The regexes these functions replaced, kept here as the reference for equivalence. */

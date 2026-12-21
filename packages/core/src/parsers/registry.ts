@@ -1,0 +1,34 @@
+/**
+ * Every parser, imported explicitly (no filesystem scanning: works in a bundle and keeps the list
+ * reviewable). Order matters only for a file name two parsers both claim: the first wins.
+ */
+import { parser as lohnausweis } from "./ch/lohnausweis";
+import type { DocInput, Parser } from "./contract";
+import { parser as cre } from "./postfinance/cre";
+import { parser as dep } from "./postfinance/dep";
+import { parser as kk } from "./postfinance/kk";
+import { parser as kkInterest } from "./postfinance/kk_interest";
+import { parser as rep } from "./postfinance/rep";
+import { parser as tax } from "./postfinance/tax";
+
+const list: Parser[] = [];
+export const registry: readonly Parser[] = list;
+
+export function register(p: Parser): void {
+  if (list.some((o) => o.id === p.id || o.kind === p.kind)) throw new Error(`parser ${p.id}: id or kind already registered`);
+  list.push(p);
+}
+
+for (const p of [rep, kk, kkInterest, dep, tax, cre, lohnausweis]) register(p);
+
+export const byKind = (kind: string): Parser | undefined => list.find((p) => p.kind === kind);
+
+/** The most confident parser for a document. */
+export function detect(doc: DocInput): { parser: Parser; confidence: number; reason: string } | undefined {
+  let best: { parser: Parser; confidence: number; reason: string } | undefined;
+  for (const parser of list) {
+    const d = parser.detect(doc);
+    if (d && d.confidence > (best?.confidence ?? 0)) best = { parser, ...d };
+  }
+  return best;
+}

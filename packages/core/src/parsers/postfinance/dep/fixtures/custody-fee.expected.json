@@ -1,0 +1,41 @@
+{
+  "kind": "evidence",
+  "doc": "dep_fee",
+  "fields": {},
+  "trades": [
+    {
+      "kind": "fee",
+      "date": "2026-03-31",
+      "gross": 468,
+      "commission": 0,
+      "tax": 0,
+      "total": -468
+    }
+  ],
+  "holdings": [],
+  "boxes": [],
+  "date": "2026-03-31",
+  "checks": [
+    {
+      "name": "months + MWST = Depotgebühren inkl. MWST (±½ Rp. per line)",
+      "expected": 468,
+      "actual": 469,
+      "ok": true,
+      "kind": "total",
+      "tolerance": {
+        "rappen": 2,
+        "reason": "custody fee lines rounded one by one, up to half a Rappen each"
+      }
+    },
+    {
+      "name": "Total = Depotgebühren inkl. MWST",
+      "expected": 468,
+      "actual": 468,
+      "ok": true,
+      "kind": "total"
+    }
+  ],
+  "reconciled": true,
+  "txns": [],
+  "account": "123.456.789"
+}

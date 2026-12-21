@@ -1,5 +1,6 @@
-import { wordLines, type PdfText, type Word } from "../pdf";
-import { box, check, evidence, isoDate, rappen, sum, text, type ParsedEvidence } from "./common";
+import { wordLines, type PdfText, type Word } from "../../../pdf";
+import { box, check, evidence, isoDate, rappen, sum, text, total, type ParsedEvidence } from "../../common";
+import { detector, type Parser } from "../../contract";
 
 /**
  * Swiss salary certificate (Lohnausweis, form 11). It summarises a year of
@@ -107,8 +108,8 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
       check(`certificate ${i + 2} repeats gross (8)`, v("8"), c.z["8"]!.v),
       check(`certificate ${i + 2} repeats net (11)`, v("11"), c.z["11"]!.v),
     ]),
-    check("Ziffer 1–7 = gross (8)", v("8"), gross),
-    check("gross − deductions (9, 10) = net (11)", v("11"), v("8") - deductions),
+    total("Ziffer 1–7 = gross (8)", v("8"), gross),
+    total("gross − deductions (9, 10) = net (11)", v("11"), v("8") - deductions),
     ...headingChecks,
   ];
 
@@ -152,3 +153,17 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
     boxes: ["8", "11"].filter((k) => found(k)).map((k) => ({ label: k === "8" ? "gross" : "net", box: box(z[k]!.l) })),
   });
 }
+
+export const parser: Parser = {
+  id: "ch.lohnausweis",
+  kind: "lohnausweis",
+  institution: "Employer (form 11)",
+  country: "CH",
+  docType: "salary",
+  detect: detector(
+    // Guides and other "Lohn…" files are not certificates.
+    (name) => /lohnausweis/i.test(name) && !/wegleitung|merkblatt|anleitung/i.test(name),
+    (page1) => !page1.some((l) => /Wegleitung|Merkblatt|Anleitung/i.test(l)) && page1.some((l) => /Lohnausweis|Certificat de salaire/.test(l)),
+  ),
+  parse: (doc) => parseLohnausweis(doc.pdf!),
+};
