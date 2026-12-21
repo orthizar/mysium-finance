@@ -1,6 +1,6 @@
 import type { Extracted, ParsedDoc, ParsedTrade, Sql } from "@finance/core";
 import { expect, test } from "bun:test";
-import { addFile, integration, routes } from "./int-support";
+import { addFile, hid, integration, routes } from "./int-support";
 import { parseFile } from "./parse-job";
 
 // Synthetic data only.
@@ -32,7 +32,7 @@ integration("fee ledger and spending views", (db) => {
     ]);
     expect(typeof res.json.fees[0].amount).toBe("string");
     // Evidence only: no booking, no statement.
-    expect((await sql`select count(*)::int as n from transactions where owner = ${owner}`)[0]!.n).toBe(0);
+    expect((await sql`select count(*)::int as n from transactions where household_id = ${hid(sql, owner)}`)[0]!.n).toBe(0);
   });
 
   test("a document that does not reconcile writes no fees, and a re-parse that stops reconciling removes them", async () => {
@@ -62,13 +62,13 @@ integration("fee ledger and spending views", (db) => {
     const owner = "fees-legacy";
     const id = await addFile(sql, owner, "dep.pdf", "dep", "application/pdf", "fees-legacy");
     await parseFile(sql, id, extract, parseWith(evidence([buy("2025-03-14", 150)], { account: undefined })));
-    expect((await sql`select account from fees where owner = ${owner}`)[0]).toEqual({ account: null });
+    expect((await sql`select account from fees where household_id = ${hid(sql, owner)}`)[0]).toEqual({ account: null });
     await parseFile(sql, id, extract, parseWith(evidence([buy("2025-03-14", 150)])));
     // Same document, now with its depot: still one fee. A second file of it with the depot is also one.
     const other = await addFile(sql, owner, "dep-copy.pdf", "dep", "application/pdf", "fees-legacy-2");
     await parseFile(sql, other, extract, parseWith(evidence([buy("2025-03-14", 150)])));
     expect((await call(owner, "GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "150", n: 1 }]);
-    expect((await sql`select account from fees where owner = ${owner}`)[0]).toEqual({ account: "DEPOT 1" });
+    expect((await sql`select account from fees where household_id = ${hid(sql, owner)}`)[0]).toEqual({ account: "DEPOT 1" });
   });
 
   test("two depots with the identical trade on one day stay apart", async () => {
@@ -96,11 +96,11 @@ integration("fee ledger and spending views", (db) => {
 /** An account with one file, ready for direct booking inserts. */
 async function ledger(sql: Sql, owner: string) {
   const file = await addFile(sql, owner, "konto.pdf", "rep", "application/pdf", `ledger-${owner}`);
-  const [acct] = await sql`insert into accounts (owner, kind, number) values (${owner}, 'account', ${"CH00" + owner}) returning id`;
+  const [acct] = await sql`insert into accounts (household_id, kind, number) values (${hid(sql, owner)}, 'account', ${"CH00" + owner}) returning id`;
   let n = 0;
   return async (date: string, amount: number, category: string, text = "Pizzeria Roma") => {
-    const [t] = await sql`insert into transactions (owner, account_id, file_id, booking_date, amount, text, category_id, dedupe_key)
-                          values (${owner}, ${acct!.id}, ${file}, ${date}, ${amount}, ${text}, ${category}, ${`k${n++}`}) returning id`;
+    const [t] = await sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, category_id, dedupe_key)
+                          values (${hid(sql, owner)}, ${acct!.id}, ${file}, ${date}, ${amount}, ${text}, ${category}, ${`k${n++}`}) returning id`;
     return t!.id as string;
   };
 }

@@ -281,7 +281,6 @@ exports[`static and read routes 1`] = `
         "fx": null,
         "id": "<id2>",
         "merchant": null,
-        "owner": "char-a",
         "purchase_date": null,
         "text": "Kiosk Nord",
         "value_date": null,
@@ -325,7 +324,6 @@ exports[`static and read routes 1`] = `
         "fx": null,
         "id": "<id6>",
         "merchant": "pizzeria roma",
-        "owner": "char-a",
         "purchase_date": null,
         "text": "Pizzeria Roma",
         "value_date": null,
@@ -355,7 +353,6 @@ exports[`static and read routes 1`] = `
         "fx": null,
         "id": "<id9>",
         "merchant": null,
-        "owner": "char-a",
         "purchase_date": null,
         "text": "MUSTER ANNA",
         "value_date": null,
@@ -485,7 +482,6 @@ exports[`writes: category, rules, budgets, goals, reimbursements, recategorise 1
       "fx": null,
       "id": "<id3>",
       "merchant": "pizzeria roma",
-      "owner": "char-b",
       "purchase_date": null,
       "text": "Pizzeria Roma",
       "value_date": null,
@@ -540,23 +536,20 @@ exports[`writes: category, rules, budgets, goals, reimbursements, recategorise 1
   },
   "jobs": [
     {
-      "payload": {
-        "owner": "char-b",
-      },
+      "for_household": true,
+      "payload": {},
       "requires": "cpu",
       "status": "queued",
     },
     {
-      "payload": {
-        "owner": "char-b",
-      },
+      "for_household": true,
+      "payload": {},
       "requires": "cpu",
       "status": "queued",
     },
     {
-      "payload": {
-        "owner": "char-b",
-      },
+      "for_household": true,
+      "payload": {},
       "requires": "cpu",
       "status": "queued",
     },
@@ -642,7 +635,7 @@ exports[`writes: category, rules, budgets, goals, reimbursements, recategorise 1
 }
 `;
 
-exports[`categoriseOwner: labels, user labels kept, evaluation stored, owner scoped 1`] = `
+exports[`categoriseHousehold: labels, user labels kept, evaluation stored, household scoped 1`] = `
 {
   "again": {
     "applied": 0,

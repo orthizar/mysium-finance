@@ -1,0 +1,74 @@
+import { alias, orm, schema, type Db } from "@finance/core";
+import type { Context } from "hono";
+import type { Env } from "./identity";
+
+const { and, eq, isNull, or } = orm;
+
+/** A column of any table (the operators accept it; drizzle-orm itself is a dependency of core only). */
+type AnyPgColumn = Parameters<typeof eq>[0];
+
+/**
+ * Who is asking, as the auth middleware resolved it. Both are required: a request without a
+ * household and a user never reaches a handler (401), so no query can run unscoped by accident.
+ */
+export interface Ctx {
+  householdId: string;
+  userId: string;
+}
+
+/** The context of a request handler. */
+export const ctxOf = (c: Context<Env>): Ctx => ({ householdId: c.get("householdId"), userId: c.get("userId") });
+
+/** A table that belongs to one household. */
+type InHousehold = { householdId: AnyPgColumn };
+/** ...and whose rows can be private to one member (null = shared with the household). */
+type Private = InHousehold & { privateTo: AnyPgColumn };
+
+/**
+ * THE visibility condition, built in one place (RFC 0001):
+ *   tables with `private_to`:  household_id = ctx.householdId and (private_to is null or private_to = ctx.userId)
+ *   other tables:              household_id = ctx.householdId
+ * Every query of a request handler puts this (or `householdOf`) in its where clause, for every
+ * table it reads, joins or writes, aliases included.
+ */
+export function visible(t: Private, ctx: Ctx): ReturnType<typeof and>;
+export function visible(t: InHousehold, ctx: Ctx): ReturnType<typeof and>;
+export function visible(t: InHousehold & { privateTo?: AnyPgColumn }, ctx: Ctx) {
+  return visibleTo(t, ctx.householdId, ctx.userId);
+}
+
+/**
+ * The same condition for a viewer who may be nobody: `viewer` null sees shared rows only. The worker
+ * parses a file as the person the file is private to (or as nobody when it is shared).
+ */
+export function visibleTo(t: InHousehold & { privateTo?: AnyPgColumn }, householdId: string, viewer: string | null) {
+  const mine = eq(t.householdId, householdId);
+  if (!t.privateTo) return mine;
+  return and(mine, viewer === null ? isNull(t.privateTo) : or(isNull(t.privateTo), eq(t.privateTo, viewer)));
+}
+
+/**
+ * Income bookings whose payback link the caller may count: the link, its expense and its income are
+ * all visible. A link to somebody's private expense is ignored, so the shared income stays income.
+ */
+export function visibleIncomeIds(d: Db, ctx: Ctx) {
+  const e = alias(schema.transactions, "le");
+  const i = alias(schema.transactions, "li");
+  const r = schema.reimbursements;
+  return d
+    .select({ id: r.incomeId })
+    .from(r)
+    .innerJoin(e, eq(e.id, r.expenseId))
+    .innerJoin(i, eq(i.id, r.incomeId))
+    .where(and(visible(r, ctx), visible(e, ctx), visible(i, ctx)));
+}
+
+/**
+ * Household-wide, private rows included: for the worker only, which acts for the household and
+ * for no person (categorising a household trains on all of its bookings, and parsing must see
+ * every file). Never used by a request handler.
+ */
+export const householdOf = (t: InHousehold, householdId: string) => eq(t.householdId, householdId);
+
+/** The preset categories (household null) and the household's own. */
+export const categoriesOf = (householdId: string) => or(isNull(schema.categories.householdId), eq(schema.categories.householdId, householdId));

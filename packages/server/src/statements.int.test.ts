@@ -1,6 +1,6 @@
 import type { CsvMapping, Extracted, ParsedDoc } from "@finance/core";
 import { expect, test } from "bun:test";
-import { addFile, integration, routes } from "./int-support";
+import { addFile, hid, integration, routes } from "./int-support";
 import { parseFile } from "./parse-job";
 
 // Synthetic data only: MUSTER ANNA, Pizzeria Roma, example IBANs.
@@ -72,9 +72,9 @@ const pdfParse = (stmt: ParsedDoc) => () => stmt;
 const counts = async (sql: any, owner: string) => {
   const one = async (q: Promise<any[]>) => (await q)[0]!.n as number;
   return {
-    accounts: await one(sql`select count(*)::int as n from accounts where owner = ${owner}`),
-    statements: await one(sql`select count(*)::int as n from statements where owner = ${owner}`),
-    transactions: await one(sql`select count(*)::int as n from transactions where owner = ${owner}`),
+    accounts: await one(sql`select count(*)::int as n from accounts where household_id = ${hid(sql, owner)}`),
+    statements: await one(sql`select count(*)::int as n from statements where household_id = ${hid(sql, owner)}`),
+    transactions: await one(sql`select count(*)::int as n from transactions where household_id = ${hid(sql, owner)}`),
   };
 };
 const parseOf = async (sql: any, fileId: string) => (await sql`select status, checks, parser from parses where file_id = ${fileId} and current`)[0]!;
@@ -88,16 +88,16 @@ integration("statements", (db) => {
     const id = await addFile(sql, owner, "konto-2025-01.pdf", "rep", "application/pdf", "pdf-once");
     await parseFile(sql, id, extract, pdfParse(pdfStatement()));
     expect(await counts(sql, owner)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
-    const [acct] = await sql`select number from accounts where owner = ${owner}`;
+    const [acct] = await sql`select number from accounts where household_id = ${hid(sql, owner)}`;
     expect(acct!.number).toBe(IBAN);
-    const before = (await sql`select id from transactions where owner = ${owner}`).map((r) => r.id);
+    const before = (await sql`select id from transactions where household_id = ${hid(sql, owner)}`).map((r) => r.id);
     await parseFile(sql, id, extract, pdfParse(pdfStatement()));
     await parseFile(sql, id, extract, pdfParse(pdfStatement()));
     expect(await counts(sql, owner)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
     // Replaced, not kept: the rows are new, and exactly one parse is current.
-    expect((await sql`select id from transactions where owner = ${owner}`).map((r) => r.id).some((i) => before.includes(i))).toBe(false);
+    expect((await sql`select id from transactions where household_id = ${hid(sql, owner)}`).map((r) => r.id).some((i) => before.includes(i))).toBe(false);
     expect([...(await sql`select status from parses where file_id = ${id} and current`)]).toEqual([{ status: "ok" }]);
-    expect([...(await sql`select amount::text as amount from transactions where owner = ${owner} order by booking_date`)]).toEqual([{ amount: "200000" }, { amount: "-4275" }, { amount: "-215200" }]);
+    expect([...(await sql`select amount::text as amount from transactions where household_id = ${hid(sql, owner)} order by booking_date`)]).toEqual([{ amount: "200000" }, { amount: "-4275" }, { amount: "-215200" }]);
   });
 
   test("a PDF statement that does not reconcile creates no account, statement or booking (#57)", async () => {
@@ -269,7 +269,7 @@ integration("statements", (db) => {
     expect(await counts(sql, a)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
     expect(await counts(sql, b)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
     // The identical document of owner b was not treated as a duplicate or as covering a's period.
-    expect((await sql`select count(distinct file_id)::int as n from transactions where owner in (${a}, ${b})`)[0]!.n).toBe(2);
+    expect((await sql`select count(distinct file_id)::int as n from transactions where household_id in (${hid(sql, a)}, ${hid(sql, b)})`)[0]!.n).toBe(2);
     expect((await call(a, "GET", "/csv-mappings")).json.mappings.map((m: CsvMapping) => m.name)).toEqual(["Bank of scope-a"]);
   });
 });

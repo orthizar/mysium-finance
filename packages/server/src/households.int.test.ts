@@ -1,50 +1,21 @@
 import { migrate, type Sql } from "@finance/core";
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { freshDb, integration } from "./int-support";
+import { freshDb, integration, migrateBefore, seedOwner as seed } from "./int-support";
 
 /** A top-level database test: skipped without DATABASE_URL, a failure under REQUIRE_DATABASE (the suite itself creates its own databases). */
 const dbTest = (name: string, fn: () => Promise<void>) => integration(name, () => void test(name, fn, 30_000));
 
-// Migration 007 (RFC 0001 stage 1) on an empty database and on one that already holds two owners' data.
+// Migration 007 (RFC 0001 stage 1, applied without 008) on an empty database and on one that already holds two owners' data.
 // Synthetic data only.
 const DIR = new URL("../../core/src/db/migrations/", import.meta.url);
 const files = readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort();
 const HOUSEHOLD_TABLES = ["files", "accounts", "statements", "transactions", "trades", "holdings", "rules", "budgets", "goals", "reimbursements", "settings", "ingest_tokens", "parses", "fees", "jobs"];
 
-/** Apply the migrations before 007 exactly as the runner would, so data can exist when 007 arrives. */
-async function migrateBefore007(sql: Sql) {
-  for (const f of files.filter((f) => f < "007")) {
-    await sql.unsafe(readFileSync(new URL(f, DIR), "utf8"));
-    await sql`insert into schema_migrations (name) values (${f})`;
-  }
-}
-
-async function seed(sql: Sql, owner: string, n: number) {
-  const [file] = await sql`insert into files (owner, sha256, name, mime, size, kind) values (${owner}, ${"sha" + n}, 'a.pdf', 'application/pdf', 1, 'statement') returning id`;
-  await sql`insert into parses (file_id, parser, parser_version, status) values (${file!.id}, 'p', 'v', 'ok')`;
-  const [acct] = await sql`insert into accounts (owner, kind, number) values (${owner}, 'account', ${"CH" + n}) returning id`;
-  await sql`insert into statements (owner, account_id, file_id, opening, closing, reconciled) values (${owner}, ${acct!.id}, ${file!.id}, 0, 100, true)`;
-  const [e] = await sql`insert into transactions (owner, account_id, file_id, booking_date, amount, text, dedupe_key) values (${owner}, ${acct!.id}, ${file!.id}, '2025-01-01', -100, 'Pizzeria Roma', 'k1') returning id`;
-  const [i] = await sql`insert into transactions (owner, account_id, file_id, booking_date, amount, text, dedupe_key) values (${owner}, ${acct!.id}, ${file!.id}, '2025-01-02', 100, 'Rueckzahlung', 'k2') returning id`;
-  await sql`insert into reimbursements (owner, expense_id, income_id) values (${owner}, ${e!.id}, ${i!.id})`;
-  await sql`insert into trades (owner, file_id, kind, trade_date, gross, total, dedupe_key) values (${owner}, ${file!.id}, 'buy', '2025-01-03', 1, 1, 't1')`;
-  await sql`insert into holdings (owner, file_id, as_of, isin, name, currency, units, price, value) values (${owner}, ${file!.id}, '2025-01-31', 'CH0000000001', 'Muster Fonds', 'CHF', 1, 1, 1)`;
-  await sql`insert into fees (owner, file_id, kind, fee_date, amount, dedupe_key) values (${owner}, ${file!.id}, 'custody', '2025-01-31', 5, 'f1')`;
-  await sql`insert into categories (id, owner, name, kind) values (${"c" + n}, '*', 'Cat', 'expense') on conflict do nothing`;
-  await sql`insert into rules (owner, field, pattern, category_id) values (${owner}, 'merchant', 'roma', ${"c" + n})`;
-  await sql`insert into budgets (owner, category_id, monthly_limit) values (${owner}, ${"c" + n}, 500)`;
-  await sql`insert into goals (owner, name, target) values (${owner}, 'Ferien', 1000)`;
-  await sql`insert into settings (owner, key, value) values (${owner}, 'own_names', '[]')`;
-  await sql`insert into ingest_tokens (owner, name, token_hash) values (${owner}, 'iPhone', ${"hash" + n})`;
-  await sql`insert into jobs (kind, payload) values ('parse', ${sql.json({ fileId: file!.id })})`;
-  await sql`insert into jobs (kind, payload) values ('categorise', ${sql.json({ owner })})`;
-}
-
 dbTest("007 on an empty database creates the tables and no users", async () => {
   const fresh = await freshDb({ migrate: false });
   try {
-    await migrate(fresh.sql);
+    await migrateBefore(fresh.sql, "008");
     const [c] = await fresh.sql`select (select count(*) from users)::int as u, (select count(*) from households)::int as h, (select count(*) from memberships)::int as m`;
     expect(c).toEqual({ u: 0, h: 0, m: 0 });
     for (const t of HOUSEHOLD_TABLES) {
@@ -64,10 +35,10 @@ dbTest("007 backfills two owners: users, households, memberships and every row t
   const fresh = await freshDb({ migrate: false });
   const { sql } = fresh;
   try {
-    await migrateBefore007(sql);
+    await migrateBefore(sql, "007");
     await seed(sql, "anna", 1);
     await seed(sql, "ben", 2);
-    await migrate(sql);
+    await migrateBefore(sql, "008");
 
     const users = await sql`select username, oidc_issuer, oidc_subject from users order by username`;
     expect(users.map((u) => ({ ...u }))).toEqual([
@@ -99,8 +70,6 @@ dbTest("007 backfills two owners: users, households, memberships and every row t
     const snap = async () => JSON.stringify(await Promise.all(["users", "households", "memberships", ...HOUSEHOLD_TABLES].map((t) => sql.unsafe(`select * from ${t} order by 1, 2`))));
     const before = await snap();
     await sql.unsafe(readFileSync(new URL("007_households.sql", DIR), "utf8"));
-    expect(await snap()).toBe(before);
-    await migrate(sql);
     expect(await snap()).toBe(before);
   } finally {
     await fresh.drop();

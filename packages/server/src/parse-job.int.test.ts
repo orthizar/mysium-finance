@@ -1,7 +1,7 @@
 import type { CsvMapping, Extracted, ParsedDoc } from "@finance/core";
 import { expect, test } from "bun:test";
 import { loadMappings, matchOnUpload } from "./csv-job";
-import { addFile, integration, routes } from "./int-support";
+import { addFile, asOwner, hid, integration, routes } from "./int-support";
 import { OCR_NOT_BOOKED, parseFile } from "./parse-job";
 import { put } from "./store";
 
@@ -56,12 +56,12 @@ const evidence = (over: Record<string, unknown> = {}) =>
 const one = async (q: Promise<any[]>) => (await q)[0]!;
 const n = async (q: Promise<any[]>) => (await one(q)).n as number;
 const rowCounts = async (sql: any, owner: string) => ({
-  accounts: await n(sql`select count(*)::int as n from accounts where owner = ${owner}`),
-  statements: await n(sql`select count(*)::int as n from statements where owner = ${owner}`),
-  transactions: await n(sql`select count(*)::int as n from transactions where owner = ${owner}`),
-  trades: await n(sql`select count(*)::int as n from trades where owner = ${owner}`),
-  fees: await n(sql`select count(*)::int as n from fees where owner = ${owner}`),
-  holdings: await n(sql`select count(*)::int as n from holdings where owner = ${owner}`),
+  accounts: await n(sql`select count(*)::int as n from accounts where household_id = ${hid(sql, owner)}`),
+  statements: await n(sql`select count(*)::int as n from statements where household_id = ${hid(sql, owner)}`),
+  transactions: await n(sql`select count(*)::int as n from transactions where household_id = ${hid(sql, owner)}`),
+  trades: await n(sql`select count(*)::int as n from trades where household_id = ${hid(sql, owner)}`),
+  fees: await n(sql`select count(*)::int as n from fees where household_id = ${hid(sql, owner)}`),
+  holdings: await n(sql`select count(*)::int as n from holdings where household_id = ${hid(sql, owner)}`),
 });
 const NOTHING = { accounts: 0, statements: 0, transactions: 0, trades: 0, fees: 0, holdings: 0 };
 const currentParse = async (sql: any, fileId: string) => one(sql`select parser, parser_version, status, checks, pages, summary, error from parses where file_id = ${fileId} and current`);
@@ -138,12 +138,12 @@ integration("parse job", (db) => {
     });
     const id = await addFile(sql, owner, "konto.pdf", "rep", "application/pdf", "p-columns");
     await parseFile(sql, id, extract, parseWith(doc));
-    const acct = await one(sql`select kind, number, name from accounts where owner = ${owner}`);
+    const acct = await one(sql`select kind, number, name from accounts where household_id = ${hid(sql, owner)}`);
     expect(acct).toEqual({ kind: "account", number: IBAN, name: null });
-    const st = await one(sql`select period_start::text as s, period_end::text as e, opening::text as o, closing::text as c, reconciled, file_id from statements where owner = ${owner}`);
+    const st = await one(sql`select period_start::text as s, period_end::text as e, opening::text as o, closing::text as c, reconciled, file_id from statements where household_id = ${hid(sql, owner)}`);
     expect(st).toEqual({ s: "2025-01-01", e: "2025-01-31", o: "100000", c: "80525", reconciled: true, file_id: id });
     const rows = await sql`select booking_date::text as bd, value_date::text as vd, purchase_date::text as pd, amount::text as amount, currency, text, details, counterparty, category_hint, fx, boxes, dedupe_key, category_id, file_id
-                           from transactions where owner = ${owner} order by dedupe_key`;
+                           from transactions where household_id = ${hid(sql, owner)} order by dedupe_key`;
     expect(rows.map((r) => r.dedupe_key)).toEqual([
       `${IBAN}|2025-01-05|-4275|zahlung pizzeria roma|1`,
       `${IBAN}|2025-01-05|-500|kaffee|1`,
@@ -157,7 +157,7 @@ integration("parse job", (db) => {
     const plain = rows.find((r) => r.amount === "-500")!;
     expect(plain).toMatchObject({ vd: null, pd: null, details: [], category_hint: null, fx: null, boxes: [] });
     // Absent means SQL NULL, not a JSON null.
-    expect((await one(sql`select count(*)::int as n from transactions where owner = ${owner} and fx is null`)).n).toBe(2);
+    expect((await one(sql`select count(*)::int as n from transactions where household_id = ${hid(sql, owner)} and fx is null`)).n).toBe(2);
     const p = await currentParse(sql, id);
     expect(p).toMatchObject({ parser: "rep", status: "ok", error: null });
     expect(p.pages).toEqual(words.pages);
@@ -172,12 +172,12 @@ integration("parse job", (db) => {
     await parseFile(sql, id, extract, parseWith(statement({ kind: "card", account: "4111 1111 1111 1111" })));
     expect(await rowCounts(sql, owner)).toMatchObject({ accounts: 1, statements: 1, transactions: 3 });
     expect(checkNames(await currentParse(sql, id))).toEqual(["opening + entries = closing"]);
-    const [a1] = await sql`select id, kind from accounts where owner = ${owner}`;
+    const [a1] = await sql`select id, kind from accounts where household_id = ${hid(sql, owner)}`;
     expect(a1!.kind).toBe("card");
     // The same number arriving later as an account statement keeps the row and takes the new kind.
     const id2 = await addFile(sql, owner, "other.pdf", "rep", "application/pdf", "p-card-2");
     await parseFile(sql, id2, extract, parseWith(statement({ kind: "account", account: "4111111111111111", periodStart: "2025-06-01", periodEnd: "2025-06-30", txns: [] })));
-    const accts = await sql`select id, kind, number from accounts where owner = ${owner}`;
+    const accts = await sql`select id, kind, number from accounts where household_id = ${hid(sql, owner)}`;
     expect(accts).toHaveLength(1);
     expect(accts[0]).toMatchObject({ id: a1!.id, kind: "account", number: "4111111111111111" });
   });
@@ -286,11 +286,11 @@ integration("parse job", (db) => {
     await parseFile(sql, id, extract, parseWith(evidence()));
     await parseFile(sql, id, extract, parseWith(evidence()));
     expect(await rowCounts(sql, owner)).toEqual({ ...NOTHING, trades: 1, fees: 1, holdings: 1 });
-    const t = await one(sql`select kind, trade_date::text as d, isin, name, units::text as units, price::text as price, gross::text as gross, commission::text as commission, tax::text as tax, total::text as total, box, dedupe_key, file_id from trades where owner = ${owner}`);
+    const t = await one(sql`select kind, trade_date::text as d, isin, name, units::text as units, price::text as price, gross::text as gross, commission::text as commission, tax::text as tax, total::text as total, box, dedupe_key, file_id from trades where household_id = ${hid(sql, owner)}`);
     expect(t).toEqual({ kind: "buy", d: "2025-03-14", isin: "CH0000000001", name: "Muster Fonds", units: "10.500000", price: "95.250000", gross: "100000", commission: "150", tax: "20", total: "-100170", box: { page: 1, x0: 1, y0: 2, x1: 3, y1: 4 }, dedupe_key: "buy|2025-03-14|CH0000000001|10.5|-100170", file_id: id });
-    const f = await one(sql`select kind, fee_date::text as d, isin, account, amount::text as amount, dedupe_key, file_id from fees where owner = ${owner}`);
+    const f = await one(sql`select kind, fee_date::text as d, isin, account, amount::text as amount, dedupe_key, file_id from fees where household_id = ${hid(sql, owner)}`);
     expect(f).toEqual({ kind: "commission", d: "2025-03-14", isin: "CH0000000001", account: "DEPOT 1", amount: "150", dedupe_key: "buy|2025-03-14|CH0000000001|10.5|-100170|DEPOT 1|commission|0", file_id: id });
-    const h = await one(sql`select as_of::text as d, isin, name, currency, units::text as units, price::text as price, value::text as value, box, file_id from holdings where owner = ${owner}`);
+    const h = await one(sql`select as_of::text as d, isin, name, currency, units::text as units, price::text as price, value::text as value, box, file_id from holdings where household_id = ${hid(sql, owner)}`);
     expect(h).toEqual({ d: "2025-03-31", isin: "CH0000000001", name: "Muster Fonds", currency: "CHF", units: "10.500000", price: "96.500000", value: "101325", box: { page: 2, x0: 1, y0: 2, x1: 3, y1: 4 }, file_id: id });
     const p = await currentParse(sql, id);
     expect(p).toMatchObject({ status: "ok", error: null });
@@ -326,14 +326,14 @@ integration("parse job", (db) => {
     const { sql } = db();
     for (const o of ["p-legacy-a", "p-legacy-b"]) await parseFile(sql, await addFile(sql, o, "d.pdf", "dep", "application/pdf", `p-legacy-${o}`), extract, parseWith(evidence({ account: undefined })));
     await parseFile(sql, await addFile(sql, "p-legacy-a", "d2.pdf", "dep", "application/pdf", "p-legacy-a-2"), extract, parseWith(evidence()));
-    expect([...(await sql`select account from fees where owner = 'p-legacy-a'`)]).toEqual([{ account: "DEPOT 1" }]);
-    expect([...(await sql`select account from fees where owner = 'p-legacy-b'`)]).toEqual([{ account: null }]);
+    expect([...(await sql`select account from fees where household_id = ${hid(sql, 'p-legacy-a')}`)]).toEqual([{ account: "DEPOT 1" }]);
+    expect([...(await sql`select account from fees where household_id = ${hid(sql, 'p-legacy-b')}`)]).toEqual([{ account: null }]);
   });
 
   test("re-parsing one owner's file never touches another owner's rows", async () => {
     const { sql } = db();
     for (const o of ["p-sc-a", "p-sc-b"]) await parseFile(sql, await addFile(sql, o, "d.pdf", "dep", "application/pdf", "p-sc"), extract, parseWith(evidence()));
-    const a = (await one(sql`select id from files where owner = 'p-sc-a'`)).id as string;
+    const a = (await one(sql`select id from files where household_id = ${hid(sql, 'p-sc-a')}`)).id as string;
     await parseFile(sql, a, extract, parseWith(statement({ account: "CH00 SC", txns: [], periodStart: "2025-09-01", periodEnd: "2025-09-30" })));
     expect(await rowCounts(sql, "p-sc-b")).toEqual({ ...NOTHING, trades: 1, fees: 1, holdings: 1 });
     expect(await rowCounts(sql, "p-sc-a")).toMatchObject({ trades: 0, fees: 0, holdings: 0, statements: 1 });
@@ -349,7 +349,7 @@ integration("parse job", (db) => {
     let held!: () => void;
     const taken = new Promise<void>((r) => (held = r));
     const holder = sql.begin(async (tx) => {
-      await tx`select pg_advisory_xact_lock(hashtextextended(${`statement|${owner}|${IBAN}`}, 0))`;
+      await tx`select pg_advisory_xact_lock(hashtextextended(${`statement|${(await asOwner(sql, owner)).householdId}|${IBAN}`}, 0))`;
       held();
       await hold;
     });
@@ -407,8 +407,8 @@ integration("parse job", (db) => {
     expect(await currentParse(sql, id)).toMatchObject({ status: "ok", parser: "csv:Example Bank", error: null });
     // Another file's camt.053 statement now holds the same period for this account.
     const camtFile = await addFile(sql, owner, "other.xml", "camt053", "application/xml", "unused");
-    const acct = (await one(sql`select id from accounts where owner = ${owner}`)).id as string;
-    await sql`insert into statements (owner, account_id, file_id, period_start, period_end, opening, closing, reconciled) values (${owner}, ${acct}, ${camtFile}, '2025-01-01', '2025-01-31', 100000, 80525, true)`;
+    const acct = (await one(sql`select id from accounts where household_id = ${hid(sql, owner)}`)).id as string;
+    await sql`insert into statements (household_id, account_id, file_id, period_start, period_end, opening, closing, reconciled) values (${hid(sql, owner)}, ${acct}, ${camtFile}, '2025-01-01', '2025-01-31', 100000, 80525, true)`;
     await parseFile(sql, id, extract);
     expect(await rowCounts(sql, owner)).toMatchObject({ statements: 2, transactions: 3 });
     expect(await n(sql`select count(*)::int as n from transactions where file_id = ${id}`)).toBe(3);
@@ -434,20 +434,21 @@ integration("parse job", (db) => {
     expect(await n(sql`select count(*)::int as n from parses where file_id = ${id} and current`)).toBe(1);
   });
 
-  test("CSV mappings: loadMappings reads the owner's setting and matchOnUpload explains a refusal", async () => {
+  test("CSV mappings: loadMappings reads the household's setting and matchOnUpload explains a refusal", async () => {
     const { sql } = db();
     const call = await routes(sql);
     const owner = "p-csv-map";
-    expect(await loadMappings(sql, owner)).toEqual([]);
-    await sql`insert into settings (owner, key, value) values (${owner}, 'csv_mappings', ${sql.json({ not: "an array" } as never)})`;
-    expect(await loadMappings(sql, owner)).toEqual([]);
-    expect(await matchOnUpload(sql, owner, new TextEncoder().encode(csvJan))).toBe("CSV skipped: no CSV mapping is registered for this account owner");
-    expect(await matchOnUpload(sql, owner, new Uint8Array(5 * 1024 * 1024 + 1))).toBe("CSV larger than 5 MB");
-    await sql`delete from settings where owner = ${owner}`;
+    const hh = (await asOwner(sql, owner)).householdId;
+    expect(await loadMappings(sql, hh)).toEqual([]);
+    await sql`insert into settings (household_id, key, value) values (${hid(sql, owner)}, 'csv_mappings', ${sql.json({ not: "an array" } as never)})`;
+    expect(await loadMappings(sql, hh)).toEqual([]);
+    expect(await matchOnUpload(sql, hh, new TextEncoder().encode(csvJan))).toBe("CSV skipped: no CSV mapping is registered for this account owner");
+    expect(await matchOnUpload(sql, hh, new Uint8Array(5 * 1024 * 1024 + 1))).toBe("CSV larger than 5 MB");
+    await sql`delete from settings where household_id = ${hid(sql, owner)}`;
     expect((await call(owner, "PUT", "/csv-mappings", csvMapping)).status).toBe(200);
-    expect((await loadMappings(sql, owner)).map((m) => m.name)).toEqual(["Example Bank"]);
-    expect(await matchOnUpload(sql, owner, new TextEncoder().encode(csvJan))).toBeUndefined();
-    const failing = await matchOnUpload(sql, owner, new TextEncoder().encode(csvJan.replace("Closing;805.25", "Closing;805.26")));
+    expect((await loadMappings(sql, hh)).map((m) => m.name)).toEqual(["Example Bank"]);
+    expect(await matchOnUpload(sql, hh, new TextEncoder().encode(csvJan))).toBeUndefined();
+    const failing = await matchOnUpload(sql, hh, new TextEncoder().encode(csvJan.replace("Closing;805.25", "Closing;805.26")));
     expect(failing).toMatch(/^CSV skipped: no registered CSV mapping matches this file and reconciles \(failed: /);
   });
 });

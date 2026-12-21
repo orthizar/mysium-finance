@@ -3,7 +3,8 @@ import { Hono } from "hono";
 import { checkStorable, loadMappings, MAPPINGS_KEY } from "../csv-job";
 
 import type { Env } from "../identity";
-const { and, eq, sql: q } = orm;
+import { ctxOf, visible } from "../scope";
+const { and, eq, isNull, sql: q } = orm;
 const { settings } = schema;
 
 /** The stored array without the entry of this name, as one SQL expression over the current value. */
@@ -12,11 +13,11 @@ const without = (name: string) => q`(select coalesce(jsonb_agg(e), '[]'::jsonb) 
 /** Replace the mapping of the same name, or append. The SQL below does the same atomically; this documents and tests the rule. */
 export const withMapping = (list: CsvMapping[], m: CsvMapping): CsvMapping[] => [...list.filter((x) => x.name !== m.name), m];
 
-/** The owner's CSV mappings: list, register (by name) and remove. Stored in the settings table. */
+/** The household's CSV mappings (a household setting, shared by its members): list, register (by name) and remove. Stored in the settings table. */
 export function csvRoutes(sql: Sql) {
   const app = new Hono<Env>();
 
-  app.get("/csv-mappings", async (c) => c.json({ mappings: await loadMappings(sql, c.get("owner")) }));
+  app.get("/csv-mappings", async (c) => c.json({ mappings: await loadMappings(sql, c.get("householdId")) }));
 
   app.put("/csv-mappings", async (c) => {
     const m = await c.req.json().catch(() => null);
@@ -26,8 +27,8 @@ export function csvRoutes(sql: Sql) {
     // One statement: the conflict update runs under the row lock, so concurrent PUTs cannot drop each other's mapping.
     await db(sql)
       .insert(settings)
-      .values({ owner: c.get("owner"), householdId: c.get("householdId"), key: MAPPINGS_KEY, value: [clean] })
-      .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value: q`${without(clean.name)} || excluded.value` } });
+      .values({ householdId: c.get("householdId"), key: MAPPINGS_KEY, value: [clean] })
+      .onConflictDoUpdate({ target: [settings.householdId, settings.key], targetWhere: isNull(settings.userId), set: { value: q`${without(clean.name)} || excluded.value` } });
     return c.json({ ok: true });
   });
 
@@ -35,7 +36,7 @@ export function csvRoutes(sql: Sql) {
     await db(sql)
       .update(settings)
       .set({ value: without(c.req.param("name")) })
-      .where(and(eq(settings.owner, c.get("owner")), eq(settings.key, MAPPINGS_KEY)));
+      .where(and(visible(settings, ctxOf(c)), isNull(settings.userId), eq(settings.key, MAPPINGS_KEY)));
     return c.json({ ok: true });
   });
   return app;
