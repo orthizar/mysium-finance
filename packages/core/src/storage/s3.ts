@@ -84,8 +84,10 @@ export class S3Store implements BlobStore {
     try {
       return (await this.file(sha256).stat()).size;
     } catch (e) {
-      if (missing(e)) return undefined;
-      throw e;
+      if (!missing(e)) throw e;
+      // A HEAD 404 has no body, so a wrong bucket looks the same; listing it throws NoSuchBucket.
+      await this.client.list({ prefix: this.prefix, maxKeys: 1 });
+      return undefined;
     }
   }
 }

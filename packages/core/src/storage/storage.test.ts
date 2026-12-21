@@ -145,6 +145,12 @@ if (real) {
   });
 }
 
+test("s3: a wrong bucket is an error, not a missing blob", async () => {
+  const store = storeFromEnv({ ...s3Env(""), FINANCE_S3_BUCKET: "typo" });
+  await expect(store.has(absent)).rejects.toThrow("NoSuchBucket");
+  await expect(store.stream(absent)).rejects.toThrow("NoSuchBucket");
+});
+
 describe("local layout and partial writes", () => {
   test("writes <ab>/<sha256>, as before, and leaves no temporary file", async () => {
     const root = dir();
