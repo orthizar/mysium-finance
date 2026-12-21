@@ -137,6 +137,8 @@ export function parseRep(pdf: PdfText): ParsedStatement {
     checks.push(total("debits = Total", totals.debit, -sum(txns.filter((t) => t.amount < 0).map((t) => t.amount))));
   }
   if (opening === undefined) checks.push(check("opening balance found", 1, 0));
+  // Without it `c - o` is 0, which bookings that net to zero would pass: a truncated file.
+  if (closing === undefined) checks.push(check("closing balance found", 1, 0));
   return {
     kind: "account",
     account,
