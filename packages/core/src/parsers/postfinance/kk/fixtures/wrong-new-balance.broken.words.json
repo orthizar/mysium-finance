@@ -1,0 +1,35 @@
+{
+  "synthetic": true,
+  "generator": "hand",
+  "parser": "postfinance.kk",
+  "name": "KK_Abrechnung_synthetic.pdf",
+  "pages": [
+    {"width":595,"height":842}
+  ],
+  "words": [
+    {"page":1,"text":"Kartenkonto 0000 0000 0000","x0":40,"y0":42,"x1":144,"y1":50},
+    {"page":1,"text":"Rechnungsperiode 01.01.26 – 31.01.26","x0":40,"y0":57,"x1":184,"y1":65},
+    {"page":1,"text":"Saldo letzte Rechnung / Total Zahlungen / Total Transaktionen / Saldo neue Rechnung","x0":40,"y0":72,"x1":372,"y1":80},
+    {"page":1,"text":"100.00","x0":40,"y0":87,"x1":64,"y1":95},
+    {"page":1,"text":"-100.00","x0":120,"y0":87,"x1":148,"y1":95},
+    {"page":1,"text":"45.68","x0":200,"y0":87,"x1":220,"y1":95},
+    {"page":1,"text":"55.70","x0":280,"y0":87,"x1":300,"y1":95},
+    {"page":1,"text":"Buchung","x0":40,"y0":102,"x1":68,"y1":110},
+    {"page":1,"text":"Einkauf","x0":120,"y0":102,"x1":148,"y1":110},
+    {"page":1,"text":"Betrag in CHF","x0":480,"y0":102,"x1":540,"y1":110},
+    {"page":1,"text":"Ihre Zahlungen","x0":40,"y0":117,"x1":96,"y1":125},
+    {"page":1,"text":"05.01.26 Zahlung","x0":40,"y0":132,"x1":104,"y1":140},
+    {"page":1,"text":"-100.00","x0":512,"y0":132,"x1":540,"y1":140},
+    {"page":1,"text":"Total Zahlungen","x0":40,"y0":147,"x1":100,"y1":155},
+    {"page":1,"text":"-100.00","x0":512,"y0":147,"x1":540,"y1":155},
+    {"page":1,"text":"Transaktionen","x0":40,"y0":162,"x1":92,"y1":170},
+    {"page":1,"text":"10.01.26 09.01.26 Pizzeria Roma Zürich CHE","x0":40,"y0":177,"x1":208,"y1":185},
+    {"page":1,"text":"32.50","x0":520,"y0":177,"x1":540,"y1":185},
+    {"page":1,"text":"Restaurants","x0":40,"y0":192,"x1":84,"y1":200},
+    {"page":1,"text":"20.01.26 19.01.26 Muster Shop Berlin EUR 14.00","x0":40,"y0":207,"x1":224,"y1":215},
+    {"page":1,"text":"13.18","x0":520,"y0":207,"x1":540,"y1":215},
+    {"page":1,"text":"Kurs 0.9414 vom 19.01.26","x0":40,"y0":222,"x1":136,"y1":230},
+    {"page":1,"text":"Total Kartenkonto","x0":40,"y0":237,"x1":108,"y1":245},
+    {"page":1,"text":"45.68","x0":520,"y0":237,"x1":540,"y1":245}
+  ]
+}

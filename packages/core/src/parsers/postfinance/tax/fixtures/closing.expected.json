@@ -1,0 +1,69 @@
+{
+  "kind": "evidence",
+  "doc": "tax_interest",
+  "fields": {
+    "grossInterest": 1000,
+    "debitInterest": 0,
+    "withholdingTax": 350,
+    "netInterest": 650,
+    "fees": 0,
+    "balance": 100650
+  },
+  "trades": [],
+  "holdings": [],
+  "boxes": [
+    {
+      "label": "Nettozins",
+      "box": {
+        "page": 1,
+        "x0": 112,
+        "y0": 157,
+        "x1": 340,
+        "y1": 165
+      }
+    },
+    {
+      "label": "Kontostand nach Zinsabschluss",
+      "box": {
+        "page": 1,
+        "x0": 112,
+        "y0": 172,
+        "x1": 520,
+        "y1": 180
+      }
+    }
+  ],
+  "date": "2025-12-31",
+  "account": "CH9300762011623852957",
+  "checks": [
+    {
+      "name": "balances found",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "balance before + net interest = balance after",
+      "expected": 100650,
+      "actual": 100650,
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "gross credit − gross debit = interest",
+      "expected": 1000,
+      "actual": 1000,
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "interest − withholding tax = net interest",
+      "expected": 650,
+      "actual": 650,
+      "ok": true,
+      "kind": "total"
+    }
+  ],
+  "reconciled": true,
+  "txns": []
+}

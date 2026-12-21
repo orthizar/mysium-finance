@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { PdfText, Word } from "../pdf";
-import { parseRep } from "./rep";
+import type { PdfText, Word } from "../../../pdf";
+import { parseRep } from ".";
 
 const w = (text: string, x0: number, x1: number, y1: number): Word => ({ page: 1, text, x0, x1, y0: y1 - 8, y1 });
 

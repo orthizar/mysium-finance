@@ -1,0 +1,30 @@
+{
+  "kind": "evidence",
+  "doc": "kk_interest",
+  "fields": {
+    "rate": 0,
+    "interest": 0,
+    "balance": 25000
+  },
+  "trades": [],
+  "holdings": [],
+  "boxes": [],
+  "date": "2025-12-31",
+  "account": "000000000000",
+  "checks": [
+    {
+      "name": "balance found",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "interest line found",
+      "expected": 1,
+      "actual": 0,
+      "ok": false
+    }
+  ],
+  "reconciled": false,
+  "txns": []
+}

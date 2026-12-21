@@ -1,5 +1,6 @@
-import { wordLines, type PdfText, type Word } from "../pdf";
-import { box, check, isoDate, joinThousands, rappen, sum, text, type ParsedStatement, type ParsedTxn } from "./common";
+import { wordLines, type PdfText, type Word } from "../../../pdf";
+import { box, check, isoDate, joinThousands, rappen, sum, text, total, type ParsedStatement, type ParsedTxn } from "../../common";
+import { detector, type Parser } from "../../contract";
 
 /**
  * The header row "Datum … Gutschrift … Lastschrift". Three indexOf calls instead of
@@ -130,10 +131,10 @@ export function parseRep(pdf: PdfText): ParsedStatement {
   }
   const o = opening ?? 0;
   const c = closing ?? o;
-  const checks = [check("opening + bookings = closing", c - o, sum(txns.map((t) => t.amount)))];
+  const checks = [total("opening + bookings = closing", c - o, sum(txns.map((t) => t.amount)))];
   if (totals) {
-    checks.push(check("credits = Total", totals.credit, sum(txns.filter((t) => t.amount > 0).map((t) => t.amount))));
-    checks.push(check("debits = Total", totals.debit, -sum(txns.filter((t) => t.amount < 0).map((t) => t.amount))));
+    checks.push(total("credits = Total", totals.credit, sum(txns.filter((t) => t.amount > 0).map((t) => t.amount))));
+    checks.push(total("debits = Total", totals.debit, -sum(txns.filter((t) => t.amount < 0).map((t) => t.amount))));
   }
   if (opening === undefined) checks.push(check("opening balance found", 1, 0));
   return {
@@ -148,3 +149,16 @@ export function parseRep(pdf: PdfText): ParsedStatement {
     reconciled: checks.every((k) => k.ok),
   };
 }
+
+export const parser: Parser = {
+  id: "postfinance.rep",
+  kind: "rep",
+  institution: "PostFinance",
+  country: "CH",
+  docType: "statement",
+  detect: detector(
+    (name) => name.startsWith("REP_"),
+    (page1) => page1.some((l) => /^Buchungsnachweis/.test(l) || /Kontoauszug\s+\d{2}\./.test(l)),
+  ),
+  parse: (doc) => parseRep(doc.pdf!),
+};

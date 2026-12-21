@@ -1,0 +1,77 @@
+{
+  "kind": "account",
+  "account": "CH9300762011623852957",
+  "periodStart": "2026-01-01",
+  "periodEnd": "2026-01-31",
+  "opening": 100000,
+  "closing": 155450,
+  "txns": [
+    {
+      "date": "2026-01-05",
+      "valueDate": "2026-01-05",
+      "amount": 50000,
+      "currency": "CHF",
+      "text": "Lohn Muster AG",
+      "details": [
+        "MUSTER ANNA"
+      ],
+      "boxes": [
+        {
+          "page": 1,
+          "x0": 40,
+          "y0": 132,
+          "x1": 440,
+          "y1": 140
+        },
+        {
+          "page": 1,
+          "x0": 112,
+          "y0": 147,
+          "x1": 156,
+          "y1": 155
+        }
+      ]
+    },
+    {
+      "date": "2026-01-12",
+      "valueDate": "2026-01-12",
+      "amount": -4550,
+      "currency": "CHF",
+      "text": "Pizzeria Roma",
+      "details": [],
+      "boxes": [
+        {
+          "page": 1,
+          "x0": 40,
+          "y0": 162,
+          "x1": 440,
+          "y1": 170
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "opening + bookings = closing",
+      "expected": 55450,
+      "actual": 45450,
+      "ok": false,
+      "kind": "total"
+    },
+    {
+      "name": "credits = Total",
+      "expected": 50000,
+      "actual": 50000,
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "debits = Total",
+      "expected": 4550,
+      "actual": 4550,
+      "ok": true,
+      "kind": "total"
+    }
+  ],
+  "reconciled": false
+}

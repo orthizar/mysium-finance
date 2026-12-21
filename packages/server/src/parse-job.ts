@@ -1,4 +1,4 @@
-import { db, extractDocument, orm, parse as parseDoc, parseCamt053, PARSER_VERSION, reclassify, schema, type Check, type Extracted, type ParsedStatement, type Scoped } from "@finance/core";
+import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
@@ -76,7 +76,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
     await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
     await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
-    const base = { fileId, householdId: file.householdId, parser: file.kind, parserVersion: PARSER_VERSION };
+    const base = { fileId, householdId: file.householdId, parser: parserId(file.kind), parserVersion: versionOf(parserId(file.kind)) };
     if (!r) {
       await tx.insert(parses).values({ ...base, status: "review", pages: pdf.pages, error: note ?? (ocr ? "read by OCR; no parser for this document type yet" : "no parser for this document type yet") });
       return;
@@ -202,7 +202,7 @@ async function parseCamtFile(run: Run, file: FileRow) {
       fileId,
       householdId: file.householdId,
       parser: "camt053",
-      parserVersion: PARSER_VERSION,
+      parserVersion: versionOf("camt053"),
       status: ok ? "ok" : error ? "failed" : "review",
       checks,
       pages: [],

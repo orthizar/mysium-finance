@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { PdfText, Word } from "../pdf";
-import { parseLohnausweis } from "./lohnausweis";
-import { kindFromName, reclassify } from "./index";
+import type { PdfText, Word } from "../../../pdf";
+import { parseLohnausweis } from ".";
+import { kindFromName, reclassify } from "../../index";
 
 /** One line per row: label words at the left, the amount at the right. Synthetic. */
 function doc(rows: [string, string?][]): PdfText {

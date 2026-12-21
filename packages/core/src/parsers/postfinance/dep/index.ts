@@ -1,4 +1,4 @@
-import { wordLines, type PdfText, type Word } from "../pdf";
+import { wordLines, type PdfText, type Word } from "../../../pdf";
 import {
   amounts,
   box,
@@ -11,11 +11,17 @@ import {
   lastAmount,
   sum,
   text,
+  total as totalCheck,
   type Check,
   type ParsedEvidence,
   type ParsedHolding,
   type ParsedTrade,
-} from "./common";
+} from "../../common";
+import { detector, type Parser } from "../../contract";
+
+/** Yes/no checks: the allowance is inside closeEnough (common.ts), none is added here. */
+const PRECISION = { rappen: 0, reason: "units and price are printed rounded" };
+const FEE_ROUNDING = "custody fee lines rounded one by one, up to half a Rappen each";
 
 const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
 
@@ -78,8 +84,8 @@ function trade(ls: Word[][], title: string, date: string, at: At): ParsedEvidenc
   const kind: ParsedTrade["kind"] = /Wiederanlage/.test(title) ? "reinvest" : "buy";
   const checks: Check[] = [
     check("position found", 1, units !== undefined && price !== undefined && !!isin ? 1 : 0),
-    check("units × price = Kurswert (rounding)", 1, units !== undefined && price !== undefined && closeEnough(units, price, kurswert) ? 1 : 0),
-    check("Kurswert + Kommission = Total", total, kurswert + commission),
+    { ...check("units × price = Kurswert (rounding)", 1, units !== undefined && price !== undefined && closeEnough(units, price, kurswert) ? 1 : 0), tolerance: PRECISION },
+    totalCheck("Kurswert + Kommission = Total", total, kurswert + commission),
   ];
   return evidence(`dep_${kind}`, checks, {
     date,
@@ -102,8 +108,8 @@ function distribution(ls: Word[][], date: string, at: At): ParsedEvidence {
   const tax = lastAmount(at(/^Verrechnungssteuer/) ?? []) ?? 0;
   const total = lastAmount(at(/^Total\b/) ?? []) ?? 0;
   const checks = [
-    check("units × rate = Betrag (rounding)", 1, units !== undefined && rate !== undefined && closeEnough(units, rate, gross) ? 1 : 0),
-    check("Betrag − Verrechnungssteuer = Total", total, gross - tax),
+    { ...check("units × rate = Betrag (rounding)", 1, units !== undefined && rate !== undefined && closeEnough(units, rate, gross) ? 1 : 0), tolerance: PRECISION },
+    totalCheck("Betrag − Verrechnungssteuer = Total", total, gross - tax),
   ];
   return evidence("dep_distribution", checks, {
     date: exec,
@@ -122,8 +128,8 @@ function fees(ls: Word[][], date: string, at: At): ParsedEvidence {
   // the sum may differ by up to half a Rappen per line (seen: 4.69 vs 4.68).
   const drift = Math.abs(sum(parts) - incl);
   const checks = [
-    { name: "months + MWST = Depotgebühren inkl. MWST (±½ Rp. per line)", expected: incl, actual: sum(parts), ok: drift <= Math.ceil(parts.length / 2) },
-    check("Total = Depotgebühren inkl. MWST", total, incl),
+    { name: "months + MWST = Depotgebühren inkl. MWST (±½ Rp. per line)", expected: incl, actual: sum(parts), ok: drift <= Math.ceil(parts.length / 2), kind: "total" as const, tolerance: { rappen: Math.ceil(parts.length / 2), reason: FEE_ROUNDING } },
+    totalCheck("Total = Depotgebühren inkl. MWST", total, incl),
   ];
   return evidence("dep_fee", checks, {
     date,
@@ -162,9 +168,22 @@ function holdings(ls: Word[][], title: string): ParsedEvidence {
   const end = ls.find((l) => /^Endwert\b/.test(text(l)));
   const endValue = end ? amounts(end)[0]?.r : undefined;
   const checks: Check[] = [
-    check("positions = Total", listTotal ?? -1, sum(out.map((h) => h.value))),
-    ...out.map((h) => check(`${h.isin}: units × price = value (rounding)`, 1, closeEnough(h.units, h.price, h.value) ? 1 : 0)),
+    totalCheck("positions = Total", listTotal ?? -1, sum(out.map((h) => h.value))),
+    ...out.map((h) => ({ ...check(`${h.isin}: units × price = value (rounding)`, 1, closeEnough(h.units, h.price, h.value) ? 1 : 0), tolerance: PRECISION })),
   ];
-  if (endValue !== undefined) checks.push(check("Total = performance end value", endValue, listTotal ?? -1));
+  if (endValue !== undefined) checks.push(totalCheck("Total = performance end value", endValue, listTotal ?? -1));
   return evidence("dep_holdings", checks, { date, holdings: out });
 }
+
+export const parser: Parser = {
+  id: "postfinance.dep",
+  kind: "dep",
+  institution: "PostFinance",
+  country: "CH",
+  docType: "evidence",
+  detect: detector(
+    (name) => name.startsWith("DEP_"),
+    (page1) => page1.some((l) => /^(Transaktionsabrechnung|Ausschüttung|Gebührenbelastung|Depotauszug|E-Steuerauszug)/.test(l)),
+  ),
+  parse: (doc) => parseDep(doc.pdf!),
+};

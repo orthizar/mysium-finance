@@ -35,6 +35,27 @@ integration(
       }
     });
 
+    test("011 renames parses.parser to the parser id, as the owner bound by forced row-level security", async () => {
+      const fresh = await freshDb();
+      const { sql, owner } = fresh;
+      try {
+        const [h] = await sql`insert into households (name) values ('muster') returning id`;
+        const kinds = ["rep", "kk", "kk_interest", "dep", "tax", "cre", "lohnausweis", "camt053", "csv:Example Bank", "receipt"];
+        for (const [i, kind] of kinds.entries()) {
+          const [f] = await sql`insert into files (household_id, owner, sha256, name, mime, size, kind) values (${h!.id}, 'muster', ${"m" + i}, 'x.pdf', 'application/pdf', 1, 'unknown') returning id`;
+          await sql`insert into parses (household_id, file_id, parser, parser_version, status) values (${h!.id}, ${f!.id}, ${kind}, 'v', 'ok')`;
+        }
+        await sql`delete from schema_migrations where name = '011_parser_ids.sql'`;
+        await migrate(owner);
+        const got = (await sql`select p.parser from parses p join files f on f.id = p.file_id order by f.sha256`).map((r) => r.parser);
+        expect(got).toEqual(["postfinance.rep", "postfinance.kk", "postfinance.kk_interest", "postfinance.dep", "postfinance.tax", "postfinance.cre", "ch.lohnausweis", "camt053", "csv:Example Bank", "receipt"]);
+        const [rls] = await sql`select relrowsecurity, relforcerowsecurity from pg_class where oid = 'parses'::regclass`;
+        expect(rls).toMatchObject({ relrowsecurity: true, relforcerowsecurity: true });
+      } finally {
+        await fresh.drop();
+      }
+    });
+
     test("006 backfills the fee ledger from reconciled trades only, with the keys the parse job uses", async () => {
       const fresh = await freshDb({ migrate: false });
       const { sql } = fresh;
