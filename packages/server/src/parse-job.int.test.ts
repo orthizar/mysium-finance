@@ -1,9 +1,9 @@
-import type { CsvMapping, Extracted, ParsedDoc } from "@finance/core";
+import { BlobNotFoundError, type CsvMapping, type Extracted, type ParsedDoc } from "@finance/core";
 import { expect, test } from "bun:test";
 
 import { addFile, asOwner, hid, integration, routes, loadMappings, matchOnUpload, parseFile } from "./int-support";
 import { OCR_NOT_BOOKED } from "./parse-job";
-import { put } from "./store";
+import { blobs } from "./store";
 
 // Characterisation of the parse job against a real database: what it writes, replaces and refuses.
 // Synthetic data only: MUSTER ANNA, Pizzeria Roma, example IBANs.
@@ -385,7 +385,7 @@ integration("parse job", (db) => {
     await parseFile(sql, id, extract);
     expect((await rowCounts(sql, owner)).transactions).toBe(3);
     // The same file, whose stored bytes are now unreadable: its bookings go and the parse is recorded as failed.
-    const sha = await put(new TextEncoder().encode("<not camt"));
+    const sha = (await blobs().put(new TextEncoder().encode("<not camt"))).sha256;
     await sql`update files set sha256 = ${sha} where id = ${id}`;
     await parseFile(sql, id, extract);
     const p = await currentParse(sql, id);
@@ -394,6 +394,17 @@ integration("parse job", (db) => {
     expect(p.summary).toMatchObject({ account: "", count: 0, statements: 0, opening: 0, closing: 0 });
     expect(p.checks).toEqual([]);
     expect(await rowCounts(sql, owner)).toMatchObject({ statements: 0, transactions: 0 });
+  });
+
+  test("an original that cannot be read fails the job and keeps the bookings", async () => {
+    const { sql } = db();
+    const owner = "p-blob-gone";
+    const id = await addFile(sql, owner, "gone.xml", "camt053", "application/xml", camtDoc(camtJan));
+    await parseFile(sql, id, extract);
+    await sql`update files set sha256 = ${"0".repeat(64)} where id = ${id}`;
+    await expect(parseFile(sql, id, extract)).rejects.toThrow(BlobNotFoundError);
+    expect(await currentParse(sql, id)).toMatchObject({ status: "ok" });
+    expect(await rowCounts(sql, owner)).toMatchObject({ statements: 1, transactions: 3 });
   });
 
   test("a CSV whose period is already covered keeps its earlier bookings and records a review parse", async () => {

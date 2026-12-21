@@ -13,3 +13,4 @@ export { alias } from "drizzle-orm/pg-core";
 export * from "./categories";
 export * from "./categorise";
 export * from "./insights";
+export * from "./storage";

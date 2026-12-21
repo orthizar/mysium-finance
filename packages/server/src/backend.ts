@@ -7,6 +7,7 @@ import { fileRoutes, MAX_UPLOAD } from "./routes/files";
 import { householdRoutes } from "./routes/household";
 import { money } from "./routes/money";
 import { ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
+import { blobs } from "./store";
 
 /**
  * The API. The web tier calls /v1 over the stack's internal network, with a
@@ -14,6 +15,7 @@ import { ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
  * here directly: POST /api/ingest, authenticated by a per-device ingest token.
  */
 const ISSUER = requiredIssuer(process.env.OIDC_ISSUER); // before anything touches the database
+blobs(); // a misconfigured store stops the start, not the first upload
 const sql = await openDatabase();
 const INTERNAL = (await Bun.file(process.env.FINANCE_INTERNAL_TOKEN_FILE ?? "/run/secrets/internal_token").text()).trim();
 

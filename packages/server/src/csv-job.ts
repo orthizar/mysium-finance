@@ -2,7 +2,7 @@ import { db, decodeCsv, orm, PARSER_VERSION, parseCsv, schema, validateMapping, 
 const { and, eq, isNull } = orm;
 import { accountRegistered, coverageOf, foreignAccount, storeStatement } from "./statements";
 import { type Run } from "./scope";
-import { pathOf } from "./store";
+import { blobs } from "./store";
 
 const { parses, settings, transactions, statements } = schema;
 
@@ -44,7 +44,7 @@ export function pickMapping(text: string, mappings: CsvMapping[]): Pick {
   return { ok: false, reason: "no registered CSV mapping matches this file and reconciles", checks: best?.s.checks ?? [] };
 }
 
-const rawText = async (sha256: string) => decodeCsv(new Uint8Array(await Bun.file(pathOf(sha256)).arrayBuffer()));
+const rawText = async (sha256: string) => decodeCsv(await blobs().get({ sha256 }));
 
 /** Parse a stored CSV by the household's mappings and replace its statement and bookings. Idempotent. */
 export async function parseCsvFile(run: Run, file: { id: string; householdId: string; privateTo: string | null; uploadedBy: string | null; sha256: string }) {

@@ -4,7 +4,7 @@ import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
 import { visibleTo, type Run } from "./scope";
-import { pathOf } from "./store";
+import { blobs } from "./store";
 
 const { files, fees, holdings, parses, statements, trades, transactions } = schema;
 
@@ -12,7 +12,7 @@ const { files, fees, holdings, parses, statements, trades, transactions } = sche
 export const OCR_NOT_BOOKED = "read by OCR; bookings from scans are not created automatically, check against the original";
 
 async function readAndExtract(file: { sha256: string; mime: string }): Promise<Extracted> {
-  return extractDocument(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()), file.mime);
+  return extractDocument(await blobs().get(file), file.mime);
 }
 
 /** Whose rows a parse of this file may compare with: the person the file is private to, else its uploader (nobody for a legacy shared file). */
@@ -176,8 +176,10 @@ async function parseCamtFile(run: Run, file: FileRow) {
   const fileId = file.id;
   let stmts: ParsedStatement[] = [];
   let error: string | null = null;
+  // Read outside the try: a store that cannot be read fails the job (retried) and keeps the bookings.
+  const bytes = await blobs().get(file);
   try {
-    stmts = parseCamt053(new Uint8Array(await Bun.file(pathOf(file.sha256)).arrayBuffer()));
+    stmts = parseCamt053(bytes);
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }

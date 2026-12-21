@@ -10,7 +10,7 @@ import { ingest as ingestIn } from "./ingest";
 import { parseFile as parseFileIn } from "./parse-job";
 import { inRequest } from "./request";
 import { sqlDeps as sqlDepsIn } from "./routes/tokens";
-import { put } from "./store";
+import { blobs } from "./store";
 import { workerRun, type Ctx } from "./scope";
 
 /**
@@ -171,7 +171,7 @@ export const ownerMiddleware = (sql: Sql, header = "x-owner"): MiddlewareHandler
 /** Store bytes and register them as an owner's file. Returns the file id. */
 export async function addFile(sql: Sql, owner: string, name: string, kind: string, mime: string, bytes: Uint8Array | string): Promise<string> {
   const b = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
-  const sha = await put(b);
+  const sha = (await blobs().put(b)).sha256;
   const { householdId } = await asOwner(sql, owner);
   const [row] = await sql`insert into files (household_id, sha256, name, mime, size, kind) values (${householdId}, ${sha}, ${name}, ${mime}, ${b.length}, ${kind}) returning id`;
   return row!.id as string;

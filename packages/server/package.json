@@ -7,6 +7,7 @@
     "backend": "bun run src/backend.ts",
     "worker": "bun run src/worker.ts",
     "migrate": "bun run src/migrate-cli.ts",
+    "storage:copy": "bun run src/storage-copy-cli.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },

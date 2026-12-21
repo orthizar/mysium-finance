@@ -3,8 +3,8 @@
 ## Flow of a document
 
 1. **Upload**: through the web app (files, a ZIP, or the camera) or `POST /api/ingest` from
-   the iOS Shortcut. ZIPs are expanded. Each file is stored as `<files>/<ab>/<sha256>` and
-   deduplicated per user by hash, so uploading a whole export again is safe.
+   the iOS Shortcut. ZIPs are expanded. Each file is stored under `<ab>/<sha256>` (see
+   [Storing originals](#storing-originals)) and deduplicated per user by hash, so uploading a whole export again is safe.
 2. **`parse` job**: the worker picks the parser from the bank's filename convention and
    extracts words *with coordinates*. Bank PDFs often have an unusable text stream (one glyph
    per line, reversed order, glyphs drawn twice for bold), so every parser works from
@@ -20,6 +20,38 @@ Documents that only confirm money already shown on a statement (single-booking
 confirmations, fund trade confirmations, interest closings) are kept as **evidence** and
 never create bookings. Counting them would count the money twice. Fund data goes to `trades`
 and `holdings`.
+
+## Storing originals
+
+The original documents sit behind the `BlobStore` interface (`packages/core/src/storage`,
+[RFC 0003](rfcs/0003-storage-interface.md)). Blobs are content-addressed by SHA-256 under the key
+`<ab>/<sha256>`; a blob is reachable only through a `files` row, read under row-level security.
+
+| `FINANCE_STORAGE` | Where | Settings |
+|---|---|---|
+| `local` (default) | files under `FINANCE_FILES_DIR` (`/data/files`), written to a temporary name, flushed and renamed | backend and worker must share the directory |
+| `s3` | objects in an S3-compatible bucket, path-style | `FINANCE_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` (or their `_FILE` variants); optional `_REGION` (`us-east-1`) and `_PREFIX` |
+
+The backend and the worker refuse to start on a missing or ambiguous setting. They do not contact
+the bucket at startup, so a wrong key or bucket name shows on the first upload or read.
+
+**Encryption at rest is the operator's layer.** The application does not encrypt originals: use an
+encrypted volume (LUKS, FileVault, ZFS) locally, or server-side encryption on the bucket (SSE-S3
+or SSE-KMS). The driver sends no encryption headers, so the bucket's default applies.
+
+**Moving between drivers.** `storage:copy --from local --to s3` (or the reverse) copies every blob
+under the same key, checks each source blob against its hash, deletes nothing and can be repeated.
+With Compose, after filling in the `FINANCE_S3_*` settings:
+
+```bash
+docker compose run --rm worker storage:copy --from local --to s3
+# set FINANCE_STORAGE=s3 in .env
+docker compose up -d
+docker compose run --rm worker storage:copy --from local --to s3   # uploads made in between
+```
+
+It exits non-zero if any blob failed, and names it. Back up the bucket (or the volume) together
+with the database.
 
 ## Scans and photos (OCR)
 

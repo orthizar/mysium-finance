@@ -3,7 +3,9 @@ import { categoriseHousehold, enqueueCategorise, householdOfJob, type Categorise
 import { openDatabase } from "./database";
 import { parseFile } from "./parse-job";
 import { workerRun, type Run } from "./scope";
+import { blobs } from "./store";
 
+blobs(); // a misconfigured store stops the start, not the first job
 const sql = await openDatabase();
 
 /**
