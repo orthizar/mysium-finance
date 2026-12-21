@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { CsvMapping, Sql } from "@finance/core";
+import { blobs } from "./store";
 import { zipSync } from "fflate";
 import { Hono } from "hono";
 
@@ -166,6 +167,14 @@ integration("backend: files, ingest, transactions, summary", (db) => {
     expect(await raw.res.text()).toBe("files-a old");
     expect(raw.res.headers.get("content-type")).toBe("application/pdf");
     expect((await call("files-b", "GET", `/files/${oldId}/raw`)).status).toBe(404);
+    // A row whose original is gone from the store: 404, without the immutable cache header.
+    const [{ sha256 }] = (await sql`select sha256 from files where id = ${oldId}`) as unknown as [{ sha256: string }];
+    const bytes = await blobs().get({ sha256 });
+    await blobs().delete({ sha256 });
+    const gone = await call(owner, "GET", `/files/${oldId}/raw`);
+    expect(gone.status).toBe(404);
+    expect(gone.res.headers.get("cache-control")).toBeNull();
+    await blobs().put(bytes);
 
     const before = await jobCount(sql, oldId);
     const re = await call(owner, "POST", `/files/${oldId}/reparse`);

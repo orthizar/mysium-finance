@@ -12,7 +12,7 @@ import { csvRoutes } from "./routes/csv";
 import { fileRoutes } from "./routes/files";
 import { money } from "./routes/money";
 import { hashToken, ingestRoute, tokenRoutes } from "./routes/tokens";
-import { put } from "./store";
+import { blobs } from "./store";
 
 // RFC 0001 stage 2: household_id and private_to are the only scoping. Two households (A with the members
 // anna and bea, B with ben) and a private account of anna's, against a real database, through every route
@@ -50,8 +50,8 @@ async function world(sql: Sql): Promise<World> {
   const [A, B] = [await household("hh-a"), await household("hh-b")];
   await sql`insert into memberships (household_id, user_id, role) values (${A}, ${anna}, 'admin'), (${A}, ${bea}, 'member'), (${B}, ${ben}, 'admin')`;
 
-  const sharedSha = await put(new TextEncoder().encode("scoping shared bytes"));
-  const privateSha = await put(new TextEncoder().encode("scoping private bytes"));
+  const sharedSha = (await blobs().put(new TextEncoder().encode("scoping shared bytes"))).sha256;
+  const privateSha = (await blobs().put(new TextEncoder().encode("scoping private bytes"))).sha256;
   const file = async (h: string, sha: string, name: string, kind: string, priv: string | null) =>
     (await one(sql`insert into files (household_id, private_to, sha256, name, mime, size, kind) values (${h}, ${priv}, ${sha}, ${name}, 'application/pdf', 5, ${kind}) returning id`)).id as string;
   const f = { shared: await file(A, sharedSha, "gemeinsam.pdf", "rep", null), private: await file(A, privateSha, "privat.pdf", "rep", anna), ben: await file(B, sharedSha, "gemeinsam.pdf", "rep", null) };
@@ -342,7 +342,7 @@ integration("household scoping", (db) => {
       ({ kind: "account", account, reconciled: true, checks: [{ name: "opening + entries = closing", ok: true, expected: 0, actual: 0 }], opening, closing: opening + amount, periodStart: date, periodEnd: date,
         txns: [{ date, amount, text: "Scoping " + account, details: [], boxes: [] }] }) as unknown as ParsedDoc;
     const file = async (priv: string | null, name: string) => {
-      const sha = await put(new TextEncoder().encode(name));
+      const sha = (await blobs().put(new TextEncoder().encode(name))).sha256;
       return (await one(sql`insert into files (household_id, private_to, uploaded_by, sha256, name, mime, size, kind) values (${w.A}, ${priv}, ${priv}, ${sha}, ${name}, 'application/pdf', 5, 'rep') returning id`)).id as string;
     };
     const rowsOf = async (fileId: string) => ({
@@ -408,10 +408,10 @@ integration("household scoping", (db) => {
     const [beaTok, benTok] = [await mint(w.bea, w.A, "tok-bea"), await mint(w.ben, w.B, "tok-ben")];
     expect((await post(beaTok, "token bytes bea")).status).toBe(200);
     expect((await post(benTok, "token bytes ben")).status).toBe(200);
-    expect((await sql`select household_id, private_to from files where sha256 = ${await put(new TextEncoder().encode("token bytes bea"))}`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: null }]);
-    expect((await sql`select household_id from files where sha256 = ${await put(new TextEncoder().encode("token bytes ben"))}`).map((r) => r.household_id)).toEqual([w.B]);
-    expect((await sql`select uploaded_by from files where sha256 = ${await put(new TextEncoder().encode("token bytes bea"))}`)[0]!.uploaded_by).toBe(w.bea);
-    expect((await sql`select uploaded_by from files where sha256 = ${await put(new TextEncoder().encode("token bytes ben"))}`)[0]!.uploaded_by).toBe(w.ben);
+    expect((await sql`select household_id, private_to from files where sha256 = ${(await blobs().put(new TextEncoder().encode("token bytes bea"))).sha256}`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: null }]);
+    expect((await sql`select household_id from files where sha256 = ${(await blobs().put(new TextEncoder().encode("token bytes ben"))).sha256}`).map((r) => r.household_id)).toEqual([w.B]);
+    expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("token bytes bea"))).sha256}`)[0]!.uploaded_by).toBe(w.bea);
+    expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("token bytes ben"))).sha256}`)[0]!.uploaded_by).toBe(w.ben);
     expect(await sqlDeps(sql).find(hashToken(beaTok))).toEqual({ tokenId: expect.any(String), userId: w.bea, householdId: w.A });
     // The upload is visible to the household's members, not to the other household.
     expect((await client(sql, { userId: w.anna, householdId: w.A })("GET", "/files")).json.files.map((x: any) => x.name)).toContain("tok.pdf");
@@ -480,7 +480,7 @@ integration("household scoping", (db) => {
   const extract = async () => ({ pdf: words, ocr: false });
   const REGISTERED = "this account number is already registered in your household";
   const newFile = async (sql: Sql, household: string, priv: string | null, name: string, kind: string, bytes: string, uploadedBy: string | null = null) => {
-    const sha = await put(new TextEncoder().encode(bytes));
+    const sha = (await blobs().put(new TextEncoder().encode(bytes))).sha256;
     return (await one(sql`insert into files (household_id, private_to, uploaded_by, sha256, name, mime, size, kind) values (${household}, ${priv}, ${uploadedBy}, ${sha}, ${name}, 'application/pdf', 5, ${kind}) returning id`)).id as string;
   };
   const camt = (iban: string) =>
@@ -577,7 +577,7 @@ integration("household scoping", (db) => {
     app.use("*", async (c, next) => (c.set("userId", w.anna), c.set("householdId", w.A), inRequest(appOf(sql), c, next)));
     app.route("/v1", fileRoutes());
     expect((await app.request("/v1/files", { method: "POST", body: form })).status).toBe(200);
-    expect((await sql`select uploaded_by from files where sha256 = ${await put(new TextEncoder().encode("web upload bytes"))}`)[0]!.uploaded_by).toBe(w.anna);
+    expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("web upload bytes"))).sha256}`)[0]!.uploaded_by).toBe(w.anna);
   });
 
   test("the overlap check considers only statements the file's viewer may see", async () => {

@@ -1,10 +1,10 @@
-import { bigintsToStrings, jobs, orm, schema, versionOf } from "@finance/core";
+import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, versionOf } from "@finance/core";
 import { Hono } from "hono";
 import { ingest } from "../ingest";
 import { rawHeaders } from "../raw";
 import { categoriesOf, ctxOf, dbOf, txOf, visible, visibleIncomeIds } from "../scope";
 import { MAX_UPLOAD } from "../request";
-import { pathOf } from "../store";
+import { blobs } from "../store";
 
 export { MAX_UPLOAD };
 
@@ -91,7 +91,16 @@ export function fileRoutes() {
       .from(files)
       .where(and(eq(files.id, c.req.param("id")), visible(files, ctxOf(c))));
     if (!file) return c.json({ error: "not found" }, 404);
-    return new Response(Bun.file(pathOf(file.sha256)), { headers: rawHeaders(file.mime, file.name) });
+    let body: ReadableStream<Uint8Array>;
+    try {
+      body = await blobs().stream(file);
+    } catch (e) {
+      // A row without its original: tell the operator. Any other failure of the store is a 500.
+      if (!(e instanceof BlobNotFoundError)) throw e;
+      console.error(`[files] ${e.message}`);
+      return c.json({ error: "not found" }, 404);
+    }
+    return new Response(body, { headers: rawHeaders(file.mime, file.name) });
   });
 
   app.post("/files/:id/reparse", async (c) => {

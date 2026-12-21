@@ -40,7 +40,8 @@ Three containers and Postgres, all on [Bun](https://bun.sh):
 | `db` | Postgres. Data plus the job queue |
 
 Originals are stored content-addressed and kept, so any document can be re-parsed when a
-parser improves. More in [docs/architecture.md](docs/architecture.md).
+parser improves. They live on a local volume or in S3-compatible storage
+([Storing originals](docs/architecture.md#storing-originals)). More in [docs/architecture.md](docs/architecture.md).
 
 ## Running it
 

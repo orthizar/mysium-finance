@@ -2,7 +2,7 @@ import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, schema, type Scoped }
 import { unzipSync } from "fflate";
 import { matchOnUpload } from "./csv-job";
 import type { Ctx } from "./scope";
-import { put } from "./store";
+import { blobs } from "./store";
 
 const ACCEPT = /\.(pdf|xml|csv|jpe?g|png|heic|webp)$/i;
 const MIME: Record<string, string> = { pdf: "application/pdf", xml: "application/xml", csv: "text/csv", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", heic: "image/heic", webp: "image/webp" };
@@ -32,7 +32,7 @@ export async function ingest(sql: Scoped, who: Ctx, name: string, bytes: Uint8Ar
     const why = await matchOnUpload(sql, who.householdId, bytes);
     if (why) return [{ name, skipped: why }];
   }
-  const sha = await put(bytes);
+  const { sha256: sha } = await blobs().put(bytes);
   const [row] = await db(sql)
     .insert(schema.files)
     .values({
