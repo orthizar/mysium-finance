@@ -163,7 +163,7 @@ export const parser: Parser = {
   detect: detector(
     // Guides and other "Lohn…" files are not certificates.
     (name) => /lohnausweis/i.test(name) && !/wegleitung|merkblatt|anleitung/i.test(name),
-    (page1) => page1.some((l) => /Lohnausweis|Certificat de salaire/.test(l)),
+    (page1) => !page1.some((l) => /Wegleitung|Merkblatt|Anleitung/i.test(l)) && page1.some((l) => /Lohnausweis|Certificat de salaire/.test(l)),
   ),
   parse: (doc) => parseLohnausweis(doc.pdf!),
 };

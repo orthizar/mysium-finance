@@ -34,7 +34,7 @@ const allSources = () =>
 export function parserSources(id?: string): string[] {
   const name = id?.startsWith("csv:") ? "csv" : (id ?? "");
   const single = name === "camt053" || name === "csv";
-  const own = single ? `${parsersDir}${name}.ts` : /^[a-z]+\.[a-z_0-9]+$/.test(name) ? `${parsersDir}${name.replace(".", "/")}/index.ts` : "";
+  const own = single ? `${parsersDir}${name}.ts` : /^[a-z0-9_-]+\.[a-z0-9_-]+$/.test(name) ? `${parsersDir}${name.replace(".", "/")}/index.ts` : "";
   if (!own || !existsSync(own)) return allSources().sort();
   const files = closure(own);
   if (!single) closure(`${parsersDir}host.ts`, files);
