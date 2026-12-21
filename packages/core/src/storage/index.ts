@@ -24,7 +24,7 @@ export function storeFromEnv(env: Env = process.env): BlobStore {
     if (!value) throw new Error(`${name} is not set (required with FINANCE_STORAGE=s3)`);
     return value;
   };
-  const prefix = (env.FINANCE_S3_PREFIX ?? "").replace(/^\/+|\/+$/g, "");
+  const prefix = (env.FINANCE_S3_PREFIX ?? "").split("/").filter(Boolean).join("/");
   return new S3Store({
     endpoint: need("FINANCE_S3_ENDPOINT"),
     bucket: need("FINANCE_S3_BUCKET"),
