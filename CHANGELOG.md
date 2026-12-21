@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.0](https://github.com/orthizar/mysium-finance/compare/v0.3.0...v0.4.0) (2026-12-18)
+
+
+### Features
+
+* **core:** a typed Drizzle client over the shared pool ([#84](https://github.com/orthizar/mysium-finance/issues/84)) ([437fbf7](https://github.com/orthizar/mysium-finance/commit/437fbf7e6be46c20bf1112565dd3b790b505d4ff))
+* **core:** Drizzle schema, snapshot and drift check (RFC 0002 step 1) ([#76](https://github.com/orthizar/mysium-finance/issues/76)) ([7cdcf49](https://github.com/orthizar/mysium-finance/commit/7cdcf49a27529e4e9e22f6139f5e78933700f92a))
+* stable OIDC identity, users and households (RFC 0001 stage 1) ([#92](https://github.com/orthizar/mysium-finance/issues/92)) ([47d42fc](https://github.com/orthizar/mysium-finance/commit/47d42fc76f5da17ec72f723a755d370d5c1cdb4e))
+
+
+### Bug Fixes
+
+* **core:** linear-time regex checks on text from uploaded PDFs ([#78](https://github.com/orthizar/mysium-finance/issues/78)) ([afb678f](https://github.com/orthizar/mysium-finance/commit/afb678f0469a527fea39e4adec94869da7ce4d3b))
+* **core:** scan card booking lines instead of matching them with a regex ([#82](https://github.com/orthizar/mysium-finance/issues/82)) ([0503394](https://github.com/orthizar/mysium-finance/commit/0503394c9cd66e02d2259fdcb59c5de67b3d0a6f))
+
+
+### Dependencies
+
+* **deps:** bump pdfjs-dist from 5.4.296 to 6.5.438 ([#31](https://github.com/orthizar/mysium-finance/issues/31)) ([13a0a77](https://github.com/orthizar/mysium-finance/commit/13a0a77b4ff9a6db4d882dbecc0eed643021606d))
+
 ## [0.3.0](https://github.com/orthizar/mysium-finance/compare/v0.2.2...v0.3.0) (2026-12-18)
 
 

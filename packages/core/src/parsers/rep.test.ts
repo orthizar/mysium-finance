@@ -42,3 +42,22 @@ test("rep joins every digit group of a debit of a million or more", () => {
   expect(s.closing).toBe(100_000_000);
   expect(s.reconciled).toBe(true);
 });
+
+test("rep without a closing balance does not reconcile, even when bookings net to zero", () => {
+  const pdf: PdfText = {
+    pages: [{ width: 595, height: 842 }],
+    words: [
+      ...header(100),
+      w("Kontostand", 112, 160, 120),
+      w("1000.00", 480, 520, 120),
+      w("01.12.26", 40, 72, 140),
+      w("Gutschrift", 112, 150, 140),
+      w("500.00", 310, 340, 140),
+      w("Lastschrift", 112, 150, 160),
+      w("500.00", 370, 400, 160),
+    ],
+  };
+  const s = parseRep(pdf);
+  expect(s.txns.length).toBe(2);
+  expect(s.reconciled).toBe(false);
+});
