@@ -4,6 +4,8 @@ import { CategoryPicker } from "@/components/category-picker";
 import { backend } from "@/lib/api";
 import { categories } from "@/lib/categories";
 import { day, money } from "@/lib/format";
+import { isPrivate } from "@/lib/household";
+import { PrivateBadge } from "@/components/private-badge";
 import { Reimburse } from "./reimburse";
 
 export const metadata = { title: "Transaction" };
@@ -35,7 +37,10 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
       <Link href="/transactions" className="text-sm text-brand-ink">← Transactions</Link>
       <div>
         <p className="text-sm text-muted-foreground">{day(t.booking_date)} · {t.account_kind === "card" ? "Card" : "Account"}</p>
-        <h1 className="text-xl font-semibold">{t.counterparty || t.text}</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-xl font-semibold">{t.counterparty || t.text}</h1>
+          {isPrivate(t) && <PrivateBadge />}
+        </div>
         <p className={`mt-1 text-2xl font-semibold tabular-nums ${amount > 0 ? "text-good" : ""}`}>{money(amount)}</p>
         {back > 0 && <p className="text-sm text-muted-foreground">Your share after paybacks: {money(amount + back)}</p>}
       </div>

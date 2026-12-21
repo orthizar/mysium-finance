@@ -144,14 +144,14 @@ integration("backend: files, ingest, transactions, summary", (db) => {
     const list = await call(owner, "GET", "/files");
     expect(list.status).toBe(200);
     expect(list.json.files.map((f: any) => f.name)).toEqual(["old.pdf", "new.pdf"]); // by period end, then upload date
-    expect(Object.keys(list.json.files[0]).sort()).toEqual(["checks", "error", "id", "job", "kind", "name", "size", "status", "summary", "uploaded_at"]);
+    expect(Object.keys(list.json.files[0]).sort()).toEqual(["checks", "error", "id", "job", "kind", "name", "private", "size", "status", "summary", "uploaded_at"]);
     expect(list.json.files[0]).toMatchObject({ id: oldId, status: "ok", summary: { periodEnd: "2025-06-30" }, checks: [], error: null, job: "queued", size: 11, uploaded_at: "2025-01-10T10:00:00.000Z" });
     expect(list.json.files[1]).toMatchObject({ id: newId, status: null, summary: null, checks: null, job: "queued" });
 
     const detail = await call(owner, "GET", `/files/${oldId}`);
     expect(detail.status).toBe(200);
     expect(Object.keys(detail.json).sort()).toEqual(["file", "parse", "parserVersion", "transactions"]);
-    expect(detail.json.file).toEqual({ id: oldId, name: "old.pdf", kind: detail.json.file.kind, mime: "application/pdf", size: 11, uploaded_at: "2025-01-10T10:00:00.000Z" });
+    expect(detail.json.file).toEqual({ id: oldId, name: "old.pdf", kind: detail.json.file.kind, mime: "application/pdf", size: 11, uploaded_at: "2025-01-10T10:00:00.000Z", private: false });
     expect(Object.keys(detail.json.parse).sort()).toEqual(["checks", "created_at", "error", "pages", "parser", "parser_version", "status", "summary"]);
     expect(detail.json.parse).toMatchObject({ status: "ok", parser: "p", parser_version: "1", pages: [], checks: [], error: null });
     expect(typeof detail.json.parserVersion).toBe("string");
@@ -199,12 +199,12 @@ integration("backend: files, ingest, transactions, summary", (db) => {
     const detail = await call(owner, "GET", `/files/${fileId}`);
     expect(detail.json.transactions.map((t: any) => t.booking_date)).toEqual(["2025-03-02T00:00:00.000Z", "2025-03-02T00:00:00.000Z", "2025-03-05T00:00:00.000Z"]);
     const lohn = detail.json.transactions.find((t: any) => t.text === "Lohn");
-    expect(lohn).toEqual({ id: lohn.id, booking_date: "2025-03-05T00:00:00.000Z", value_date: null, amount: "5000000001", text: "Lohn", details: ["d1", "d2"], counterparty: null, category_hint: null, fx: null, boxes: [{ page: 1 }] });
+    expect(lohn).toEqual({ id: lohn.id, booking_date: "2025-03-05T00:00:00.000Z", value_date: null, amount: "5000000001", text: "Lohn", details: ["d1", "d2"], counterparty: null, category_hint: null, fx: null, boxes: [{ page: 1 }], private: false });
 
     const all = await call(owner, "GET", "/transactions");
     expect(all.json.transactions).toHaveLength(3);
     expect(all.json.transactions[0].text).toBe("Lohn");
-    expect(Object.keys(all.json.transactions[0]).sort()).toEqual(["account", "account_kind", "amount", "booking_date", "category_hint", "category_id", "counterparty", "file_id", "fx", "id", "text"]);
+    expect(Object.keys(all.json.transactions[0]).sort()).toEqual(["account", "account_kind", "amount", "booking_date", "category_hint", "category_id", "counterparty", "file_id", "fx", "id", "private", "text"]);
     expect(all.json.transactions[0]).toMatchObject({ amount: "5000000001", account: `${owner}-acc`, account_kind: "account", category_id: "income.salary", file_id: fileId, booking_date: "2025-03-05T00:00:00.000Z" });
     expect((await call(owner, "GET", "/transactions?q=pizz")).json.transactions.map((t: any) => t.text)).toEqual(["Pizzeria Roma"]);
     expect((await call(owner, "GET", "/transactions?q=restaurant")).json.transactions).toHaveLength(1); // category_hint
