@@ -1,13 +1,15 @@
-import type { Sql } from "./db";
+import type { Runner, Sql } from "./db";
 
 export interface Job<P = Record<string, unknown>> {
   id: number;
   kind: string;
   payload: P;
   attempts: number;
+  /** The household the job acts for (the worker runs it in that household's context); null for a system-wide job. */
+  householdId: string | null;
 }
 
-export async function enqueue(sql: Sql, kind: string, payload: object, requires: "cpu" | "llm" = "cpu", householdId: string | null = null) {
+export async function enqueue(sql: Runner, kind: string, payload: object, requires: "cpu" | "llm" = "cpu", householdId: string | null = null) {
   await sql`insert into jobs (kind, payload, requires, household_id) values (${kind}, ${sql.json(payload as never)}, ${requires}, ${householdId})`;
 }
 
@@ -22,7 +24,7 @@ export async function claim(sql: Sql, requires: "cpu" | "llm"): Promise<Job | un
       lease_until = now() + ${LEASE}::interval, updated_at = now()
     where id = (select id from jobs where status = 'queued' and requires = ${requires} and run_after <= now()
                 order by id for update skip locked limit 1)
-    returning id, kind, payload, attempts`;
+    returning id, kind, payload, attempts, household_id as "householdId"`;
   return job;
 }
 

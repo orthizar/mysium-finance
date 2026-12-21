@@ -1,17 +1,17 @@
 import "./int-env";
-import { categoriseHousehold, enqueueCategorise, householdOfJob } from "./categorise-job";
+import { enqueueCategorise, householdOfJob } from "./categorise-job";
 import { coverageOf } from "./statements";
-import { ingest } from "./ingest";
 import { counterparty, db as drizzle, merchantKey, type CsvMapping, type Extracted, type ParsedDoc, type Sql } from "@finance/core";
 import { expect, test } from "bun:test";
 import { Hono } from "hono";
-import { authMiddleware, resolveIdentity, type Env } from "./identity";
-import { integration } from "./int-support";
-import { parseFile } from "./parse-job";
+import { type Env } from "./identity";
+import { integration, ingest, categoriseHousehold, authMiddleware, resolveIdentity, parseFile, sqlDeps, appOf } from "./int-support";
+import { inRequest } from "./request";
+
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes } from "./routes/files";
 import { money } from "./routes/money";
-import { hashToken, ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
+import { hashToken, ingestRoute, tokenRoutes } from "./routes/tokens";
 import { put } from "./store";
 
 // RFC 0001 stage 2: household_id and private_to are the only scoping. Two households (A with the members
@@ -105,11 +105,11 @@ async function world(sql: Sql): Promise<World> {
 /** Every route, as a person of a household. The context is injected where the auth middleware would set it. */
 function client(sql: Sql, who: { userId: string; householdId: string }) {
   const app = new Hono<Env>();
-  app.use("*", async (c, next) => (c.set("userId", who.userId), c.set("householdId", who.householdId), next()));
-  app.route("/v1", fileRoutes(sql));
-  app.route("/v1", tokenRoutes(sql));
-  app.route("/v1", money(sql));
-  app.route("/v1", csvRoutes(sql));
+  app.use("*", async (c, next) => (c.set("userId", who.userId), c.set("householdId", who.householdId), inRequest(appOf(sql), c, next)));
+  app.route("/v1", fileRoutes());
+  app.route("/v1", tokenRoutes());
+  app.route("/v1", money());
+  app.route("/v1", csvRoutes());
   return async (method: string, path: string, body?: unknown) => {
     const res = await app.request(`/v1${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     const isJson = (res.headers.get("content-type") ?? "").includes("json");
@@ -216,8 +216,8 @@ integration("household scoping", (db) => {
     // Through the upload path: the same bytes land once per household.
     const upload = async (who: { userId: string; householdId: string }, bytes: string) => {
       const app = new Hono<Env>();
-      app.use("*", async (c, next) => (c.set("userId", who.userId), c.set("householdId", who.householdId), next()));
-      app.route("/v1", fileRoutes(sql));
+      app.use("*", async (c, next) => (c.set("userId", who.userId), c.set("householdId", who.householdId), inRequest(appOf(sql), c, next)));
+      app.route("/v1", fileRoutes());
       const form = new FormData();
       form.append("file", new File([bytes], "same.pdf"));
       return (await (await app.request("/v1/files", { method: "POST", body: form })).json()) as any;
@@ -439,11 +439,12 @@ integration("household scoping", (db) => {
     await sql`update transactions set category_id = null, category_source = null where id = ${w.t.p3}`;
 
     // Payloads: new and old, resolved to a household once.
-    expect(await householdOfJob(sql, { householdId: w.A })).toBe(w.A);
-    expect(await householdOfJob(sql, { owner: "hh-b" })).toBe(w.B);
-    await expect(householdOfJob(sql, { owner: "nobody" })).rejects.toThrow("no known household");
-    await expect(householdOfJob(sql, {})).rejects.toThrow("no known household");
-    await categoriseHousehold(sql, await householdOfJob(sql, { owner: "hh-a" })); // an {owner} job queued before 008
+    // The worker reads the household from the job's own column (007, 008 and 009 backfill it from an `owner` payload).
+    expect(householdOfJob({ householdId: null, payload: { householdId: w.A } })).toBe(w.A);
+    expect(householdOfJob({ householdId: w.B, payload: { owner: "hh-b" } })).toBe(w.B);
+    expect(() => householdOfJob({ householdId: null, payload: { owner: "nobody" } })).toThrow("no known household");
+    expect(() => householdOfJob({ householdId: null, payload: {} })).toThrow("no known household");
+    await categoriseHousehold(sql, householdOfJob({ householdId: w.A, payload: { owner: "hh-a" } })); // an {owner} job queued before 008
     expect((await sql`select category_id from transactions where id = ${w.t.p3}`)[0]!.category_id).toBe("food.restaurants");
     // One pending categorise per household, deduplicated on the household id.
     await enqueueCategorise(sql, w.A);
@@ -571,8 +572,8 @@ integration("household scoping", (db) => {
     const form = new FormData();
     form.append("file", new File(["web upload bytes"], "web.pdf"));
     const app = new Hono<Env>();
-    app.use("*", async (c, next) => (c.set("userId", w.anna), c.set("householdId", w.A), next()));
-    app.route("/v1", fileRoutes(sql));
+    app.use("*", async (c, next) => (c.set("userId", w.anna), c.set("householdId", w.A), inRequest(appOf(sql), c, next)));
+    app.route("/v1", fileRoutes());
     expect((await app.request("/v1/files", { method: "POST", body: form })).status).toBe(200);
     expect((await sql`select uploaded_by from files where sha256 = ${await put(new TextEncoder().encode("web upload bytes"))}`)[0]!.uploaded_by).toBe(w.anna);
   });

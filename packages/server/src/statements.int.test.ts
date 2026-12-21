@@ -1,7 +1,7 @@
 import type { CsvMapping, Extracted, ParsedDoc } from "@finance/core";
 import { expect, test } from "bun:test";
-import { addFile, hid, integration, routes } from "./int-support";
-import { parseFile } from "./parse-job";
+import { addFile, hid, integration, routes, parseFile } from "./int-support";
+
 
 // Synthetic data only: MUSTER ANNA, Pizzeria Roma, example IBANs.
 const IBAN = "CH9300762011623852957";

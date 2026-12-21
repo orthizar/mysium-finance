@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import type { Sql } from "@finance/core";
 import { Hono } from "hono";
 import { money } from "./money";
 
@@ -20,13 +19,14 @@ test("/insights refuses a malformed month before touching the database", async (
       };
     },
   });
-  const app = new Hono<{ Variables: { userId: string; householdId: string } }>();
+  const app = new Hono<{ Variables: { userId: string; householdId: string; tx: unknown } }>();
   app.use("*", async (c, next) => {
     c.set("userId", "u1");
     c.set("householdId", "h1");
+    c.set("tx", trap as never);
     await next();
   });
-  app.route("/", money(trap as unknown as Sql));
+  app.route("/", money());
   for (const m of ["2025-13", "2025-4", "x", "2025-04-01", "2025-00"]) {
     expect((await app.request(`/insights?month=${m}`)).status).toBe(400);
   }

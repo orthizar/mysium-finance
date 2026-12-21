@@ -1,8 +1,8 @@
 import type { CsvMapping, Extracted, ParsedDoc } from "@finance/core";
 import { expect, test } from "bun:test";
-import { loadMappings, matchOnUpload } from "./csv-job";
-import { addFile, asOwner, hid, integration, routes } from "./int-support";
-import { OCR_NOT_BOOKED, parseFile } from "./parse-job";
+
+import { addFile, asOwner, hid, integration, routes, loadMappings, matchOnUpload, parseFile } from "./int-support";
+import { OCR_NOT_BOOKED } from "./parse-job";
 import { put } from "./store";
 
 // Characterisation of the parse job against a real database: what it writes, replaces and refuses.
