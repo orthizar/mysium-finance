@@ -1,0 +1,23 @@
+{
+  "synthetic": true,
+  "generator": "hand",
+  "parser": "postfinance.kk_interest",
+  "name": "KK_Zinsabschluss_synthetic.pdf",
+  "pages": [
+    {"width":595,"height":842}
+  ],
+  "words": [
+    {"page":1,"text":"Zinsabschluss 2025","x0":40,"y0":42,"x1":112,"y1":50},
+    {"page":1,"text":"Kartenkonto 0000 0000 0000","x0":40,"y0":57,"x1":144,"y1":65},
+    {"page":1,"text":"Datum","x0":40,"y0":82,"x1":65,"y1":90},
+    {"page":1,"text":"Text","x0":112,"y0":82,"x1":128,"y1":90},
+    {"page":1,"text":"Gutschrift","x0":300,"y0":82,"x1":340,"y1":90},
+    {"page":1,"text":"Lastschrift","x0":360,"y0":82,"x1":400,"y1":90},
+    {"page":1,"text":"Saldo","x0":490,"y0":82,"x1":520,"y1":90},
+    {"page":1,"text":"Sollzins 9,5%","x0":112,"y0":97,"x1":164,"y1":105},
+    {"page":1,"text":"1.20","x0":384,"y0":97,"x1":400,"y1":105},
+    {"page":1,"text":"31.12.2025","x0":40,"y0":112,"x1":80,"y1":120},
+    {"page":1,"text":"Kontostand","x0":112,"y0":112,"x1":152,"y1":120},
+    {"page":1,"text":"250.00","x0":496,"y0":112,"x1":520,"y1":120}
+  ]
+}

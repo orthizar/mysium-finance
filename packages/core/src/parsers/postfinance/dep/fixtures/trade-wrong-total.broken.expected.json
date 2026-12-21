@@ -1,0 +1,59 @@
+{
+  "kind": "evidence",
+  "doc": "dep_buy",
+  "fields": {
+    "title": "Transaktionsabrechnung Fondssparplan"
+  },
+  "trades": [
+    {
+      "kind": "buy",
+      "date": "2026-03-14",
+      "isin": "CH0000000001",
+      "name": "Muster Fonds",
+      "units": 10.5,
+      "price": 95.2,
+      "gross": 99960,
+      "commission": 150,
+      "tax": 0,
+      "total": -101110,
+      "box": {
+        "page": 1,
+        "x0": 40,
+        "y0": 107,
+        "x1": 450,
+        "y1": 115
+      }
+    }
+  ],
+  "holdings": [],
+  "boxes": [],
+  "date": "2026-03-14",
+  "checks": [
+    {
+      "name": "position found",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "units × price = Kurswert (rounding)",
+      "expected": 1,
+      "actual": 1,
+      "ok": true,
+      "tolerance": {
+        "rappen": 0,
+        "reason": "units and price are printed rounded"
+      }
+    },
+    {
+      "name": "Kurswert + Kommission = Total",
+      "expected": 101110,
+      "actual": 100110,
+      "ok": false,
+      "kind": "total"
+    }
+  ],
+  "reconciled": false,
+  "txns": [],
+  "account": "123.456.789"
+}

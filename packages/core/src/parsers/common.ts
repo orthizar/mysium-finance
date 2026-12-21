@@ -27,6 +27,10 @@ export interface Check {
   expected: number;
   actual: number;
   ok: boolean;
+  /** "total" ties the parsed items to a figure the document prints; absent means "field". */
+  kind?: "total" | "field";
+  /** Only the issuer's own documented rounding. `rappen` is the accepted |expected - actual|. */
+  tolerance?: { rappen: number; reason: string };
 }
 
 export interface ParsedStatement {
@@ -78,6 +82,9 @@ export const check = (name: string, expected: number, actual: number): Check => 
   actual,
   ok: expected === actual,
 });
+
+/** A check against a figure the document itself prints. The host requires one (host.ts). */
+export const total = (name: string, expected: number, actual: number): Check => ({ ...check(name, expected, actual), kind: "total" });
 
 export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 

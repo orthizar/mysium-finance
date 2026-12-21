@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { extractWords } from "../pdf";
-import { rightAt, textPdf, type PdfItem } from "../test-support/pdf";
-import { parseLohnausweis } from "./lohnausweis";
-import { kindFromName } from "./index";
+import { extractWords } from "../../../pdf";
+import { rightAt, textPdf, type PdfItem } from "../../../test-support/pdf";
+import { parseLohnausweis } from ".";
+import { kindFromName } from "../../index";
 
 /**
  * A synthetic form 11 as a text-layer PDF, laid out like the official form: Ziffer numbers in a

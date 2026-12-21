@@ -1,0 +1,88 @@
+{
+  "kind": "evidence",
+  "doc": "salary_certificate",
+  "fields": {
+    "periodStart": "2025-01-01",
+    "periodEnd": "2025-12-31",
+    "salary": 8000000,
+    "benefits": 100000,
+    "irregular": 500000,
+    "capital": 0,
+    "participations": 0,
+    "boardFees": 0,
+    "other": 0,
+    "gross": 8600000,
+    "social": 460000,
+    "pension": 1050000,
+    "pensionBuyIn": 0,
+    "net": 7190000,
+    "withholdingTax": 0
+  },
+  "trades": [],
+  "holdings": [],
+  "boxes": [
+    {
+      "label": "gross",
+      "box": {
+        "page": 1,
+        "x0": 510,
+        "y0": 112,
+        "x1": 560,
+        "y1": 120
+      }
+    },
+    {
+      "label": "net",
+      "box": {
+        "page": 1,
+        "x0": 510,
+        "y0": 154,
+        "x1": 560,
+        "y1": 162
+      }
+    }
+  ],
+  "date": "2025-12-31",
+  "checks": [
+    {
+      "name": "gross and net found",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "no negative components",
+      "expected": 0,
+      "actual": 0,
+      "ok": true
+    },
+    {
+      "name": "Ziffer headings in order",
+      "expected": 0,
+      "actual": 0,
+      "ok": true
+    },
+    {
+      "name": "Ziffer 1–7 = gross (8)",
+      "expected": 8600000,
+      "actual": 8600000,
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "gross − deductions (9, 10) = net (11)",
+      "expected": 7190000,
+      "actual": 7090000,
+      "ok": false,
+      "kind": "total"
+    },
+    {
+      "name": "period found",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    }
+  ],
+  "reconciled": false,
+  "txns": []
+}

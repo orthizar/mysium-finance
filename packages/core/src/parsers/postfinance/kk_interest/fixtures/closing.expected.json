@@ -1,0 +1,41 @@
+{
+  "kind": "evidence",
+  "doc": "kk_interest",
+  "fields": {
+    "rate": 9.5,
+    "interest": 120,
+    "balance": 25000
+  },
+  "trades": [],
+  "holdings": [],
+  "boxes": [
+    {
+      "label": "interest",
+      "box": {
+        "page": 1,
+        "x0": 112,
+        "y0": 97,
+        "x1": 400,
+        "y1": 105
+      }
+    }
+  ],
+  "date": "2025-12-31",
+  "account": "000000000000",
+  "checks": [
+    {
+      "name": "balance found",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "interest line found",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    }
+  ],
+  "reconciled": true,
+  "txns": []
+}

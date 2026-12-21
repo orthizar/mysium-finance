@@ -1,5 +1,6 @@
-import { wordLines, type PdfText } from "../pdf";
-import { amounts, box, check, evidence, isoDate, sum, text, type ParsedEvidence } from "./common";
+import { wordLines, type PdfText } from "../../../pdf";
+import { amounts, box, check, evidence, isoDate, sum, text, total as totalCheck, type ParsedEvidence } from "../../common";
+import { detector, type Parser } from "../../contract";
 
 /**
  * E-Finance payment confirmation (`CRE_*`, "Zahlungsbestätigung"). The debit
@@ -22,7 +23,7 @@ export function parseCre(pdf: PdfText): ParsedEvidence {
   const fee = amounts(ls.find((l) => /^Preis\b/.test(text(l))) ?? []).at(-1)?.r ?? 0;
   const checks = [
     check("payments found", 1, payments.length ? 1 : 0),
-    check("payments = Total", total, sum(payments.map((p) => p.amount))),
+    totalCheck("payments = Total", total, sum(payments.map((p) => p.amount))),
   ];
   return evidence("payment_confirmation", checks, {
     date,
@@ -35,3 +36,16 @@ export function parseCre(pdf: PdfText): ParsedEvidence {
     boxes: payments.map((p) => ({ label: p.recipient[0] ?? "payment", box: p.box })),
   });
 }
+
+export const parser: Parser = {
+  id: "postfinance.cre",
+  kind: "cre",
+  institution: "PostFinance",
+  country: "CH",
+  docType: "evidence",
+  detect: detector(
+    (name) => name.startsWith("CRE_"),
+    (page1) => page1.some((l) => /Zahlungsbestätigung/.test(l)),
+  ),
+  parse: (doc) => parseCre(doc.pdf!),
+};

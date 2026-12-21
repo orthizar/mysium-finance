@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "generator": "hand",
+  "parser": "postfinance.dep",
+  "name": "DEP_synthetic.pdf",
+  "pages": [
+    {"width":595,"height":842}
+  ],
+  "words": [
+    {"page":1,"text":"Transaktionsabrechnung Fondssparplan","x0":40,"y0":42,"x1":184,"y1":50},
+    {"page":1,"text":"Datum: 14.03.2026","x0":40,"y0":57,"x1":108,"y1":65},
+    {"page":1,"text":"Depot-Nr.: 123.456.789","x0":40,"y0":72,"x1":128,"y1":80},
+    {"page":1,"text":"Position","x0":40,"y0":92,"x1":72,"y1":100},
+    {"page":1,"text":"Anteile","x0":330,"y0":92,"x1":358,"y1":100},
+    {"page":1,"text":"Kurs","x0":430,"y0":92,"x1":446,"y1":100},
+    {"page":1,"text":"Muster Fonds","x0":40,"y0":107,"x1":88,"y1":115},
+    {"page":1,"text":"10.500","x0":330,"y0":107,"x1":354,"y1":115},
+    {"page":1,"text":"95.20","x0":430,"y0":107,"x1":450,"y1":115},
+    {"page":1,"text":"ISIN CH0000000001","x0":40,"y0":122,"x1":108,"y1":130},
+    {"page":1,"text":"Kurswert","x0":40,"y0":142,"x1":72,"y1":150},
+    {"page":1,"text":"999.60","x0":516,"y0":142,"x1":540,"y1":150},
+    {"page":1,"text":"Kommission","x0":40,"y0":157,"x1":80,"y1":165},
+    {"page":1,"text":"1.50","x0":524,"y0":157,"x1":540,"y1":165},
+    {"page":1,"text":"Total","x0":40,"y0":172,"x1":60,"y1":180},
+    {"page":1,"text":"1'011.10","x0":508,"y0":172,"x1":540,"y1":180}
+  ]
+}

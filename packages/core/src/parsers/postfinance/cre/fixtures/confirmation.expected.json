@@ -1,0 +1,52 @@
+{
+  "kind": "evidence",
+  "doc": "payment_confirmation",
+  "fields": {
+    "payments": 2,
+    "total": 7000,
+    "fee": 0,
+    "recipient": "Pizzeria Roma"
+  },
+  "trades": [],
+  "holdings": [],
+  "boxes": [
+    {
+      "label": "Pizzeria Roma",
+      "box": {
+        "page": 1,
+        "x0": 40,
+        "y0": 97,
+        "x1": 540,
+        "y1": 105
+      }
+    },
+    {
+      "label": "MUSTER ANNA",
+      "box": {
+        "page": 1,
+        "x0": 40,
+        "y0": 127,
+        "x1": 540,
+        "y1": 135
+      }
+    }
+  ],
+  "date": "2026-03-14",
+  "checks": [
+    {
+      "name": "payments found",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "payments = Total",
+      "expected": 7000,
+      "actual": 7000,
+      "ok": true,
+      "kind": "total"
+    }
+  ],
+  "reconciled": true,
+  "txns": []
+}

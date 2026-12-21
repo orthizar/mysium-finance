@@ -160,3 +160,25 @@ Accepted by the maintainer; each is reflected in the Design above.
   CC0-1.0, and the fixtures directories carry that notice.
 - **Fixtures are words JSON**, not PDFs. Additionally maintainers keep one or two generated
   synthetic PDFs for end-to-end extraction tests of `pdf.ts`, so pdf.js changes are still covered.
+
+## Implementation notes (contract, registry, host rules)
+
+The anonymiser and generator are still open. Where the code differs from the text above:
+
+- **Versions stay derived, per parser.** `PARSER_VERSION` had become a source hash before
+  implementation, so there is no hand-bumped `version` field and no "bump it" rule in CI.
+  `versionOf(id)` hashes the parser's module, everything it imports at run time (shared helpers,
+  `pdf.ts`) and `host.ts`. `camt053` and `csv` hash their module and imports. A document without a
+  parser hashes all sources, so it shows as outdated when a parser appears or changes.
+- **Seven parsers** moved: the six listed and `ch.lohnausweis`. `camt053` and `csv` do not fit
+  `parse(doc) -> ParseResult` (several statements, a user mapping) and are not plug-ins yet.
+- **Host rules** live in `host.ts` and are applied by `parse()`, the only way `parse-job.ts` runs a
+  parser. A `total` check is required for statements that may book and for evidence with trades or
+  holdings. Single-booking proofs and evidence with fields only (card interest, e-tax statement)
+  print no total, never book, and reconcile on their field checks. `Check.kind` is optional and
+  absent means `field`; `tolerance` is `{ rappen, reason }`.
+- **Routing is unchanged**: by file name (`files.kind`). `detect` adds a title signal for RFC 0004;
+  the titles are not yet verified against real documents, and the issuer's name is not used
+  because it may be a logo, not text.
+- **Migration 011** maps `parses.parser` to the id.
+

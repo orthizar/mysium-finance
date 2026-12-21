@@ -118,7 +118,7 @@ integration("parse job", (db) => {
     expect(seen).toBe("rep");
     expect((await one(sql`select kind from files where id = ${id}`)).kind).toBe("rep");
     expect((await rowCounts(sql, owner)).transactions).toBe(3);
-    expect((await currentParse(sql, id)).parser).toBe("rep");
+    expect((await currentParse(sql, id)).parser).toBe("postfinance.rep");
     // A known kind is kept, whatever the name says.
     const other = await addFile(sql, owner, "REP_other.pdf", "kk", "application/pdf", "p-reclass-2");
     await parseFile(sql, other, extract, (kind) => { seen = kind; return statement({ periodStart: "2025-05-01", periodEnd: "2025-05-31", txns: [] }); });
@@ -159,7 +159,7 @@ integration("parse job", (db) => {
     // Absent means SQL NULL, not a JSON null.
     expect((await one(sql`select count(*)::int as n from transactions where household_id = ${hid(sql, owner)} and fx is null`)).n).toBe(2);
     const p = await currentParse(sql, id);
-    expect(p).toMatchObject({ parser: "rep", status: "ok", error: null });
+    expect(p).toMatchObject({ parser: "postfinance.rep", status: "ok", error: null });
     expect(p.pages).toEqual(words.pages);
     expect(p.summary).toEqual({ account: IBAN_SPACED, kind: "account", proof: false, periodStart: "2025-01-01", periodEnd: "2025-01-31", opening: 100000, closing: 80525, count: 3 });
     expect(checkNames(p)).toEqual(["opening + entries = closing", COVERAGE]);
@@ -211,7 +211,7 @@ integration("parse job", (db) => {
     await parseFile(sql, id, extractOcr, parseWith(statement()));
     expect(await rowCounts(sql, owner)).toMatchObject({ statements: 0, transactions: 0, trades: 0, holdings: 0, fees: 0 });
     const p = await currentParse(sql, id);
-    expect(p).toMatchObject({ status: "review", error: OCR_NOT_BOOKED, parser: "rep" });
+    expect(p).toMatchObject({ status: "review", error: OCR_NOT_BOOKED, parser: "postfinance.rep" });
     expect(p.summary).toEqual({ kind: "account", ocr: true, count: 0 });
     expect(p.checks).toEqual([{ name: "opening + entries = closing", ok: true, expected: 0, actual: 0 }]);
     expect(p.pages).toEqual(words.pages);
@@ -270,7 +270,7 @@ integration("parse job", (db) => {
     await parseFile(sql, id, extract, parseWith(statement()));
     await parseFile(sql, id, async () => ({ pdf: noWords, ocr: false }), parseWith(statement()));
     expect(await rowCounts(sql, owner)).toMatchObject({ statements: 0, transactions: 0 });
-    expect(await currentParse(sql, id)).toMatchObject({ status: "review", error: "no parser for this document type yet", parser: "rep", checks: [], summary: {} });
+    expect(await currentParse(sql, id)).toMatchObject({ status: "review", error: "no parser for this document type yet", parser: "postfinance.rep", checks: [], summary: {} });
     await parseFile(sql, id, async () => ({ pdf: noWords, ocr: true }), parseWith(statement()));
     expect((await currentParse(sql, id)).error).toBe("read by OCR; no parser for this document type yet");
     await parseFile(sql, id, async () => ({ pdf: noWords, ocr: false, note: "OCR timed out" }), parseWith(statement()));

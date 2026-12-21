@@ -15,6 +15,7 @@
 - [ ] Schema change: new append-only migration, no applied one edited
 - [ ] No real financial documents or personal data, including in fixtures and logs
 - [ ] Amounts are integer Rappen, no floats
+- [ ] Fixtures I add are synthetic and dedicated under CC0-1.0
 - [ ] Touches `.github/`, Dockerfiles, secrets or dependencies: said so here
 
 ## AI assistance

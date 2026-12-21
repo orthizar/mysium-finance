@@ -1,0 +1,114 @@
+{
+  "kind": "card",
+  "account": "000000000000",
+  "periodStart": "2026-01-01",
+  "periodEnd": "2026-01-31",
+  "opening": -10000,
+  "closing": -4570,
+  "txns": [
+    {
+      "date": "2026-01-05",
+      "amount": 10000,
+      "currency": "CHF",
+      "text": "Zahlung",
+      "details": [],
+      "boxes": [
+        {
+          "page": 1,
+          "x0": 40,
+          "y0": 132,
+          "x1": 540,
+          "y1": 140
+        }
+      ]
+    },
+    {
+      "date": "2026-01-10",
+      "purchaseDate": "2026-01-09",
+      "amount": -3250,
+      "currency": "CHF",
+      "text": "Pizzeria Roma Zürich CHE",
+      "details": [],
+      "boxes": [
+        {
+          "page": 1,
+          "x0": 40,
+          "y0": 177,
+          "x1": 540,
+          "y1": 185
+        },
+        {
+          "page": 1,
+          "x0": 40,
+          "y0": 192,
+          "x1": 84,
+          "y1": 200
+        }
+      ],
+      "categoryHint": "Restaurants"
+    },
+    {
+      "date": "2026-01-20",
+      "purchaseDate": "2026-01-19",
+      "amount": -1318,
+      "currency": "CHF",
+      "text": "Muster Shop Berlin",
+      "details": [],
+      "boxes": [
+        {
+          "page": 1,
+          "x0": 40,
+          "y0": 207,
+          "x1": 540,
+          "y1": 215
+        },
+        {
+          "page": 1,
+          "x0": 40,
+          "y0": 222,
+          "x1": 136,
+          "y1": 230
+        }
+      ],
+      "foreign": {
+        "currency": "EUR",
+        "amount": 1400,
+        "rate": 0.9414
+      }
+    }
+  ],
+  "checks": [
+    {
+      "name": "summary found",
+      "expected": 1,
+      "actual": 1,
+      "ok": true
+    },
+    {
+      "name": "previous + payments + transactions = new (5 Rp. rounding)",
+      "expected": 4570,
+      "actual": 4570,
+      "ok": true,
+      "kind": "total",
+      "tolerance": {
+        "rappen": 0,
+        "reason": "card bill balance rounded to 5 Rappen"
+      }
+    },
+    {
+      "name": "payments = Total Zahlungen",
+      "expected": 10000,
+      "actual": 10000,
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "transactions = Total Transaktionen",
+      "expected": -4568,
+      "actual": -4568,
+      "ok": true,
+      "kind": "total"
+    }
+  ],
+  "reconciled": true
+}
