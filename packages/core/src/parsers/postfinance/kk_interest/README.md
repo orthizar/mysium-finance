@@ -1,3 +1,20 @@
+---
+# Words the anonymiser keeps (whole words or phrases). Never a person's name, place or number.
+boilerplate:
+  - "PostFinance"
+  - "Zinsabschluss"
+  - "Kartenkonto"
+  - "Datum"
+  - "Text"
+  - "Gutschrift"
+  - "Lastschrift"
+  - "Saldo zu Ihren Gunsten"
+  - "Saldo"
+  - "Kontostand"
+  - "Sollzins"
+  - "Habenzins"
+  - "Total"
+---
 # postfinance.kk_interest
 
 Card account interest closing (`KK_Zinsabschluss_*`). Evidence only.

@@ -1,3 +1,23 @@
+---
+# Words the anonymiser keeps (whole words or phrases). Never a person's name, place or number.
+boilerplate:
+  - "PostFinance"
+  - "Kontoauszug"
+  - "Buchungsnachweis"
+  - "IBAN"
+  - "Datum"
+  - "Text"
+  - "Gutschrift"
+  - "Lastschrift"
+  - "Valuta"
+  - "Saldo"
+  - "Kontostand"
+  - "Total"
+  - "Übertrag"
+  - "Bitte überprüfen"
+  - "Freundliche Grüsse"
+  - "Seite"
+---
 # postfinance.rep
 
 PostFinance account statement (Kontoauszug, `REP_*`), and the single-booking Buchungsnachweis.

@@ -1,3 +1,31 @@
+---
+# Words the anonymiser keeps (whole words or phrases). Never a person's name, place or number.
+boilerplate:
+  - "PostFinance"
+  - "Kartenkonto"
+  - "Rechnungsperiode"
+  - "Übersichtsperiode"
+  - "Saldo letzte Rechnung"
+  - "Saldo letzte Übersicht"
+  - "Total Zahlungen"
+  - "Total Transaktionen"
+  - "Saldo neue Rechnung"
+  - "Saldo neue Übersicht"
+  - "Total Kartenkonto"
+  - "Total"
+  - "Ihre Zahlungen"
+  - "Transaktionen"
+  - "Buchung"
+  - "Einkauf"
+  - "Betrag in CHF"
+  - "Zahlung"
+  - "Kurs"
+  - "vom"
+  - "Bearbeitungszuschlag"
+  - "Übertrag"
+  - "Seite"
+  - "Visa"
+---
 # postfinance.kk
 
 PostFinance Visa bill (`KK_Abrechnung_*`), including the prepaid overview.

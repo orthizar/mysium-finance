@@ -1,3 +1,15 @@
+---
+# Words the anonymiser keeps (whole words or phrases). Never a person's name, place or number.
+boilerplate:
+  - "PostFinance"
+  - "Zahlungsbestätigung"
+  - "Datum"
+  - "Empfänger"
+  - "Betrag"
+  - "Währung"
+  - "Total"
+  - "Preis"
+---
 # postfinance.cre
 
 E-Finance payment confirmation (`CRE_*`, Zahlungsbestätigung). Evidence only.
