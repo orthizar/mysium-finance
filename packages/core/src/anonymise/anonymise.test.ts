@@ -132,6 +132,16 @@ test("birth dates are not merely shifted, and the column layout is kept", () => 
   }
 });
 
+test("identifiers that look like a date or a year are replaced, not shifted", () => {
+  const pdf = statement();
+  pdf.words.push(w("Konto 25.90.45 - 2025 Boudry", 112, 270));
+  for (let seed = 0; seed < 10; seed++) {
+    const line = anonymise(pdf, "postfinance.rep", seed).fixture.words.find((x) => x.y1 === 270)!.text;
+    expect(line).not.toMatch(/90\.45|2025|2024|2023|Boudry|Konto/);
+    expect(line).toMatch(/ 00\.00\.0\d - 000\d /);
+  }
+});
+
 test("repeated values get the same placeholder, different ones different", () => {
   const pdf = statement();
   pdf.words.push(w("Metzgerei Abgottspon", 112, 270), w("Coiffeur Imboden", 112, 285));

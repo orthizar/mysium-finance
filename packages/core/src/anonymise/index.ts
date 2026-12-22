@@ -65,6 +65,12 @@ export interface Token {
   keep: boolean;
 }
 
+/** Day and month that exist. */
+function calendar(date: string): boolean {
+  const [d, m] = date.split(".").map(Number);
+  return d! >= 1 && d! <= 31 && m! >= 1 && m! <= 12;
+}
+
 function tokenise(words: { text: string }[]): Token[] {
   return words.flatMap((w, word) =>
     [...w.text.matchAll(TOKEN)].map((m) => ({
@@ -72,7 +78,8 @@ function tokenise(words: { text: string }[]): Token[] {
       start: m.index,
       end: m.index + m[0].length,
       text: m[0],
-      type: (m.groups!.iban ? "iban" : m.groups!.date ? "date" : m.groups!.num ? "num" : "other") as Token["type"],
+      // "25.90.45" looks like a date but is some identifier: shifting it would all but keep it.
+      type: (m.groups!.iban ? "iban" : m.groups!.date && calendar(m[0]) ? "date" : m.groups!.num ? "num" : "other") as Token["type"],
       keep: false,
     })),
   );
@@ -331,7 +338,7 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
           if (f) value = f.whole ? format(Math.round(f.value / 100), 0, f.trailing, f.separator) : format(f.value, f.dp, f.trailing, f.separator);
           else if (t.type === "iban") value = make.iban(t.text);
           // A title's year ("Zinsabschluss 2025"); an older one could be a year of birth.
-          else if (/^20\d\d$/.test(t.text) && Number(t.text) >= maxYear - 1 && l.tokens[l.tokens.indexOf(t) - 1]?.keep) value = String(Number(t.text) - Math.max(years, 1));
+          else if (/^20\d\d$/.test(t.text) && Number(t.text) >= maxYear - 1 && /^(Zinsabschluss|E-Steuerauszug)$/.test(l.tokens[l.tokens.indexOf(t) - 1]?.text ?? "")) value = String(Number(t.text) - Math.max(years, 1));
           else if (/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(t.text)) value = make.isin(t.text);
           else if (/^\d+(,\d+)?%$/.test(t.text)) value = t.text.replace(/\d/g, () => String(r.int(1, 9)));
           else {
