@@ -1,6 +1,6 @@
 # RFC 0006: Inference provider adapters
 
-- Status: Draft
+- Status: Accepted (2026-12-22)
 - Author: AI-drafted (Claude Code), for maintainer review
 - Date: 2026-12-22
 - Roadmap issue: #22
@@ -103,3 +103,7 @@ Decisions for the maintainer:
    configured.
 2. **Which adapter ships first?** Proposed: Ollama (local, nothing leaves), then the other two.
 3. **One provider for text and vision**, as proposed, or separate providers?
+
+## Decision record
+
+Accepted by the maintainer (2026-12-22) with a per-household opt-in in addition to the operator setting; other open decisions take the proposed option.

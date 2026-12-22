@@ -1,6 +1,6 @@
 # RFC 0008: eCH-0196 e-tax statement
 
-- Status: Draft
+- Status: Accepted (2026-12-22)
 - Author: AI-drafted (Claude Code), for maintainer review
 - Date: 2026-12-22
 - Roadmap issue: #18
@@ -91,3 +91,7 @@ Decisions for the maintainer:
    statement? Proposed: yes, per depot and ISIN.
 3. **"All cantons"** is read as: the national standard, any canton code, canton-specific totals
    stored. Is per-canton tax treatment out of scope (proposed)?
+
+## Decision record
+
+Accepted by the maintainer (2026-12-22), including barcode reading with zxing-wasm after a short spike; other open decisions take the proposed option.

@@ -1,6 +1,6 @@
 # RFC 0009: Safe de-duplication so OCR-read documents can book
 
-- Status: Draft
+- Status: Accepted (2026-12-22)
 - Author: AI-drafted (Claude Code), for maintainer review
 - Date: 2026-12-22
 - Roadmap issue: #63
@@ -100,3 +100,7 @@ Decisions for the maintainer:
    whose neighbouring statement chains?
 2. **Replacement deletes the scan's bookings** automatically (proposed), or asks first?
 3. **Card bills from scans:** stay excluded (proposed), or get their own rule later?
+
+## Decision record
+
+Accepted by the maintainer (2026-12-22): a person confirms each scan before it books; other open decisions take the proposed option.
