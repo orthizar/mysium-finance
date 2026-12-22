@@ -13,7 +13,7 @@ const SAMPLE = 50;
 /** Days between runs. */
 const EVERY_DAYS = 7;
 
-/** What a run found. It is kept in the payload of its job: hashes and counts, no household. */
+/** What a run found, over the whole instance. It is kept in the payload of its job: hashes and a count, no household. */
 export interface ScrubReport {
   finishedAt: string;
   /** Blobs older than a day that no household of this database has a file with. Counted, never deleted. */
@@ -21,8 +21,8 @@ export interface ScrubReport {
   /** Hashes of files rows without a blob, and of blobs whose bytes no longer match their name. */
   missing: string[];
   corrupt: string[];
-  /** Blobs that could not be checked (the store or the lookup failed). */
-  errors: number;
+  /** Hashes that could not be checked (the store or the lookup failed). */
+  unchecked: string[];
 }
 
 /**
@@ -36,9 +36,9 @@ export async function scrub(pool: Sql, store: BlobStore = blobs(), { now = Date.
   // Listed first, asked second: a file uploaded in between has its row, and is looked at again below.
   const referenced = new Set(await systemTx(pool, async (tx) => (await tx`select blob_hashes() as sha256`).map((r) => r.sha256 as string)));
 
-  const report: ScrubReport = { finishedAt: "", orphans: 0, missing: [], corrupt: [], errors: 0 };
+  const report: ScrubReport = { finishedAt: "", orphans: 0, missing: [], corrupt: [], unchecked: [] };
   const failed = (sha256: string, e: unknown) => {
-    report.errors++;
+    report.unchecked.push(sha256);
     console.error(`[scrub] ${sha256}: ${e instanceof Error ? e.message : e}`);
   };
 
@@ -52,13 +52,16 @@ export async function scrub(pool: Sql, store: BlobStore = blobs(), { now = Date.
     if (stored.has(sha256)) continue;
     try {
       // Under the lock, so a deletion in progress is not reported.
-      if ((await withBlobLock(pool, sha256, async (used) => used && !(await store.has({ sha256 })))) === true) report.missing.push(sha256);
+      if ((await withBlobLock(pool, sha256, async (used) => used && !(await store.has({ sha256 })))) === true) {
+        report.missing.push(sha256);
+        console.error(`[scrub] missing ${sha256}`);
+      }
     } catch (e) {
       failed(sha256, e);
     }
   }
 
-  // A random sample, and whatever was corrupt last time, so that a finding stays until it is fixed.
+  // A random sample, and whatever `recheck` names, so that a finding stays until it is fixed.
   const present = [...referenced].filter((s) => stored.has(s));
   for (let i = 0; i < Math.min(sample, present.length); i++) {
     const j = i + Math.floor(Math.random() * (present.length - i));
@@ -66,7 +69,10 @@ export async function scrub(pool: Sql, store: BlobStore = blobs(), { now = Date.
   }
   for (const sha256 of new Set([...present.slice(0, sample), ...recheck.filter((s) => referenced.has(s) && stored.has(s))])) {
     try {
-      if (sha256Of(await store.get({ sha256 })) !== sha256) report.corrupt.push(sha256);
+      if (sha256Of(await store.get({ sha256 })) !== sha256) {
+        report.corrupt.push(sha256);
+        console.error(`[scrub] corrupt ${sha256}`);
+      }
     } catch (e) {
       if (!(e instanceof BlobNotFoundError)) failed(sha256, e); // deleted meanwhile, or missing next run
     }
@@ -93,20 +99,26 @@ export async function enqueueScrubIfDue(pool: Sql): Promise<void> {
 
 /** What the worker does with a scrub job. */
 export async function runScrubJob(pool: Sql, jobId: number, store: BlobStore = blobs()): Promise<ScrubReport> {
-  const report = await scrub(pool, store, { recheck: (await lastReport(pool))?.corrupt });
+  const last = await lastReport(pool);
+  // What was corrupt or could not be read last time is read again.
+  const report = await scrub(pool, store, { recheck: [...(last?.corrupt ?? []), ...(last?.unchecked ?? [])] });
   await pool`update jobs set payload = ${pool.json({ report } as never)} where id = ${jobId}`;
-  console.log(`[scrub] ${report.orphans} orphans, ${report.missing.length} missing, ${report.corrupt.length} corrupt, ${report.errors} errors`);
+  console.log(`[scrub] ${report.orphans} orphans, ${report.missing.length} missing, ${report.corrupt.length} corrupt, ${report.unchecked.length} unchecked`);
   return report;
 }
 
 /**
- * The last run as one caller of /v1/status may see it: missing and corrupt originals only as the ids
- * of files they can see. The orphan counts belong to no household. Null before the first run.
+ * The last run as a household admin may see it (/v1/status): only findings about documents the caller
+ * can see, by id and name. Nothing instance-wide: the orphan count, and any total of findings, would
+ * tell one household about what others store; the operator has those in the worker's log.
+ * Undefined for a member who is not an admin, null before the first run.
  */
 export async function storageReport(sql: Scoped, d: Db, ctx: Ctx) {
+  const [me] = await sql`select role from list_household_members() where user_id = ${ctx.userId}`;
+  if (me?.role !== "admin") return undefined;
   const r = await lastReport(sql);
   if (!r) return null;
-  const idsOf = async (hashes: string[]) =>
-    hashes.length ? (await d.select({ id: files.id }).from(files).where(and(inArray(files.sha256, hashes), visible(files, ctx)))).map((f) => f.id) : [];
-  return { checkedAt: r.finishedAt, orphans: r.orphans, errors: r.errors, missing: await idsOf(r.missing), corrupt: await idsOf(r.corrupt) };
+  const documents = async (hashes: string[] = []) =>
+    hashes.length ? d.select({ id: files.id, name: files.name }).from(files).where(and(inArray(files.sha256, hashes), visible(files, ctx))).orderBy(files.name) : [];
+  return { checkedAt: r.finishedAt, missing: await documents(r.missing), corrupt: await documents(r.corrupt), unchecked: await documents(r.unchecked) };
 }

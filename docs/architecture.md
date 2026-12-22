@@ -86,9 +86,12 @@ store, compares it with the hashes of all households' files and
 - reports files whose blob is missing, and re-hashes a random sample of 50 (plus last run's corrupt
   ones) and reports mismatches. It never repairs or removes either: restore them from a backup.
 
-`GET /v1/status` returns the last run as `storage` (null before the first): `checkedAt`, `orphans`,
-`errors`, and `missing` and `corrupt` as ids of the caller's own
-visible files. To run it now, insert the job:
+`GET /v1/status` returns the last run to **household admins only** as `storage` (absent for other
+members, null before the first run): `checkedAt`, and `missing`, `corrupt` and `unchecked` as the
+id and name of the caller's own visible files. Settings shows it under "Stored documents". Nothing
+instance-wide is returned (no orphan count, no totals), because it would tell one household what
+others store; the operator reads the worker's log. A finding on a member's private document is shown
+to that member only if they are an admin. To run it now, insert the job:
 `insert into jobs (kind, payload) values ('scrub', '{}')`.
 
 ## Scans and photos (OCR)
