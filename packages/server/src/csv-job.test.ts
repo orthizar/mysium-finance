@@ -85,9 +85,19 @@ test("testing a mapping: preview rows, parse result, problems", () => {
   expect(testMapping(new TextEncoder().encode('a;"cut'), ";").error).toMatch(/unterminated/);
 });
 
+const numbered = (n: number) => new TextEncoder().encode(Array.from({ length: n }, (_, i) => `r${i}`).join("\n"));
+const shown = (n: number, skipLines?: number, footerLines?: number) => testMapping(numbered(n), ";", undefined, { skipLines, footerLines }).rows.map((r) => r.line);
+
 test("the preview keeps both ends of a long file", () => {
-  const bytes = new TextEncoder().encode(Array.from({ length: 100 }, (_, i) => `r${i}`).join("\n"));
-  const lines = testMapping(bytes, ";").rows.map((r) => r.line);
-  expect(lines).toHaveLength(23);
-  expect(lines.at(-1)).toBe(99);
+  const lines = shown(1000);
+  expect(lines).toHaveLength(40);
+  expect(lines.at(-1)).toBe(999);
+});
+
+test("the preview follows a long preamble and a long footer", () => {
+  const lines = shown(1000, 50, 25);
+  expect(lines).toContain(50); // the header row
+  expect(lines).toContain(51); // and bookings after it
+  expect(lines).toContain(1000 - 25); // the first footer line
+  expect(shown(1000, 1e9, 1e9).length).toBeLessThanOrEqual(460);
 });

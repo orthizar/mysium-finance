@@ -20,14 +20,18 @@ interface Preview {
   result?: { problem?: string; reconciled: boolean; checks: Check[]; opening?: number; closing?: number; count: number; txns: { date: string; amount: number; text: string }[] };
 }
 
-const HEAD = 15;
-const TAIL = 8;
+// Records shown beyond the preamble and the footer the mapping declares, and how far those are followed.
+const HEAD = 30;
+const TAIL = 10;
+const MAX_DECLARED = 200;
+const declared = (n: unknown) => (typeof n === "number" && n > 0 ? Math.min(Math.floor(n), MAX_DECLARED) : 0);
 
 /**
  * Try a mapping against a sample without storing anything: the first and last records (for choosing
- * columns and cells), and, when a mapping is given, what the parser makes of the file.
+ * columns and cells; `layout` widens them past a long preamble or footer), and, when a mapping is
+ * given, what the parser makes of the file.
  */
-export function testMapping(bytes: Uint8Array, delimiter: string, mapping?: unknown): Preview {
+export function testMapping(bytes: Uint8Array, delimiter: string, mapping?: unknown, layout: { skipLines?: unknown; footerLines?: unknown } = {}): Preview {
   const text = decodeCsv(bytes);
   let all: string[][];
   try {
@@ -37,7 +41,7 @@ export function testMapping(bytes: Uint8Array, delimiter: string, mapping?: unkn
   }
   const rows = all
     .map((cells, line) => ({ line, cells }))
-    .filter(({ line }) => line < HEAD || line >= all.length - TAIL)
+    .filter(({ line }) => line < declared(layout.skipLines) + HEAD || line >= all.length - declared(layout.footerLines) - TAIL)
     .map(({ line, cells }) => ({ line, cells: cells.slice(0, 40).map((c) => c.slice(0, 120)) }));
   const out = { total: all.length, rows };
   if (mapping === undefined) return out;
@@ -69,11 +73,13 @@ export function csvRoutes() {
 
   // The sample travels as base64: it keeps the file's bytes (and so its encoding) through the web app's JSON proxy.
   app.post("/csv-mappings/test", async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { sample?: unknown; delimiter?: unknown; mapping?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as { sample?: unknown; delimiter?: unknown; mapping?: unknown; skipLines?: unknown; footerLines?: unknown } | null;
     const { sample, delimiter = ",", mapping } = body ?? {};
     if (typeof sample !== "string" || typeof delimiter !== "string" || delimiter.length !== 1 || /["\r\n]/.test(delimiter)) return c.json({ error: "sample (base64) and a one-character delimiter are required" }, 400);
     if (sample.length > Math.ceil(MAX_CSV_BYTES / 3) * 4) return c.json({ error: "CSV larger than 5 MB" }, 413);
-    return c.json(testMapping(Buffer.from(sample, "base64"), delimiter, mapping));
+    const bytes = Buffer.from(sample, "base64");
+    if (bytes.length > MAX_CSV_BYTES) return c.json({ error: "CSV larger than 5 MB" }, 413);
+    return c.json(testMapping(bytes, delimiter, mapping, body ?? {}));
   });
 
   const remove = async (c: Context<Env>, name: string) => {

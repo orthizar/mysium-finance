@@ -87,9 +87,30 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
   const [result, setResult] = useState<TestResult>();
   const [errors, setErrors] = useState<FieldErrors & { sample?: string }>({});
   const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState<"read" | "test" | "save">();
+  const [busy, setBusy] = useState<"test" | "save">();
+  const [reading, setReading] = useState(false);
   const [dirty, setDirty] = useState(false);
   const latest = useRef(0); // an older answer must not overwrite a newer one
+  const skip = count(form.skipLines);
+  const footer = count(form.footerLines);
+
+  // The preview follows the sample, the separator and the preamble and footer, after a pause in typing.
+  useEffect(() => {
+    if (!sample) return;
+    let stale = false;
+    setReading(true);
+    const timer = setTimeout(async () => {
+      const p = await post({ sample: sample.base64, delimiter: form.delimiter, skipLines: skip, footerLines: footer });
+      if (stale) return;
+      setReading(false);
+      setProblem("failed" in p ? p.failed : undefined);
+      if (!("failed" in p)) setPreview(p);
+    }, 300);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [sample, form.delimiter, skip, footer]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -106,27 +127,18 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
     setDirty(true);
   }
 
-  async function read(next: { name: string; base64: string }, delimiter: string) {
-    const turn = ++latest.current;
-    setBusy("read");
-    setProblem(undefined);
-    setResult(undefined);
-    const p = await post({ sample: next.base64, delimiter });
-    if (turn !== latest.current) return setBusy(undefined);
-    setBusy(undefined);
-    if ("failed" in p) return setProblem(p.failed);
-    setPreview(p);
-  }
-
   async function choose(file: File | undefined) {
     if (!file) return;
     setPreview(undefined);
     setSample(undefined);
+    setReading(false);
+    setResult(undefined);
+    setProblem(undefined);
+    latest.current++;
     if (file.size > MAX_BYTES) return setErrors((e) => ({ ...e, sample: "The file is larger than 5 MB." }));
     const next = { name: file.name, base64: toBase64(new Uint8Array(await file.arrayBuffer())) };
     setSample(next);
     setErrors((e) => ({ ...e, sample: undefined }));
-    await read(next, form.delimiter);
   }
 
   async function run(save: boolean) {
@@ -144,7 +156,7 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
     const turn = ++latest.current;
     setBusy(save ? "save" : "test");
     const mapping = toMapping(form);
-    const p = await post({ sample: sample!.base64, delimiter: form.delimiter, mapping });
+    const p = await post({ sample: sample!.base64, delimiter: form.delimiter, skipLines: skip, footerLines: footer, mapping });
     if (turn !== latest.current) return setBusy(undefined);
     if ("failed" in p) {
       setBusy(undefined);
@@ -161,8 +173,6 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
     router.refresh();
   }
 
-  const skip = count(form.skipLines);
-  const footer = count(form.footerLines);
   const columns = columnChoices(preview, skip, form.header);
   const anchors = anchorChoices(preview, skip, footer);
 
@@ -176,17 +186,14 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
       {(p) => <Pick {...p} value={form[k]} choices={anchors} onChange={(v) => set({ [k]: v })} empty="Choose a cell" />}
     </Field>
   );
-  const select = (k: "dateFormat" | "decimal" | "thousands" | "delimiter", label: string, options: [string, string][], after?: (v: string) => void) => (
+  const select = (k: "dateFormat" | "decimal" | "thousands" | "delimiter", label: string, options: [string, string][]) => (
     <Field id={k} label={label}>
       {(p) => (
         <select
           {...p}
           className={control}
           value={form[k]}
-          onChange={(e) => {
-            set({ [k]: e.target.value });
-            after?.(e.target.value);
-          }}
+          onChange={(e) => set({ [k]: e.target.value })}
         >
           {/* A stored mapping may use a value that is not offered here: keep it. */}
           {!options.some(([v]) => v === form[k]) && <option value={form[k]}>{form[k]}</option>}
@@ -249,7 +256,6 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
             ["\t", "Tab"],
             ["|", "Vertical bar ( | )"],
           ],
-          (d) => sample && void read(sample, d),
         )}
         {preview?.error && (
           <p role="alert" className="text-sm text-critical">
@@ -404,7 +410,7 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
       </section>
 
       <div role="status" className="space-y-3">
-        {busy && <p className="text-sm">{busy === "read" ? "Reading the sample…" : "Testing…"}</p>}
+        {(busy || reading) && <p className="text-sm">{busy ? "Testing…" : "Reading the sample…"}</p>}
         {result && <Result result={result} />}
       </div>
       {problem && (

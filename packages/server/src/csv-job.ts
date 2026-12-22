@@ -2,12 +2,12 @@ import { db, decodeCsv, orm, parseCsv, schema, validateMapping, versionOf, type 
 const { and, eq, isNull } = orm;
 import { accountRegistered, coverageOf, foreignAccount, storeStatement } from "./statements";
 import { type Run } from "./scope";
+import { MAX_CSV_BYTES } from "./request";
 import { blobs } from "./store";
 
 const { files, parses, settings, transactions, statements } = schema;
 
-/** A CSV may only be a few MB of text; anything larger is not a bank export. */
-export const MAX_CSV_BYTES = 5 * 1024 * 1024;
+export { MAX_CSV_BYTES };
 
 /** Settings key holding the household's mappings: a JSON array of CsvMapping, no migration needed. */
 export const MAPPINGS_KEY = "csv_mappings";
