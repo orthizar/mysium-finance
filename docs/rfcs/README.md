@@ -45,3 +45,4 @@ Files in this directory, in numeric order. Numbers are never reused.
 | 0003 | [Storage interface for original documents](0003-storage-interface.md) | Accepted (2026-12-17) | 0.3 Foundations |
 | 0004 | [One ingest path for every document](0004-generic-document-ingest.md) | Accepted (2026-12-17) | 0.3 Foundations |
 | 0005 | [Parser plug-in contract and synthetic documents](0005-parser-contract-and-synthetic-documents.md) | Accepted (2026-12-17) | 0.3 Foundations |
+| 0006 | [Inference provider adapters](0006-inference-provider-adapters.md) | Draft | 0.7 Inference, any provider |
