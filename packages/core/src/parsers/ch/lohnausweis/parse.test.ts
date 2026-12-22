@@ -313,3 +313,13 @@ test("a second certificate cut off before Ziffer 8 is told by its Ziffer 1", () 
   // An attachment's numbered list is not a certificate.
   expect(second("Spesenpauschale", "500.00").reconciled).toBe(true);
 });
+
+test("a repeated page with an unreadable year row is not another period", () => {
+  const page = (n: number, yearRow: boolean): Word[] => [
+    ...(yearRow ? onPage(n, 114, [[112, "E"], [126, "01.01.2025"], [190, "31.12.2025"]]) : []),
+    ...yearCert(n, "2025").filter((w) => w.y1 > 130),
+    ...onPage(n, 700, [[76, "Ferien"], [120, "01.07.2025"], [180, "-"], [210, "31.07.2025"]]),
+  ];
+  const r = parseLohnausweis({ pages: twoPages, words: [...page(1, true), ...page(2, false)] });
+  expect(r.reconciled).toBe(true);
+});

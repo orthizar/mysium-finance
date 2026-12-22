@@ -136,8 +136,10 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
 
   const dates = periodOf(ls, page);
   // Equal totals are not enough to be a copy: another year's certificate may repeat them.
-  const others = certs.slice(1).map((c) => periodOf(ls.filter((l) => c.pages.includes(l[0]!.page)), c.pages[0]!));
-  if (others.some((d) => d.length === 2 && d.join() !== dates.join())) checks.push(check("one period per file", 1, 2));
+  // Compare the form's header area only: a remarks line further down may hold any date range.
+  const headerPeriod = (c: (typeof st)) => periodOf(ls.filter((l) => c.pages.includes(l[0]!.page) && l[0]!.y1 <= 130), c.pages[0]!).join();
+  const [first, ...others] = certs.map(headerPeriod);
+  if (first && others.some((d) => d && d !== first)) checks.push(check("one period per file", 1, 2));
   // Pages after the last complete certificate: a different gross or net there is another one.
   // Ziffer 1 counts only under its printed heading: attachments number their lines too.
   const cut = certs[0] !== st && ["1", "8", "11"].some((k) => (k !== "1" || st.salary) && st.z[k] && st.z[k]!.v !== v(k));
