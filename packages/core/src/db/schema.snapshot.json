@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "3fb926a9-f69f-4490-97a8-7fd6bfbea1e4",
+  "id": "64f13967-1ae1-4a89-b3e2-b1e6f87a27be",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -137,8 +137,7 @@
         "e|tbl|public.holdings",
         "n|rel|public.holdings",
         "n|type|public.holdings",
-        "n|rel|public.holdings_pkey",
-        "n|rel|public.holdings_household_id_as_of_isin_key"
+        "n|rel|public.holdings_pkey"
       ],
       "reads": [
         "n|sch|public"
@@ -416,6 +415,51 @@
         "n|sch|public",
         "n|col|public.fees.household_id",
         "n|col|public.fees.fee_date"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "holdings",
+        "holdings_depot_key"
+      ],
+      "writes": [
+        "s|idx|public.holdings_depot_key",
+        "n|idx|public.holdings_depot_key",
+        "e|idx|public.holdings_depot_key",
+        "n|rel|public.holdings_depot_key"
+      ],
+      "reads": [
+        "n|tbl|public.holdings",
+        "n|sch|public",
+        "n|col|public.holdings.household_id",
+        "n|col|public.holdings.as_of",
+        "n|col|public.holdings.isin",
+        "n|col|public.holdings.account"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "holdings",
+        "holdings_position"
+      ],
+      "writes": [
+        "s|idx|public.holdings_position",
+        "n|idx|public.holdings_position",
+        "e|idx|public.holdings_position",
+        "n|rel|public.holdings_position"
+      ],
+      "reads": [
+        "n|tbl|public.holdings",
+        "n|sch|public",
+        "n|col|public.holdings.household_id",
+        "n|col|public.holdings.as_of",
+        "n|col|public.holdings.isin"
       ]
     },
     {
@@ -2469,6 +2513,19 @@
     },
     {
       "schema": "public",
+      "table": "holdings",
+      "name": "account",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "households",
       "name": "id",
       "type": "uuid",
@@ -4017,6 +4074,81 @@
     },
     {
       "schema": "public",
+      "table": "holdings",
+      "name": "holdings_depot_key",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "household_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "as_of",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "isin",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "account",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"account\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "holdings",
+      "name": "holdings_position",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "household_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "as_of",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "isin",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
       "table": "ingest_tokens",
       "name": "ingest_tokens_household",
       "nameExplicit": true,
@@ -5169,19 +5301,6 @@
       "columns": [
         "household_id",
         "sha256"
-      ],
-      "nullsNotDistinct": false,
-      "entityType": "uniques"
-    },
-    {
-      "schema": "public",
-      "table": "holdings",
-      "name": "holdings_household_id_as_of_isin_key",
-      "nameExplicit": true,
-      "columns": [
-        "household_id",
-        "as_of",
-        "isin"
       ],
       "nullsNotDistinct": false,
       "entityType": "uniques"

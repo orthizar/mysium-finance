@@ -1,5 +1,5 @@
-import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedStatement, type Scoped } from "@finance/core";
-const { and, eq, isNull } = orm;
+import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedEvidence, type ParsedStatement, type Scoped } from "@finance/core";
+const { and, eq, isNull, or, sql: q } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
@@ -132,12 +132,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
           .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
           .onConflictDoNothing({ target: [fees.householdId, fees.dedupeKey] });
       }
-      for (const h of r.holdings) {
-        await tx
-          .insert(holdings)
-          .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
-          .onConflictDoNothing({ target: [holdings.householdId, holdings.asOf, holdings.isin] });
-      }
+      await storeHoldings(tx, file, r);
       return;
     }
     // A booking confirmation duplicates a statement row and is kept as evidence only. A document
@@ -161,6 +156,41 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     });
     if (books && !taken && (cover?.ok ?? true)) await storeStatement(tx, file, r);
   }));
+}
+
+/**
+ * One row per security, date and depot. The depot number decides when both sides have one. When
+ * either side has none, only identical units and value make it the same position: a second copy is
+ * not counted twice, a second depot with other content is kept. Two depots with identical content
+ * and no number cannot be told apart and count once. Private rows of others are not compared, so
+ * two members' private depots without a number both stay.
+ */
+async function storeHoldings(tx: Parameters<typeof coverageOf>[0], file: FileRow, r: ParsedEvidence) {
+  if (!r.holdings.length) return;
+  const hid = file.householdId;
+  const account = r.account ?? null;
+  // Rows without a depot number have no unique key, so parses of one household take turns here.
+  await tx.execute(q`select pg_advisory_xact_lock(hashtextextended(${`holdings|${hid}`}, 0))`);
+  for (const h of r.holdings) {
+    const position = and(eq(holdings.asOf, h.date), eq(holdings.isin, h.isin));
+    const same = and(eq(holdings.units, String(h.units)), eq(holdings.value, BigInt(h.value)));
+    // A numbered row replaces the unnumbered one of the same scope (shared, or private to the same person).
+    if (account) {
+      const scope = file.privateTo ? eq(holdings.privateTo, file.privateTo) : isNull(holdings.privateTo);
+      await tx.delete(holdings).where(and(visibleTo(holdings, hid, viewerOf(file)), position, same, scope, isNull(holdings.account)));
+    }
+    const [seen] = await tx
+      .select({ id: holdings.id })
+      .from(holdings)
+      .where(and(visibleTo(holdings, hid, viewerOf(file)), position, account ? or(eq(holdings.account, account), and(isNull(holdings.account), same)) : same))
+      .limit(1);
+    if (seen) continue;
+    await tx
+      .insert(holdings)
+      .values({ householdId: hid, privateTo: file.privateTo, fileId: file.id, account, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
+      // Another member's private copy of the same numbered depot: the same depot, counted once.
+      .onConflictDoNothing();
+  }
 }
 
 interface FileRow {

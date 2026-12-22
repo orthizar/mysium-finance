@@ -1,0 +1,107 @@
+import { migrate, type Extracted, type ParsedDoc } from "@finance/core";
+import { expect, test } from "bun:test";
+
+import { addFile, asOwner, hid, integration, migrateBefore, parseFile, seedOwner } from "./int-support";
+
+// Holdings are one row per security, date and depot. Synthetic data only.
+const extract = async (): Promise<Extracted> => ({ pdf: { pages: [{ width: 595, height: 842 }], words: [{ page: 1, text: "Depotauszug", x0: 1, y0: 1, x1: 2, y1: 2 }] }, ocr: false });
+const statement = (account: string | undefined, units = 10, value = 100000) => () =>
+  ({
+    kind: "evidence", doc: "dep_holdings", date: "2025-03-31", account, fields: {}, boxes: [], trades: [], txns: [], reconciled: true,
+    checks: [{ name: "positions = Total", ok: true, expected: 1, actual: 1 }],
+    holdings: [{ date: "2025-03-31", isin: "CH0000000001", name: "Muster Fonds", currency: "CHF", units, price: 100, value }],
+  }) as unknown as ParsedDoc;
+
+integration("holdings per depot", (db) => {
+  let n = 0;
+  const file = (owner: string) => addFile(db().sql, owner, "depot.pdf", "dep", "application/pdf", `holdings-${++n}`);
+  const rows = async (owner: string) =>
+    (await db().sql`select to_jsonb(h)->>'account' as account, value::text as value from holdings h where household_id = ${hid(db().sql, owner)} order by 1 nulls first, h.value`).map((r) => ({ ...r }));
+  const upload = async (owner: string, doc: ReturnType<typeof statement>) => {
+    const id = await file(owner);
+    await parseFile(db().sql, id, extract, doc);
+    return id;
+  };
+
+  test("the same security on the same date in two depots is kept twice", async () => {
+    await upload("h-two", statement("111.111"));
+    await upload("h-two", statement("222.222", 5, 50000));
+    expect(await rows("h-two")).toEqual([{ account: "111.111", value: "100000" }, { account: "222.222", value: "50000" }]);
+  });
+
+  test("a second copy and a reparse of one depot statement never double count", async () => {
+    const a = await upload("h-copy", statement("111.111"));
+    await upload("h-copy", statement("111.111"));
+    await parseFile(db().sql, a, extract, statement("111.111"));
+    expect(await rows("h-copy")).toEqual([{ account: "111.111", value: "100000" }]);
+  });
+
+  test("without a depot number identical content counts once, different content is kept", async () => {
+    const a = await upload("h-none", statement(undefined));
+    await upload("h-none", statement(undefined));
+    await parseFile(db().sql, a, extract, statement(undefined));
+    expect(await rows("h-none")).toEqual([{ account: null, value: "100000" }]);
+    await upload("h-none", statement(undefined, 5, 50000));
+    expect(await rows("h-none")).toEqual([{ account: null, value: "50000" }, { account: null, value: "100000" }]);
+  });
+
+  test("a position without and with a depot number counts once, in either order", async () => {
+    await upload("h-up", statement(undefined));
+    await upload("h-up", statement("111.111"));
+    expect(await rows("h-up")).toEqual([{ account: "111.111", value: "100000" }]);
+    await upload("h-up", statement(undefined));
+    expect(await rows("h-up")).toEqual([{ account: "111.111", value: "100000" }]);
+  });
+
+  /** A household with a second member whose files are private to them. */
+  const household = async (name: string) => {
+    const sql = db().sql;
+    const anna = await asOwner(sql, name);
+    const [bea] = await sql`insert into users (username) values (${name + "-bea"}) returning id`;
+    await sql`insert into memberships (household_id, user_id, role) values (${anna.householdId}, ${bea!.id}, 'member')`;
+    const privately = async (user: string, doc: ReturnType<typeof statement>) => {
+      const id = await file(name);
+      await sql`update files set private_to = ${user}, uploaded_by = ${user} where id = ${id}`;
+      await parseFile(sql, id, extract, doc);
+    };
+    return { anna: anna.userId, bea: bea!.id as string, privately };
+  };
+
+  test("another member's private depot is kept, with and without a depot number", async () => {
+    const h = await household("h-priv");
+    await h.privately(h.anna, statement("111.111"));
+    await h.privately(h.bea, statement("222.222"));
+    expect(await rows("h-priv")).toEqual([{ account: "111.111", value: "100000" }, { account: "222.222", value: "100000" }]);
+    const g = await household("h-priv-none");
+    await g.privately(g.anna, statement(undefined));
+    await g.privately(g.bea, statement(undefined));
+    await g.privately(g.bea, statement(undefined));
+    expect((await rows("h-priv-none")).length).toBe(2);
+  });
+
+  test("a private numbered copy never removes a shared row without a number", async () => {
+    const h = await household("h-scope");
+    await upload("h-scope", statement(undefined));
+    await h.privately(h.anna, statement("111.111"));
+    expect(await rows("h-scope")).toEqual([{ account: null, value: "100000" }]);
+  });
+});
+
+integration(
+  "migration 017",
+  (db) => {
+    test("keeps existing rows without a depot number and queues a reparse of holdings statements", async () => {
+      const { sql, owner } = db();
+      await migrateBefore(owner, "007");
+      await seedOwner(sql, "h-old", 1);
+      await migrateBefore(owner, "017");
+      await sql`update parses set summary = '{"kind":"evidence","doc":"dep_holdings"}'`;
+      await sql`delete from jobs`;
+      await migrate(owner);
+      expect((await sql`select account from holdings`).map((r) => ({ ...r }))).toEqual([{ account: null }]);
+      const [f] = await sql`select id, household_id from files`;
+      expect((await sql`select kind, payload, household_id from jobs`).map((r) => ({ ...r }))).toEqual([{ kind: "parse", payload: { fileId: f!.id }, household_id: f!.household_id }]);
+    });
+  },
+  { migrate: false },
+);

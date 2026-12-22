@@ -307,12 +307,15 @@ export const holdings = pgTable(
     box: jsonb(),
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
+    account: text(), // depot number when the document prints one
   },
   (t) => [
     foreignKey({ name: "holdings_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "holdings_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "holdings_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
-    unique("holdings_household_id_as_of_isin_key").on(t.householdId, t.asOf, t.isin),
+    // Rows without a depot number have no unique key: parse-job.ts compares their content under a lock.
+    uniqueIndex("holdings_depot_key").on(t.householdId, t.asOf, t.isin, t.account).where(sql`${t.account} is not null`),
+    index("holdings_position").on(t.householdId, t.asOf, t.isin),
   ],
 );
 
