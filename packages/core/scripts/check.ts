@@ -2,17 +2,19 @@
 // `bun scripts/check.ts <dir> [-v]`. Statements report bookings; evidence
 // documents (fund, interest, payment confirmations) report trades and holdings.
 import { readdir } from "node:fs/promises";
-import { extractWords } from "../src/pdf";
-import { kindFromName, parse } from "../src/parsers";
+import { extractDocument } from "../src/ocr";
+import { kindFor, kindFromName, parse } from "../src/parsers";
 
 const dir = process.argv[2]!;
 const verbose = process.argv.includes("-v");
 const stats: Record<string, { ok: number; bad: number; txns: number; trades: number; holdings: number }> = {};
 for (const f of (await readdir(dir)).sort()) {
-  const pdf = await extractWords(new Uint8Array(await Bun.file(`${dir}/${f}`).arrayBuffer()));
-  const r = parse(kindFromName(f), pdf);
+  // As the worker reads it: an e-tax statement's XML comes from the attachment or the barcode sheets.
+  const { pdf } = await extractDocument(new Uint8Array(await Bun.file(`${dir}/${f}`).arrayBuffer()), "application/pdf");
+  const kind = kindFor(kindFromName(f), pdf);
+  const r = parse(kind, pdf);
   if (!r) continue;
-  const key = r.kind === "evidence" ? r.doc : kindFromName(f);
+  const key = r.kind === "evidence" ? r.doc : kind;
   const s = (stats[key] ??= { ok: 0, bad: 0, txns: 0, trades: 0, holdings: 0 });
   s.txns += r.txns.length;
   if (r.kind === "evidence") {

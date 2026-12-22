@@ -1,6 +1,9 @@
-import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedEvidence, type ParsedStatement, type Scoped } from "@finance/core";
-const { and, eq, isNull, or, sql: q } = orm;
+import { db, extractDocument, kindFor, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedEvidence, type ParsedStatement, type Scoped } from "@finance/core";
+const { and, eq, isNull, ne, or, sql: q } = orm;
 type SQL = NonNullable<ReturnType<typeof and>>;
+/** Depot numbers are printed with or without dots, dashes and spaces. */
+const sameDepot = (column: (typeof schema.holdings)["account"] | (typeof schema.trades)["account"], depot: string) =>
+  q`regexp_replace(${column}, '[^0-9A-Za-z]', '', 'g') = ${depot.replace(/[^0-9A-Za-z]/g, "")}`;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
@@ -54,10 +57,17 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   // 2. Outside any transaction: reading the stored file, OCR and parsing can take minutes.
   const ex: Extracted = await extract(file);
   const { pdf, ocr } = ex;
+  // A tax statement is known by its content, not by its name.
+  const found = kindFor(file.kind, pdf);
+  if (found !== file.kind) {
+    await run((sql) => db(sql).update(files).set({ kind: found }).where(and(eq(files.id, fileId), eq(files.householdId, file.householdId))));
+    file.kind = found;
+  }
   let note = ex.note;
   let r: ReturnType<typeof parseDoc>;
   try {
-    r = pdf.words.length ? parse(file.kind, pdf) : undefined;
+    // A scan of barcode sheets has no words but carries the XML.
+    r = pdf.words.length || pdf.ech ? parse(file.kind, pdf) : undefined;
   } catch (e) {
     // Misread OCR text can break a parser in ways clean text never does. That is a review parse
     // with a note, not a failed job that retries the same scan. A text PDF still fails loudly.
@@ -157,9 +167,9 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
    * matches an identical row, `position` the rows that are the same when a number is missing or both
    * name this depot.
    */
-  const stored = async (table: typeof trades | typeof holdings, content: SQL, position: SQL = content) => {
-    if (!account) return exists(table, and(comparable(table), position)!);
-    if (await exists(table, and(eq(table.householdId, hid), eq(table.account, account), position)!)) return true;
+  const stored = async (table: typeof trades | typeof holdings, content: SQL, position: SQL = content, depot: string | null = account) => {
+    if (!depot) return exists(table, and(comparable(table), position)!);
+    if (await exists(table, and(eq(table.householdId, hid), sameDepot(table.account, depot), position)!)) return true;
     const scope = file.privateTo ? eq(table.privateTo, file.privateTo) : isNull(table.privateTo);
     await tx.delete(table).where(and(eq(table.householdId, hid), scope, isNull(table.account), content));
     return exists(table, and(comparable(table), isNull(table.account), position)!);
@@ -204,10 +214,17 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
   for (const h of r.holdings) {
     const position = and(eq(holdings.asOf, h.date), eq(holdings.isin, h.isin))!;
     const content = and(position, eq(holdings.units, String(h.units)), eq(holdings.value, BigInt(h.value)))!;
-    if (await stored(holdings, content, position)) continue;
+    const depot = h.account ?? account;
+    if (r.replacesHoldings) {
+      // Only other documents' rows of the same visibility: another member's row is never removed.
+      const scope = file.privateTo ? eq(holdings.privateTo, file.privateTo) : isNull(holdings.privateTo);
+      const depots = depot ? or(isNull(holdings.account), sameDepot(holdings.account, depot)) : undefined;
+      await tx.delete(holdings).where(and(eq(holdings.householdId, hid), scope, ne(holdings.fileId, file.id), depots, position));
+    }
+    if (await stored(holdings, content, position, depot)) continue;
     await tx
       .insert(holdings)
-      .values({ ...own, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
+      .values({ ...own, account: depot, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
       .onConflictDoNothing();
   }
 }

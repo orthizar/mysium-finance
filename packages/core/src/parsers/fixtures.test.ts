@@ -20,7 +20,7 @@ for (const p of registry) {
       const read = (suffix: string) => JSON.parse(readFileSync(`${dir}fixtures/${f}.${suffix}.json`, "utf8"));
       const input = read("words");
       expect(input).toMatchObject({ synthetic: true, parser: p.id });
-      const pdf = { pages: input.pages, words: input.words };
+      const pdf = { pages: input.pages, words: input.words, ech: input.ech };
       expect(detect({ name: input.name, mime: "application/pdf", pdf })).toMatchObject({ parser: { id: p.id }, confidence: 0.9 });
 
       const result = parse(p.kind, pdf)!;

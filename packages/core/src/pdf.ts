@@ -1,4 +1,5 @@
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { EchSource } from "./parsers/ch/ech0196/source";
 
 /** A word on a page, in PDF points with the origin at the top left. */
 export interface Word {
@@ -13,7 +14,14 @@ export interface Word {
 export interface PdfText {
   pages: { width: number; height: number }[];
   words: Word[];
+  /** The XML of an e-tax statement (eCH-0196) that the PDF carries, attached or as barcode sheets. */
+  ech?: EchSource;
+  /** Files attached to the PDF, as extractWords() found them. */
+  attachments?: Uint8Array[];
 }
+
+/** Attachments of a PDF that are looked at. */
+const MAX_ATTACHMENTS = 20;
 
 /**
  * Words with coordinates. The text stream of PostFinance PDFs is unusable
@@ -38,8 +46,13 @@ export async function extractWords(data: Uint8Array): Promise<PdfText> {
       words.push({ page: n, text: item.str.trim(), x0: e, x1: e + item.width, y0: vp.height - f - h, y1: vp.height - f });
     }
   }
+  const attachments: Uint8Array[] = [];
+  for (const [id, meta] of [...((await doc.getAttachments()) ?? [])].slice(0, MAX_ATTACHMENTS)) {
+    const content = meta.content ?? (await doc.getAttachmentContent(id));
+    if (content) attachments.push(content);
+  }
   await task.destroy();
-  return { pages, words };
+  return { pages, words, ...(attachments.length && { attachments }) };
 }
 
 /** Group words into visual lines (same page, baselines within `tol`). */

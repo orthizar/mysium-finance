@@ -1,0 +1,228 @@
+{
+ "kind": "evidence",
+ "doc": "ech0196",
+ "fields": {
+  "taxYear": 2025,
+  "canton": "GE",
+  "periodStart": "2025-01-01",
+  "periodEnd": "2025-12-31",
+  "totalTaxValue": 500000,
+  "grossRevenueA": 25000,
+  "grossRevenueACanton": 25000,
+  "grossRevenueB": 12000,
+  "grossRevenueBCanton": 8000,
+  "withholdingTaxClaim": 8750,
+  "liabilities": 200000,
+  "liabilityInterest": 3000,
+  "expenses": 4500,
+  "bankAccounts": "12-345 0.00",
+  "positionsWithoutIsin": ""
+ },
+ "trades": [],
+ "holdings": [
+  {
+   "date": "2025-12-31",
+   "isin": "CH0000000002",
+   "name": "Muster Obligation",
+   "currency": "CHF",
+   "units": 50,
+   "price": 100,
+   "value": 500000,
+   "account": "333.333"
+  }
+ ],
+ "boxes": [],
+ "date": "2025-12-31",
+ "replacesHoldings": true,
+ "checks": [
+  {
+   "name": "statement: tax value",
+   "expected": 500000,
+   "actual": 500000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "statement: gross revenue A",
+   "expected": 25000,
+   "actual": 25000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "statement: gross revenue B",
+   "expected": 12000,
+   "actual": 12000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "statement: withholding tax claim",
+   "expected": 8750,
+   "actual": 8750,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "statement: gross revenue A, canton",
+   "expected": 25000,
+   "actual": 25000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "statement: gross revenue B, canton",
+   "expected": 8000,
+   "actual": 8000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "bank accounts: tax value",
+   "expected": 0,
+   "actual": 0,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "bank accounts: gross revenue A",
+   "expected": 25000,
+   "actual": 25000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "bank accounts: gross revenue B",
+   "expected": 0,
+   "actual": 0,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "bank accounts: withholding tax claim",
+   "expected": 8750,
+   "actual": 8750,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "bank account 1: tax value",
+   "expected": 0,
+   "actual": 0,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "bank account 1: gross revenue A",
+   "expected": 25000,
+   "actual": 25000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "bank account 1: gross revenue B",
+   "expected": 0,
+   "actual": 0,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "bank account 1: withholding tax claim",
+   "expected": 8750,
+   "actual": 8750,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "securities: tax value",
+   "expected": 500000,
+   "actual": 500000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "securities: gross revenue A",
+   "expected": 0,
+   "actual": 0,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "securities: gross revenue B",
+   "expected": 12000,
+   "actual": 12000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "securities: withholding tax claim",
+   "expected": 0,
+   "actual": 0,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "securities: gross revenue A, canton",
+   "expected": 0,
+   "actual": 0,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "securities: gross revenue B, canton",
+   "expected": 8000,
+   "actual": 8000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "liabilities: tax value",
+   "expected": 200000,
+   "actual": 200000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "liabilities: interest",
+   "expected": 3000,
+   "actual": 3000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "liability 1: tax value",
+   "expected": 200000,
+   "actual": 200000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "liability 1: interest",
+   "expected": 3000,
+   "actual": 3000,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "expenses",
+   "expected": 4500,
+   "actual": 4500,
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "the PDF prints the total tax value",
+   "expected": 1,
+   "actual": 1,
+   "ok": true
+  },
+  {
+   "name": "the PDF prints the gross income",
+   "expected": 1,
+   "actual": 1,
+   "ok": true
+  }
+ ],
+ "reconciled": true,
+ "txns": []
+}

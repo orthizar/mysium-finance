@@ -126,6 +126,8 @@ export interface ParsedHolding {
   units: number;
   price: number;
   value: number;
+  /** Depot number, when one document covers several depots; else the document's `account`. */
+  account?: string;
   box?: Box;
 }
 
@@ -143,6 +145,8 @@ export interface ParsedEvidence {
   fields: Record<string, number | string>;
   trades: ParsedTrade[];
   holdings: ParsedHolding[];
+  /** The holdings replace those another document stored for the same date, depot and ISIN. */
+  replacesHoldings?: boolean;
   boxes: { label: string; box: Box }[];
   checks: Check[];
   reconciled: boolean;

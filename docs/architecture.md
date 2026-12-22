@@ -57,6 +57,16 @@ docker compose run --rm worker storage:copy --from local --to s3   # uploads mad
 It exits non-zero if any blob failed, and names it. Back up the bucket (or the volume) together
 with the database.
 
+## E-tax statements (eCH-0196)
+
+The XML of a Swiss e-tax statement is taken from the PDF's attachment, else from its PDF417 barcode
+sheets (`pdftoppm` renders them, `zxing-wasm` decodes them from the WASM file in `node_modules`,
+never from a CDN). A PDF that carries it is parsed as `ch.ech0196` whatever its name. It is
+evidence, never bookings; its holdings replace those another document of the same visibility stored
+for the same date, depot and ISIN. Deleting the statement does not restore them: reparse the bank's
+holdings statement. Without `pdftoppm` (`WITH_OCR=false`) only attached XML is read. See the
+[parser's README](../packages/core/src/parsers/ch/ech0196/README.md) for the checks.
+
 ## Scans and photos (OCR)
 
 Photos (JPEG, PNG, HEIC, WebP) and image-only PDFs go through an optional OCR step in the

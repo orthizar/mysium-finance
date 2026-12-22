@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fromAttachments, fromBarcodes, looksLikeTaxStatement, mayHaveSheets } from "./parsers/ch/ech0196/source";
 import { extractWords, type PdfText, type Word } from "./pdf";
 
 /**
@@ -431,6 +432,15 @@ export function toPdfText(pages: OcrPage[], dpi = OCR_DPI, minConf = MIN_CONFIDE
   return out;
 }
 
+/** A page of a PDF as an image at OCR_DPI. */
+export type PageRender = (pdf: Uint8Array, page: number, size: PageSize, deadline: number) => Promise<Uint8Array>;
+
+/** Rendering with poppler, which does not need OCR to be switched on; null when it is not installed. */
+function popplerRender(): PageRender | null {
+  if (!Bun.which("pdftoppm")) return null;
+  return async (pdf, page, size, deadline) => (await defaultEngine.rasterisePage(pdf, page, size, deadline)).bytes;
+}
+
 export function hasTextLayer(pdf: PdfText): boolean {
   return pdf.words.reduce((n, w) => n + w.text.length, 0) >= TEXT_LAYER_MIN_CHARS;
 }
@@ -453,13 +463,30 @@ export async function extractDocument(
   bytes: Uint8Array,
   mime: string,
   engine: OcrEngine = defaultEngine,
-  { budgetMs = OCR_DEADLINE_MS }: { budgetMs?: number } = {},
+  { budgetMs = OCR_DEADLINE_MS, render = popplerRender() }: { budgetMs?: number; render?: PageRender | null } = {},
 ): Promise<Extracted> {
   const deadline = Date.now() + budgetMs;
   const empty: PdfText = { pages: [], words: [] };
   if (mime === "application/pdf") {
-    const pdf = await extractWords(bytes.slice()); // pdf.js takes ownership of the buffer it is given
-    if (hasTextLayer(pdf)) return { pdf, ocr: false };
+    const { attachments, ...pdf }: PdfText = await extractWords(bytes.slice()); // pdf.js takes ownership of the buffer it is given
+    const attached = attachments && fromAttachments(attachments);
+    if (attached) return { pdf: { ...pdf, ech: attached }, ocr: false };
+    // Barcode sheets of an e-tax statement carry error-corrected data, so reading them is not OCR.
+    let note: string | undefined;
+    const text = hasTextLayer(pdf);
+    if (mayHaveSheets(text ? pdf : { ...pdf, words: [] })) {
+      if (!render) {
+        if (text && looksLikeTaxStatement(pdf)) note = "looks like a tax statement without attached XML; reading its barcodes needs pdftoppm";
+      } else {
+        try {
+          const ech = await fromBarcodes(pdf, (n) => render(bytes, n, pdf.pages[n - 1]!, deadline), deadline);
+          if (ech) return { pdf: { ...pdf, ech }, ocr: false };
+        } catch (e) {
+          if (looksLikeTaxStatement(pdf)) note = `reading barcode sheets failed: ${(e as Error).message}`.slice(0, 300);
+        }
+      }
+    }
+    if (text) return { pdf, ocr: false, ...(note && { note }) };
     const max = maxOcrPages();
     if (pdf.pages.length > max) return { pdf: { pages: pdf.pages, words: [] }, ocr: false, note: `scanned PDF has ${pdf.pages.length} pages; OCR is limited to ${max} (FINANCE_OCR_MAX_PAGES)` };
     try {
