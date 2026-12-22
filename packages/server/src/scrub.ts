@@ -16,11 +16,8 @@ const EVERY_DAYS = 7;
 /** What a run found. It is kept in the payload of its job: hashes and counts, no household. */
 export interface ScrubReport {
   finishedAt: string;
-  /** Blobs no household has a file with, older than a day: found, and of those deleted. */
+  /** Blobs older than a day that no household of this database has a file with. Counted, never deleted. */
   orphans: number;
-  orphansDeleted: number;
-  /** True when the database names none of the stored blobs, so none was deleted. */
-  orphansHeld: boolean;
   /** Hashes of files rows without a blob, and of blobs whose bytes no longer match their name. */
   missing: string[];
   corrupt: string[];
@@ -29,9 +26,9 @@ export interface ScrubReport {
 }
 
 /**
- * Compare the store with the files of all households (RFC 0003). Deletes only orphans older than a
- * day, each under its hash's lock after asking again; a missing or corrupt blob is reported, never
- * repaired or removed. A failure to list the store or the database ends the run before anything.
+ * Compare the store with the files of all households (RFC 0003). It only reports: a blob this database
+ * does not name may belong to another instance sharing the bucket, or to an upload made after the
+ * backup this database was restored from, so the scrub never deletes, repairs or overwrites one.
  */
 export async function scrub(pool: Sql, store: BlobStore = blobs(), { now = Date.now(), sample = SAMPLE, recheck = [] as string[] } = {}): Promise<ScrubReport> {
   const stored = new Map<string, Date | undefined>();
@@ -39,27 +36,16 @@ export async function scrub(pool: Sql, store: BlobStore = blobs(), { now = Date.
   // Listed first, asked second: a file uploaded in between has its row, and is looked at again below.
   const referenced = new Set(await systemTx(pool, async (tx) => (await tx`select blob_hashes() as sha256`).map((r) => r.sha256 as string)));
 
-  const report: ScrubReport = { finishedAt: "", orphans: 0, orphansDeleted: 0, orphansHeld: false, missing: [], corrupt: [], errors: 0 };
+  const report: ScrubReport = { finishedAt: "", orphans: 0, missing: [], corrupt: [], errors: 0 };
   const failed = (sha256: string, e: unknown) => {
     report.errors++;
     console.error(`[scrub] ${sha256}: ${e instanceof Error ? e.message : e}`);
   };
 
-  const orphans = [...stored].filter(([sha256, modified]) => !referenced.has(sha256) && modified && now - modified.getTime() > ORPHAN_AGE);
-  report.orphans = orphans.length;
-  // A store none of whose blobs the database knows is more likely the wrong database or bucket than rubbish.
-  report.orphansHeld = orphans.length > 0 && ![...stored.keys()].some((s) => referenced.has(s));
-  for (const [sha256] of report.orphansHeld ? [] : orphans) {
-    try {
-      const deleted = await withBlobLock(pool, sha256, async (used) => {
-        if (used) return false;
-        await store.delete({ sha256 });
-        return true;
-      });
-      if (deleted === true) report.orphansDeleted++;
-    } catch (e) {
-      failed(sha256, e);
-    }
+  for (const [sha256, modified] of stored) {
+    if (referenced.has(sha256) || !modified || now - modified.getTime() <= ORPHAN_AGE) continue;
+    report.orphans++;
+    console.log(`[scrub] orphan ${sha256}`); // for the operator to check and remove by hand
   }
 
   for (const sha256 of referenced) {
@@ -109,7 +95,7 @@ export async function enqueueScrubIfDue(pool: Sql): Promise<void> {
 export async function runScrubJob(pool: Sql, jobId: number, store: BlobStore = blobs()): Promise<ScrubReport> {
   const report = await scrub(pool, store, { recheck: (await lastReport(pool))?.corrupt });
   await pool`update jobs set payload = ${pool.json({ report } as never)} where id = ${jobId}`;
-  console.log(`[scrub] ${report.orphansDeleted}/${report.orphans} orphans deleted${report.orphansHeld ? " (held: the database names none of the stored blobs)" : ""}, ${report.missing.length} missing, ${report.corrupt.length} corrupt, ${report.errors} errors`);
+  console.log(`[scrub] ${report.orphans} orphans, ${report.missing.length} missing, ${report.corrupt.length} corrupt, ${report.errors} errors`);
   return report;
 }
 
@@ -122,5 +108,5 @@ export async function storageReport(sql: Scoped, d: Db, ctx: Ctx) {
   if (!r) return null;
   const idsOf = async (hashes: string[]) =>
     hashes.length ? (await d.select({ id: files.id }).from(files).where(and(inArray(files.sha256, hashes), visible(files, ctx)))).map((f) => f.id) : [];
-  return { checkedAt: r.finishedAt, orphans: r.orphans, orphansDeleted: r.orphansDeleted, orphansHeld: r.orphansHeld, errors: r.errors, missing: await idsOf(r.missing), corrupt: await idsOf(r.corrupt) };
+  return { checkedAt: r.finishedAt, orphans: r.orphans, errors: r.errors, missing: await idsOf(r.missing), corrupt: await idsOf(r.corrupt) };
 }

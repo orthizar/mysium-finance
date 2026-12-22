@@ -28,7 +28,7 @@ integration("scrubbing the originals", (db) => {
     return r!.id as string;
   };
 
-  test("deletes only old orphans, and reports rows without a blob and corrupt blobs", async () => {
+  test("never deletes a blob; counts old orphans, reports rows without a blob and corrupt blobs", async () => {
     const store = await fresh();
     const kept = (await store.put(bytes("kept"))).sha256;
     const orphan = (await store.put(bytes("orphan"))).sha256;
@@ -42,22 +42,24 @@ integration("scrubbing the originals", (db) => {
     await addRow("scrub-berta", gone);
 
     const r = await scrub(db().app, store, { now: later() });
-    expect(r).toMatchObject({ orphans: 1, orphansDeleted: 1, orphansHeld: false, missing: [gone], corrupt: [corrupt], errors: 0 });
-    expect(await store.has({ sha256: orphan })).toBe(false);
-    for (const sha256 of [kept, young, corrupt]) expect(await store.has({ sha256 })).toBe(true);
+    expect(r).toMatchObject({ orphans: 1, missing: [gone], corrupt: [corrupt], errors: 0 });
+    for (const sha256 of [kept, orphan, young, corrupt]) expect(await store.has({ sha256 })).toBe(true);
     // A corrupt blob stays reported when the sample does not pick it.
     expect((await scrub(db().app, store, { now: later(), sample: 0, recheck: r.corrupt })).corrupt).toEqual([corrupt]);
   });
 
-  test("deletes nothing when the database names none of the stored blobs", async () => {
+  test("keeps another instance's blobs in a shared store, and everything after a database is recreated", async () => {
     const store = await fresh();
-    const a = (await store.put(bytes("one"))).sha256;
-    const r = await scrub(db().app, store, { now: later() });
-    expect(r).toMatchObject({ orphans: 1, orphansDeleted: 0, orphansHeld: true });
-    expect(await store.has({ sha256: a })).toBe(true);
+    const ours = (await store.put(bytes("ours"))).sha256;
+    const theirs = (await store.put(bytes("another instance"))).sha256;
+    await addRow("scrub-gina", ours);
+    expect((await scrub(db().app, store, { now: later() })).orphans).toBe(1);
+    await db().sql`delete from files`;
+    expect((await scrub(db().app, store, { now: later() })).orphans).toBe(2);
+    for (const sha256 of [ours, theirs]) expect(await store.has({ sha256 })).toBe(true);
   });
 
-  test("a failed listing or lookup ends the run without deleting", async () => {
+  test("a failed listing or lookup ends the run", async () => {
     const store = await fresh();
     const kept = (await store.put(bytes("kept 2"))).sha256;
     const orphan = (await store.put(bytes("orphan 2"))).sha256;
