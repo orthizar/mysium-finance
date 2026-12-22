@@ -37,6 +37,7 @@ export function parseRep(pdf: PdfText): ParsedStatement {
   let page = 0;
   let proof = false;
   let afterClosing = false;
+  const periods = new Set<string>();
 
   for (const line of wordLines(pdf.words)) {
     const lt = text(line);
@@ -50,6 +51,8 @@ export function parseRep(pdf: PdfText): ParsedStatement {
     if (iban && !account) account = iban[1]!.replace(/\s/g, "");
     const per = /Kontoauszug\s+(\d{2}\.\s?\d{2}\.\s?\d{4})\s*-\s*(\d{2}\.\s?\d{2}\.\s?\d{4})/.exec(lt);
     if (per) [periodStart, periodEnd] = [isoDate(per[1]!), isoDate(per[2]!)];
+    // Page headings only: a booking's text may name another statement's period.
+    if (per && !headerSeen) periods.add(`${periodStart} ${periodEnd}`);
 
     if (isStatementHeader(lt)) {
       const at = (label: string) => line.find((w) => w.text.startsWith(label));
@@ -146,6 +149,7 @@ export function parseRep(pdf: PdfText): ParsedStatement {
   if (closing === undefined) checks.push(check("closing balance found", 1, 0));
   // The list goes on past the last balance: the rest of it, and its own closing, are missing.
   if (afterClosing) checks.push(check("no bookings after the closing balance", 1, 0));
+  if (periods.size > 1) checks.push(check("one statement per document", 1, periods.size));
   return {
     kind: "account",
     account,

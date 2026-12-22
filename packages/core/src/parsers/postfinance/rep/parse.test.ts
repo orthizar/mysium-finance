@@ -89,3 +89,19 @@ test("rep with bookings after the closing balance does not reconcile", () => {
   ]);
   expect(parseRep({ pages: [{ width: 595, height: 842 }], words }).reconciled).toBe(false);
 });
+
+test("rep holding two statements of different periods does not reconcile", () => {
+  const jan = page(1, JAN, [
+    ["", "Kontostand", "", "", "1000.00"],
+    ["05.01.26", "Gutschrift", "500.00"],
+    ["", "Kontostand", "", "", "1500.00"],
+  ]);
+  const feb = page(2, "01.02.2026 - 28.02.2026", [
+    ["", "Kontostand", "", "", "1500.00"],
+    ["05.02.26", "Gutschrift", "100.00"],
+    ["", "Kontostand", "", "", "1600.00"],
+  ]);
+  const pages = [{ width: 595, height: 842 }, { width: 595, height: 842 }];
+  expect(parseRep({ pages, words: jan }).reconciled).toBe(true);
+  expect(parseRep({ pages, words: [...jan, ...feb] }).reconciled).toBe(false);
+});
