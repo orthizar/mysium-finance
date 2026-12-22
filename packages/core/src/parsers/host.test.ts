@@ -47,14 +47,14 @@ test("text parsers are gated by the host and stay out of PDF routing", () => {
   const camt = "<Document><BkToCstmrStmt><Stmt><Acct><Id><IBAN>CH9300762011623852957</IBAN></Id></Acct></Stmt></BkToCstmrStmt></Document>";
   for (const s of [...parseCamt053(camt), parseCsv("", {} as CsvMapping)]) {
     expect(s.reconciled).toBe(false);
-    expect(s.checks.at(-1)).toMatchObject({ name: "a check against a printed total", ok: false });
+    expect(s.checks.map((c) => c.name)).not.toContain("a check against a printed total");
   }
   expect(kindFromName("export.csv")).toBe("unknown");
   expect(parse("csv", { pages: [], words: [] })).toBeUndefined();
 });
 
 test("a result that already fails is not also blamed on the missing total", () => {
-  const r = enforce({ kind: "account", account: "", opening: 0, closing: 0, txns: [], checks: [{ name: "header found", expected: 1, actual: 0, ok: false }], reconciled: true });
+  const r = enforce(statement([check("header found", 1, 0)]));
   expect(r.checks.length).toBe(1);
   expect(r.reconciled).toBe(false);
 });
