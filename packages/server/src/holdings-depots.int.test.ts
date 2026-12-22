@@ -79,6 +79,55 @@ integration("holdings per depot", (db) => {
     expect((await rows("h-priv-none")).length).toBe(2);
   });
 
+  const buy = (account: string | undefined) => () =>
+    ({
+      ...statement(account)(), doc: "dep_buy", holdings: [],
+      trades: [{ kind: "buy", date: "2025-03-14", isin: "CH0000000001", name: "Muster Fonds", units: 1, price: 1000, gross: 100000, commission: 150, tax: 0, total: -100150 }],
+    }) as unknown as ParsedDoc;
+  const ledger = async (owner: string) => {
+    const sql = db().sql;
+    const q = async (t: string) => (await sql.unsafe(`select to_jsonb(x)->>'account' as a from ${t} x where household_id = (select id from households where legacy_owner = $1) order by 1 nulls first`, [owner])).map((r) => r.a as string | null);
+    return { trades: await q("trades"), fees: await q("fees") };
+  };
+  const both = (...a: (string | null)[]) => ({ trades: a, fees: a });
+
+  test("an identical trade in a second depot is kept; copies and reparses count once", async () => {
+    const a = await upload("t-two", buy("111.111"));
+    await upload("t-two", buy("222.222"));
+    await upload("t-two", buy("222.222"));
+    await upload("t-two", buy(undefined));
+    await parseFile(db().sql, a, extract, buy("111.111"));
+    expect(await ledger("t-two")).toEqual(both("111.111", "222.222"));
+  });
+
+  test("a confirmation without and with a depot number counts once, in either order", async () => {
+    await upload("t-up", buy(undefined));
+    await upload("t-up", buy(undefined));
+    expect(await ledger("t-up")).toEqual(both(null));
+    await upload("t-up", buy("111.111"));
+    await upload("t-up", buy(undefined));
+    expect(await ledger("t-up")).toEqual(both("111.111"));
+  });
+
+  test("an identical trade in another member's private depot is kept, with and without a number", async () => {
+    const h = await household("t-priv");
+    await h.privately(h.anna, buy("111.111"));
+    await upload("t-priv", buy("222.222"));
+    expect(await ledger("t-priv")).toEqual(both("111.111", "222.222"));
+    const g = await household("t-priv-none");
+    await g.privately(g.anna, buy(undefined));
+    await g.privately(g.bea, buy(undefined));
+    await g.privately(g.bea, buy(undefined));
+    expect(await ledger("t-priv-none")).toEqual(both(null, null));
+  });
+
+  test("a private numbered copy of a shared confirmation without a number is not counted again", async () => {
+    const h = await household("t-scope");
+    await upload("t-scope", buy(undefined));
+    await h.privately(h.anna, buy("111.111"));
+    expect(await ledger("t-scope")).toEqual(both(null));
+  });
+
   test("a private numbered copy never removes a shared row without a number", async () => {
     const h = await household("h-scope");
     await upload("h-scope", statement(undefined));
@@ -90,15 +139,16 @@ integration("holdings per depot", (db) => {
 integration(
   "migration 017",
   (db) => {
-    test("keeps existing rows without a depot number and queues a reparse of holdings statements", async () => {
+    test("keeps existing rows without a depot number and queues a reparse of fund documents", async () => {
       const { sql, owner } = db();
       await migrateBefore(owner, "007");
       await seedOwner(sql, "h-old", 1);
       await migrateBefore(owner, "017");
-      await sql`update parses set summary = '{"kind":"evidence","doc":"dep_holdings"}'`;
+      await sql`update parses set summary = '{"kind":"evidence","doc":"dep_buy"}'`;
       await sql`delete from jobs`;
       await migrate(owner);
       expect((await sql`select account from holdings`).map((r) => ({ ...r }))).toEqual([{ account: null }]);
+      expect((await sql`select account from trades`).map((r) => ({ ...r }))).toEqual([{ account: null }]);
       const [f] = await sql`select id, household_id from files`;
       expect((await sql`select kind, payload, household_id from jobs`).map((r) => ({ ...r }))).toEqual([{ kind: "parse", payload: { fileId: f!.id }, household_id: f!.household_id }]);
     });

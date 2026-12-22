@@ -209,9 +209,9 @@ integration("household scoping", (db) => {
     expect(await code(sql`insert into files (household_id, sha256, name, mime, size, kind) values (${w.A}, ${sha!.sha256}, 'dup', 'x', 1, 'rep')`)).toBe("23505");
     expect(await code(sql`insert into accounts (household_id, kind, number) values (${w.A}, 'account', ${IBAN_SHARED})`)).toBe("23505");
     expect(await code(sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, dedupe_key) values (${w.A}, ${w.acct.shared}, ${w.f.shared}, '2025-03-05', 1, 'x', 'k-s1')`)).toBe("23505");
-    expect(await code(sql`insert into trades (household_id, file_id, kind, trade_date, gross, total, dedupe_key) values (${w.A}, ${w.f.shared}, 'buy', '2025-03-14', 1, 1, 't1')`)).toBe("23505");
+    expect(await code(sql`insert into trades (household_id, file_id, kind, trade_date, gross, total, dedupe_key, account) values (${w.A}, ${w.f.shared}, 'buy', '2025-03-14', 1, 1, 't1', '111.111'), (${w.A}, ${w.f.shared}, 'buy', '2025-03-14', 1, 1, 't1', '111.111')`)).toBe("23505");
     expect(await code(sql`insert into holdings (household_id, file_id, as_of, isin, name, currency, units, price, value, account) values (${w.A}, ${w.f.shared}, '2025-03-31', 'CH0000000001', 'x', 'CHF', 1, 1, 1, '111.111'), (${w.A}, ${w.f.shared}, '2025-03-31', 'CH0000000001', 'x', 'CHF', 1, 1, 1, '111.111')`)).toBe("23505");
-    expect(await code(sql`insert into fees (household_id, file_id, kind, fee_date, amount, dedupe_key) values (${w.A}, ${w.f.shared}, 'commission', '2025-03-14', 1, 'f1')`)).toBe("23505");
+    expect(await code(sql`insert into fees (household_id, file_id, kind, fee_date, amount, dedupe_key, account) values (${w.A}, ${w.f.shared}, 'commission', '2025-03-14', 1, 'f1', '111.111'), (${w.A}, ${w.f.shared}, 'commission', '2025-03-14', 1, 'f1', '111.111')`)).toBe("23505");
     expect(await code(sql`insert into rules (household_id, field, pattern, category_id) values (${w.A}, 'merchant', 'pizzeria roma', 'food.groceries')`)).toBe("23505");
     // Through the upload path: the same bytes land once per household.
     const upload = async (who: { userId: string; householdId: string }, bytes: string) => {
@@ -722,11 +722,11 @@ integration("household scoping", (db) => {
     await parseFile(sql, beaFile, extract, () => evidence("DEPOT 7"));
     expect((await sql`select private_to, account from fees where file_id = ${annaFile}`).map((r) => ({ ...r }))).toEqual([{ private_to: w.anna, account: null }]);
     expect((await sql`select private_to, account from fees where file_id = ${beaFile}`).map((r) => ({ ...r }))).toEqual([{ private_to: null, account: "DEPOT 7" }]);
-    // Known limit: an identical trade recorded privately first makes the other member's identical shared row a silent no-op.
+    // A private trade without a depot number does not hide the other member's identical shared one.
     await sql`delete from trades where file_id = ${beaFile}`;
     await sql`insert into trades (household_id, private_to, file_id, kind, trade_date, isin, gross, total, dedupe_key) values (${w.A}, ${w.anna}, ${annaFile}, 'buy', '2025-05-14', 'CH0000000077', 100000, -100150, ${"buy|2025-05-14|CH0000000077|1|-100150"})`;
     await parseFile(sql, beaFile, extract, () => evidence("DEPOT 7"));
-    expect((await sql`select count(*)::int as n from trades where file_id = ${beaFile}`)[0]!.n).toBe(0);
+    expect((await sql`select count(*)::int as n from trades where file_id = ${beaFile}`)[0]!.n).toBe(1);
   });
 
   test("rows of an account take private_to from that account, on the first parse and on a reparse of a mixed camt file", async () => {
