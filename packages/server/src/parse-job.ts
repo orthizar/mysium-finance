@@ -2,7 +2,8 @@ import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, re
 const { and, eq, isNull } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
-import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, keepUserData, labelChecks, outside, storeStatement } from "./statements";
+import { keepingUserData } from "./keep-user-data";
+import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
 import { visibleTo, type Run } from "./scope";
 import { blobs } from "./store";
 
@@ -66,12 +67,11 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   }
 
   // 3. A second short transaction writes everything; the reconcile, overlap and foreign-account decisions are made inside it.
-  await run((sql) => db(sql).transaction(async (tx) => {
+  await run((sql) => db(sql).transaction((tx) => keepingUserData(tx, file, async () => {
     const hid = file.householdId;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
     // Rows in an account that is now private to somebody else stay as they are.
     const kept = await foreignAccountIds(tx, file);
-    const restore = await keepUserData(tx, hid, fileId);
     await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
     await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
     await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
@@ -161,8 +161,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       summary: { account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length },
     });
     if (books && !taken && (cover?.ok ?? true)) await storeStatement(tx, file, r);
-    await restore();
-  }));
+  })));
 }
 
 interface FileRow {
@@ -185,11 +184,10 @@ async function parseCamtFile(run: Run, file: FileRow) {
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
-  await run((sql) => db(sql).transaction(async (tx) => {
+  await run((sql) => db(sql).transaction((tx) => keepingUserData(tx, file, async () => {
     const hid = file.householdId;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
     const kept = await foreignAccountIds(tx, file);
-    const restore = await keepUserData(tx, hid, fileId);
     await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
     await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
     const perStmt: Check[][] = [];
@@ -200,7 +198,6 @@ async function parseCamtFile(run: Run, file: FileRow) {
       perStmt.push(cover ? [...s.checks, cover] : s.checks);
       if (s.reconciled && cover?.ok) await storeStatement(tx, file, s);
     }
-    await restore();
     const checks = labelChecks(stmts, perStmt);
     const ok = !error && stmts.length > 0 && stmts.every((s) => s.reconciled) && checks.every((c) => c.ok);
     const first = stmts[0];
@@ -215,5 +212,5 @@ async function parseCamtFile(run: Run, file: FileRow) {
       summary: { account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length },
       error,
     });
-  }));
+  })));
 }

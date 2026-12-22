@@ -9,12 +9,13 @@ import { hashToken } from "./routes/tokens";
 // writes its queries WITHOUT the application's scope.ts conditions: what a forgotten filter would do.
 // Synthetic data only.
 
-type Kind = "private" | "household" | "personal" | "categories";
+type Kind = "private" | "household" | "personal" | "categories" | "worker";
 /** Every data table and how its policy reads (docs/architecture.md, Row-level security). */
 const TABLES: Record<string, Kind> = {
   files: "private", accounts: "private", statements: "private", transactions: "private", trades: "private", holdings: "private", fees: "private",
   rules: "household", budgets: "household", goals: "household", reimbursements: "household", parses: "household",
   settings: "personal", ingest_tokens: "personal", categories: "categories",
+  reparse_carry: "worker", // no member reads or writes it
 };
 const NAMES = Object.keys(TABLES);
 
@@ -59,6 +60,7 @@ async function seedHousehold(sql: Sql, key: string, members: string[], presets: 
   await sql`insert into rules (household_id, field, pattern, category_id) values (${h}, 'merchant', ${key + "roma"}, ${presets[0]})`;
   await sql`insert into budgets (household_id, category_id, monthly_limit) values (${h}, ${presets[0]}, 500)`;
   await sql`insert into goals (household_id, name, target) values (${h}, 'Ferien', 1000)`;
+  await sql`insert into reparse_carry (household_id, file_id, data) values (${h}, ${f1}, '{}'::jsonb)`;
   await sql`insert into settings (household_id, user_id, key, value) values (${h}, ${null}, 'own_names', '[]'::jsonb)`;
   await sql`insert into settings (household_id, user_id, key, value) values (${h}, ${U}, 'theme', '"dark"'::jsonb)`;
   await sql`insert into ingest_tokens (household_id, user_id, name, token_hash) values (${h}, ${U}, 'iPhone', ${hashToken("tok-" + key)})`;
@@ -79,6 +81,7 @@ function insertInto(q: Scoped, t: string, h: string, p: string | null, ids: Hous
     case "fees": return q`insert into fees (household_id, private_to, file_id, kind, fee_date, amount, dedupe_key) values (${h}, ${p}, ${ids.file}, 'custody', '2025-02-28', 1, ${k})`;
     case "rules": return q`insert into rules (household_id, field, pattern, category_id) values (${h}, 'merchant', ${k}, ${ids.cat1})`;
     case "budgets": return q`insert into budgets (household_id, category_id, monthly_limit) values (${h}, ${ids.cat2}, 1)`;
+    case "reparse_carry": return q`insert into reparse_carry (household_id, file_id, data) values (${h}, ${ids.file}, '{}'::jsonb)`;
     case "goals": return q`insert into goals (household_id, name, target) values (${h}, 'x', 1)`;
     case "reimbursements": return q`insert into reimbursements (household_id, expense_id, income_id) values (${h}, ${ids.expense}, ${ids.incomeFree})`;
     case "parses": return q`insert into parses (household_id, file_id, parser, parser_version, status) values (${h}, ${ids.file}, 'p', 'v', 'ok')`;
@@ -127,6 +130,7 @@ async function rawCtx<T>(app: Sql, settings: Record<string, string>, fn: (tx: Sc
 async function expectedCount(sql: Sql, t: string, c: Ctx | undefined): Promise<number> {
   if (!c) return 0;
   const kind = TABLES[t]!;
+  if (kind === "worker" && !c.worker) return 0;
   const from = sql(t);
   const q = c.worker
     ? sql`select count(*)::int n from ${from} where household_id = ${c.householdId}${kind === "categories" ? sql` or household_id is null` : sql``}`
@@ -181,7 +185,11 @@ async function violations(db: Db, A: Household, B: Household): Promise<string[]>
     if (ins0 !== "42501") out.push(`${t} insert with no context: ${ins0}`);
     // Positive control: the own household can write shared rows (the policies are not simply denying everything), except the read-only parts.
     const own = await attempt(app, { householdId: A.h, userId: ann }, (tx) => insertInto(tx, t, A.h, TABLES[t] === "personal" ? ann : null, A.ids));
-    if ("code" in own) out.push(`${t} insert into the own household as A/ann: ${own.code}`);
+    if (TABLES[t] === "worker") {
+      if (!("code" in own) || own.code !== "42501") out.push(`${t} insert as a member: ${JSON.stringify(own)}`);
+      const worker = await attempt(app, { householdId: A.h, worker: true }, (tx) => insertInto(tx, t, A.h, null, A.ids));
+      if ("code" in worker) out.push(`${t} insert as the worker: ${worker.code}`);
+    } else if ("code" in own) out.push(`${t} insert into the own household as A/ann: ${own.code}`);
     // Private rows: the other member can neither read, change, delete nor create a row private to ann.
     if (TABLES[t] === "private" || TABLES[t] === "personal") {
       const col = TABLES[t] === "private" ? "private_to" : "user_id";
@@ -216,7 +224,7 @@ async function violations(db: Db, A: Household, B: Household): Promise<string[]>
   // household's shared rows only, never a private one.
   for (const t of NAMES) {
     const kind = TABLES[t]!;
-    const want = (
+    const want = kind === "worker" ? 0 : (
       await (kind === "private"
         ? sql`select count(*)::int n from ${sql(t)} where household_id = ${A.h} and private_to is null`
         : kind === "personal"
@@ -237,10 +245,10 @@ async function violations(db: Db, A: Household, B: Household): Promise<string[]>
   const fns = await sql`
     select p.proname, has_function_privilege('finance_app', p.oid, 'execute') app, has_function_privilege('public', p.oid, 'execute') pub
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'`;
-  const callable = new Set(["resolve_identity", "find_ingest_token", "app_household", "app_user", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS]);
+  const callable = new Set(["resolve_identity", "find_ingest_token", "app_household", "app_user", "forget_held", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS]);
   for (const f of fns) if ((f.app || f.pub) && !callable.has(f.proname as string)) out.push(`function ${f.proname} is executable by ${f.pub ? "PUBLIC" : "finance_app"}`);
   for (const n of callable) if (!fns.some((f) => f.proname === n && f.app)) out.push(`function ${n} is not executable by finance_app`);
-  for (const n of ["resolve_identity", "find_ingest_token", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS]) if (fns.some((f) => f.proname === n && f.pub)) out.push(`function ${n} is executable by PUBLIC`);
+  for (const n of ["resolve_identity", "find_ingest_token", "forget_held", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS]) if (fns.some((f) => f.proname === n && f.pub)) out.push(`function ${n} is executable by PUBLIC`);
   return out;
 }
 
@@ -486,7 +494,7 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     const fns = await db().sql`
       select p.proname, pg_get_userbyid(p.proowner) owner, p.proconfig, has_function_privilege('public', p.oid, 'execute') public_exec, has_function_privilege('finance_app', p.oid, 'execute') app_exec
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prosecdef order by 1`;
-    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "blob_hashes", "blob_referenced", "file_has_foreign_private_rows", "files_private_to_only", "files_supporting", "find_ingest_token", "list_household_members", "remove_household_member", "resolve_identity", "set_household_member_role"]);
+    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "blob_hashes", "blob_referenced", "file_has_foreign_private_rows", "files_private_to_only", "files_supporting", "find_ingest_token", "forget_held", "list_household_members", "remove_household_member", "resolve_identity", "set_household_member_role"]);
     for (const f of fns) {
       expect(f.owner).toBe("finance_owner");
       expect(f.proconfig).toEqual(["search_path=pg_catalog, public, pg_temp"]);
@@ -532,6 +540,9 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     const file10 = await Bun.file(new URL("../../core/src/db/migrations/010_household_management.sql", import.meta.url)).text();
     await db().owner.begin(async (tx) => { await tx.unsafe(file10); });
     await db().owner.begin(async (tx) => { await tx.unsafe(file10); });
+    // 009 revokes every grant and names only its own tables, so a re-run of it takes 018 with it (docs/architecture.md).
+    const file18 = await Bun.file(new URL("../../core/src/db/migrations/018_reparse_keeps_user_data.sql", import.meta.url)).text();
+    await db().owner.begin(async (tx) => { await tx.unsafe(file18); });
     expect(await violations(db(), A, B)).toEqual([]);
     // Leftovers of an earlier run that died between the renames below.
     for (const r of ["finance_app", "finance_owner"]) {

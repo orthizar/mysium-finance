@@ -91,6 +91,22 @@ integration("deleting a file another document also supports", (db) => {
     expect(await reparsesOf(db(), b)).toBe(1);
   });
 
+  test("removes what waits for a re-parse of the file, and refuses when it is another member's", async () => {
+    const mine = await addFile(db().sql, "re-dora", "d.pdf", "statement", "application/pdf", pdf("carry d"));
+    const theirs = await addFile(db().sql, "re-dora", "e.pdf", "statement", "application/pdf", pdf("carry e"));
+    const mate = await asOwner(db().sql, "re-dora-mate");
+    const carry = (file: string, other: string | null, data: object) =>
+      db().sql`insert into reparse_carry (household_id, file_id, other_file_id, data) values (${hid(db().sql, "re-dora")}, ${file}, ${other}, ${db().sql.json(data as never)})`;
+    const left = async () => (await db().sql`select count(*)::int n from reparse_carry where household_id = ${hid(db().sql, "re-dora")}`)[0]!.n as number;
+    await carry(mine, null, { category: "food.groceries", booking: { privateTo: null } });
+    await carry(theirs, mine, { expense: { privateTo: null }, income: { privateTo: mate.userId } });
+    const refused = await api(db())("re-dora", "DELETE", `/files/${mine}`);
+    expect([refused.status, refused.json.code, await left()]).toEqual([409, "others_private", 2]);
+    await db().sql`delete from reparse_carry where other_file_id = ${mine}`;
+    expect((await api(db())("re-dora", "DELETE", `/files/${mine}`)).status).toBe(200);
+    expect(await left()).toBe(0);
+  });
+
   test("another member's payback link to a private booking refuses the deletion", async () => {
     const shared = await addFile(db().sql, "re-carl", "c.pdf", "statement", "application/pdf", pdf("c"));
     const other = await addFile(db().sql, "re-carl", "p.pdf", "statement", "application/pdf", pdf("p"));

@@ -1,6 +1,7 @@
 import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, versionOf } from "@finance/core";
 import { Hono } from "hono";
 import { ingest } from "../ingest";
+import { lockReparse } from "../keep-user-data";
 import { storageReport } from "../scrub";
 import { rawHeaders } from "../raw";
 import { categoriesOf, ctxOf, dbOf, lockPrivacy, txOf, visible, visibleIncomeIds } from "../scope";
@@ -125,6 +126,7 @@ export function fileRoutes() {
     if (!UUID.test(id)) return fail(c, "not_found");
     const ctx = ctxOf(c);
     const sql = txOf(c);
+    await lockReparse(dbOf(c), ctx.householdId); // no parse is moving what a person entered; taken before any row lock, as a parse does
     await lockPrivacy(sql, ctx.householdId); // no account turns private between the check and the delete
     // The row lock holds off a parse that is writing this file's bookings.
     const [file] = await dbOf(c).select({ sha256: files.sha256 }).from(files).where(and(eq(files.id, id), visible(files, ctx))).for("update");

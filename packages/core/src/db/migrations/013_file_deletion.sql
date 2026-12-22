@@ -45,7 +45,10 @@ begin
       or exists (select 1 from public.reimbursements r
                  join public.transactions e on e.id = r.expense_id
                  join public.transactions i on i.id = r.income_id
-                 where r.household_id = h and (e.file_id = p_file or i.file_id = p_file) and (e.private_to <> me or i.private_to <> me));
+                 where r.household_id = h and (e.file_id = p_file or i.file_id = p_file) and (e.private_to <> me or i.private_to <> me))
+      -- and what waits for a re-parse (reparse_carry, 018: resolved when this runs, not when it is created)
+      or exists (select 1 from public.reparse_carry c, unnest(array['booking', 'expense', 'income']) side
+                 where c.household_id = h and (c.file_id = p_file or c.other_file_id = p_file) and c.data -> side ->> 'privateTo' <> me::text);
 end $$;
 
 -- A booking, trade or fee that several documents show is stored once, under one of them. These are the
