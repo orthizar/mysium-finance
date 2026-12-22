@@ -1,11 +1,13 @@
-import { jobs } from "@finance/core";
+import { cryptoSetting, jobs, krakenSource } from "@finance/core";
 import { categoriseHousehold, enqueueCategorise, householdOfJob, type CategorisePayload } from "./categorise-job";
 import { openDatabase } from "./database";
 import { parseFile } from "./parse-job";
+import { refreshCryptoPrices } from "./prices-job";
 import { workerRun, type Run } from "./scope";
 import { blobs } from "./store";
 
 blobs(); // a misconfigured store stops the start, not the first job
+const crypto = cryptoSetting(); // so does a misspelled price source
 const sql = await openDatabase();
 
 /**
@@ -31,6 +33,16 @@ const handlers: Record<string, (run: Run, job: jobs.Job<any>) => Promise<void>> 
 let stopping = false;
 process.on("SIGTERM", () => (stopping = true));
 console.log("[worker] started");
+
+// Beside the job loop, so a long OCR job does not delay prices. Off unless the operator opts in.
+if (crypto === "kraken") {
+  const source = krakenSource();
+  const tick = async () => {
+    await refreshCryptoPrices(sql, source).catch((e) => console.error(`[prices] ${e instanceof Error ? e.message : String(e)}`));
+    if (!stopping) setTimeout(tick, 60_000).unref();
+  };
+  void tick();
+}
 
 while (!stopping) {
   const job = await jobs.claim(sql, "cpu");

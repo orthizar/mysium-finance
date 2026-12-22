@@ -45,3 +45,4 @@ Files in this directory, in numeric order. Numbers are never reused.
 | 0003 | [Storage interface for original documents](0003-storage-interface.md) | Accepted (2026-12-17) | 0.3 Foundations |
 | 0004 | [One ingest path for every document](0004-generic-document-ingest.md) | Accepted (2026-12-17) | 0.3 Foundations |
 | 0005 | [Parser plug-in contract and synthetic documents](0005-parser-contract-and-synthetic-documents.md) | Accepted (2026-12-17) | 0.3 Foundations |
+| 0007 | [Price source for funds and crypto](0007-price-source-funds-crypto.md) | Accepted (2026-12-22) | 0.5 Investments |

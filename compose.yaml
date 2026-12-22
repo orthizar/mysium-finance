@@ -17,6 +17,8 @@ x-server-env: &server-env
   FINANCE_S3_SECRET_ACCESS_KEY: ${FINANCE_S3_SECRET_ACCESS_KEY:-}
   FINANCE_S3_SECRET_ACCESS_KEY_FILE: ${FINANCE_S3_SECRET_ACCESS_KEY_FILE:-}
   FINANCE_OWN_NAMES: ${FINANCE_OWN_NAMES:-}
+  # Crypto prices from Kraken's public ticker: off (default) or kraken (.env.example).
+  FINANCE_PRICES_CRYPTO: ${FINANCE_PRICES_CRYPTO:-off}
 
 services:
   web:

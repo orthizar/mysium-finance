@@ -451,3 +451,37 @@ export const fees = pgTable(
     index("fees_household_date").on(t.householdId, t.feeDate),
   ],
 );
+
+// 023_prices (RFC 0007): unit prices in CHF (exact decimals) and the followed coins.
+export const prices = pgTable(
+  "prices",
+  {
+    householdId: uuid("household_id").notNull(),
+    instrument: text().notNull(), // 'isin:CH…' or 'crypto:BTC'
+    asOf: date("as_of", { mode: "string" }).notNull(),
+    price: numeric({ precision: 28, scale: 10 }).notNull(),
+    source: text().notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "prices_pkey", columns: [t.householdId, t.instrument, t.asOf, t.source] }),
+    foreignKey({ name: "prices_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }).onDelete("cascade"),
+    check("prices_price_check", sql`${t.price} > 0`),
+    check("prices_source_check", sql`${t.source} in ('manual', 'csv', 'kraken')`),
+  ],
+);
+
+export const priceStatus = pgTable(
+  "price_status",
+  {
+    householdId: uuid("household_id").notNull(),
+    instrument: text().notNull(),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+    lastError: text("last_error"),
+  },
+  (t) => [
+    primaryKey({ name: "price_status_pkey", columns: [t.householdId, t.instrument] }),
+    foreignKey({ name: "price_status_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }).onDelete("cascade"),
+  ],
+);
