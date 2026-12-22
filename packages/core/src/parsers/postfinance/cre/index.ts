@@ -25,6 +25,10 @@ export function parseCre(pdf: PdfText): ParsedEvidence {
     check("payments found", 1, payments.length ? 1 : 0),
     totalCheck("payments = Total", total, sum(payments.map((p) => p.amount))),
   ];
+  // Only the list up to the first Total is read: a second one would be dropped unseen.
+  const rest = end < 0 ? [] : t.slice(end + 1);
+  const again = rest.findIndex((s) => /^Empfänger/.test(s));
+  if (again >= 0 && rest.slice(again).some((s) => /^Total\b/.test(s))) checks.push(check("one confirmation per file", 1, 2));
   return evidence("payment_confirmation", checks, {
     date,
     fields: {
