@@ -84,6 +84,38 @@ test("6: the gap after a word does not tell how long the word was", () => {
   expect(out("Abc", "Def")).toEqual(out("Abcdefghijklm", "Nopqrstuvwxyz"));
 });
 
+test("6: large print merges neighbouring replaced words too", () => {
+  // 16 pt: a word space is 9.6 pt.
+  const big = (text: string, x0: number): Word => ({ page: 1, text, x0, x1: x0 + text.length * 9.6, y0: 484, y1: 500 });
+  const out = (first: string, second: string) =>
+    anonymise(plus(fixture(PARSERS["postfinance.rep"]), big(first, 112), big(second, 112 + (first.length + 1) * 9.6)), "postfinance.rep", 1).fixture.words.filter((x) => x.y1 === 500);
+  expect(out("Abc", "Def").length).toBe(1);
+  expect(out("Abc", "Def")).toEqual(out("Abcdefghijklm", "Nopqrstuvwxyz"));
+});
+
+test("a date on a line about a birth is not shifted", () => {
+  const year = 2025;
+  const labels = ["geb.", "geboren am", "Geburtsdatum:", "né le", "née le", "né(e) le", "nato il", "nata il", "Date de naissance", "Data di nascita"];
+  for (const [id, path] of [["postfinance.rep", PARSERS["postfinance.rep"]], ["ch.lohnausweis", PARSERS["ch.lohnausweis"]]] as const) {
+    for (const label of labels) {
+      const out = anonymise(plus(fixture(path), w(`Kind ${label} 17.03.${year}`, 112, 400)), id, 1).fixture.words;
+      expect([id, label, lineAt(out, 400).match(/\d{2}\.\d{2}\.\d{4}/)?.[0]]).toEqual([id, label, "01.01.1970"]);
+    }
+  }
+  // "Gebühren" is no birth: its date moves like any other.
+  const out = anonymise(plus(fixture(PARSERS["postfinance.rep"]), w("Gebühren 17.01.2026", 112, 400)), "postfinance.rep", 1).fixture.words;
+  expect(lineAt(out, 400)).not.toContain("1970");
+});
+
+test("a date far after the document's own years is an identifier", () => {
+  for (const code of ["12.05.2087", "01.02.2039"]) {
+    for (let seed = 0; seed < 10; seed++) {
+      const line = lineAt(anonymise(plus(fixture(PARSERS["postfinance.rep"]), w(code, 112, 400)), "postfinance.rep", seed).fixture.words, 400);
+      expect(line).toMatch(/^000\.000\.\d{3}$/);
+    }
+  }
+});
+
 test("7: the command line prints no directory", () => {
   const dir = mkdtempSync(join(tmpdir(), "Zurbriggen-"));
   const file = join(dir, "in.pdf");

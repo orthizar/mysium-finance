@@ -240,6 +240,9 @@ function salaryDates(dates: string[], years: number, oldest: number, r: Random):
   };
 }
 
+/** A line about a birth: its dates are dropped, not moved. */
+const BIRTH = /(?<!\p{L})(geb(?!\p{L})|geboren|Geburt|né(e|\(e\))?(?!\p{L})|nat[oa](?!\p{L})|naissance|nascita)/iu;
+
 const letters = (i: number): string => (i < 26 ? String.fromCharCode(65 + i) : letters(Math.floor(i / 26) - 1) + letters(i % 26));
 
 /** Consistent, collision-free placeholders for one document. */
@@ -344,7 +347,8 @@ function rows(pdf: PdfText, parserId: string, phrases: string[][]): Row[] {
 
 /**
  * Neighbouring words that are replaced as a whole become one: otherwise the start of the second
- * would still tell how long the first was. Only across a word gap, so columns stay apart.
+ * would still tell how long the first was. Only across a word gap (up to the font's size), so
+ * columns stay apart.
  */
 function mergeReplaced(words: Word[], tokens: Token[]): Word[] {
   const kind = (i: number) => {
@@ -357,7 +361,7 @@ function mergeReplaced(words: Word[], tokens: Token[]): Word[] {
   words.forEach((w, i) => {
     const last = out.at(-1);
     const k = kind(i);
-    if (last && k && k === open && w.x0 - last.x1 < 8) out[out.length - 1] = { ...last, text: `${last.text} ${w.text}`, x1: w.x1 };
+    if (last && k && k === open && w.x0 - last.x1 < last.y1 - last.y0) out[out.length - 1] = { ...last, text: `${last.text} ${w.text}`, x1: w.x1 };
     else out.push(w);
     open = k;
   });
@@ -368,6 +372,12 @@ function mergeReplaced(words: Word[], tokens: Token[]): Word[] {
 function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random, weeks: number, years: number) {
   const lines = rows(pdf, parserId, phrases);
   const all = lines.flatMap((l) => l.tokens);
+  // The statement's own year: the latest date that is not in the future.
+  const thisYear = new Date().getFullYear();
+  const printed = all.filter((t) => t.type === "date").map((t) => fullYear(/\d+$/.exec(t.text)![0]));
+  const maxYear = Math.max(0, ...printed.filter((y) => y <= thisYear + 1));
+  // Far beyond it, "12.05.2087" is no date but some code.
+  for (const t of all) if (t.type === "date" && fullYear(/\d+$/.exec(t.text)![0]) > maxYear + 10) t.type = "other";
   const sensitive: Sensitive = { words: new Set(), digits: new Set() };
   const used = new Set<string>();
   for (const t of all) {
@@ -382,10 +392,6 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
   for (const d of sensitive.digits) if (/^0+$/.test(d)) sensitive.digits.delete(d);
   sensitive.words.delete("");
   sensitive.digits.delete("");
-  // The statement's own year: the latest date that is not in the future.
-  const thisYear = new Date().getFullYear();
-  const printed = all.filter((t) => t.type === "date").map((t) => fullYear(/\d+$/.exec(t.text)![0]));
-  const maxYear = Math.max(0, ...printed.filter((y) => y <= thisYear + 1));
   const make = placeholders(sensitive);
   const printedDates = all.filter((t) => !t.keep && t.type === "date").map((t) => t.text);
   const moved = years ? salaryDates(printedDates, years, maxYear - 1, r) : (date: string) => shiftDate(date, weeks, maxYear - 1);
@@ -421,7 +427,7 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
         let end = t.end;
         let value = t.text;
         if (t.keep) kept++;
-        else if (t.type === "date") value = moved(t.text);
+        else if (t.type === "date") value = BIRTH.test(l.text) ? t.text.replace(/^.*?(\d+)$/, (_, y: string) => `01.01.${y.length === 2 ? "70" : "1970"}`) : moved(t.text);
         else {
           replaced++;
           const f = figures.get(t);
