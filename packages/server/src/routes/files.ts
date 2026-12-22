@@ -2,7 +2,7 @@ import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, versionOf } fro
 import { Hono } from "hono";
 import { ingest } from "../ingest";
 import { rawHeaders } from "../raw";
-import { categoriesOf, ctxOf, dbOf, txOf, visible, visibleIncomeIds } from "../scope";
+import { categoriesOf, ctxOf, dbOf, netsSpending, txOf, visible, visibleIncomeIds } from "../scope";
 import { MAX_UPLOAD } from "../request";
 import { blobs } from "../store";
 
@@ -150,7 +150,8 @@ export function fileRoutes() {
 
   /**
    * Monthly in/out by category kind: transfers between own accounts and saving/investing are
-   * neither income nor spending, and a linked payback nets its expense instead of being income.
+   * neither income nor spending, and a linked payback nets its expense instead of being income. Unlinked
+   * money in under an expense category is a refund there; uncategorised money in counts as neither.
    */
   app.get("/summary/monthly", async (c) => {
     const ctx = ctxOf(c);
@@ -161,7 +162,7 @@ export function fileRoutes() {
       .select({
         month: monthOf,
         income: q<string | null>`sum(${amount}) filter (where ${amount} > 0 and ${categories.kind} = 'income')`,
-        spending: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'expense')`,
+        spending: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'expense' and ${netsSpending(transactions)})`,
         saved: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'savings')`,
       })
       .from(transactions)
