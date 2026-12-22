@@ -69,7 +69,7 @@ integration("review inbox actions", (db) => {
     expect((await file(sql, id)).detection).toEqual([{ parser: "postfinance.rep", confidence: 1, reason: "user" }]);
 
     // Booked: neither action is offered or accepted any more.
-    expect((await call("GET", `/files/${id}`)).json.actions).toEqual({ classify: [], archive: false });
+    expect((await call("GET", `/files/${id}`)).json.actions).toEqual({ classify: [], archive: false, unarchive: false });
     expect((await call("POST", `/files/${id}/archive`)).json.code).toBe("already_parsed");
     expect((await call("POST", `/files/${id}/classify`, { parser: "postfinance.kk" })).status).toBe(409);
   });
@@ -86,17 +86,66 @@ integration("review inbox actions", (db) => {
     expect((await sql`select error from parses where file_id = ${id} and current`)[0]!.error).toContain("not this document");
   });
 
-  test("a forced evidence parser that does not reconcile stores no trades", async () => {
-    const { sql, id, call } = await setup("act-evidence");
-    await call("POST", `/files/${id}/classify`, { parser: "postfinance.dep" });
-    const trade = { kind: "buy", date: "2025-03-14", isin: "CH0000000001", gross: 1, commission: 0, tax: 0, total: -1 };
-    await parseFile(sql, id, extract, parsed({ kind: "evidence", doc: "dep", fields: {}, boxes: [], holdings: [], trades: [trade], checks: [], reconciled: false, txns: [] } as unknown as ParsedDoc));
-    expect(await sql`select id from trades where file_id = ${id}`).toHaveLength(0);
+  const evidence = (reconciled: boolean) =>
+    ({
+      kind: "evidence",
+      doc: "dep",
+      fields: {},
+      boxes: [],
+      trades: [{ kind: "buy", date: "2025-03-14", isin: "CH0000000001", gross: 1, commission: 0, tax: 0, total: -1 }],
+      holdings: [{ date: "2025-03-31", isin: "CH0000000001", name: "Muster Fonds", currency: "CHF", units: 1, price: 1, value: 100 }],
+      checks: [],
+      reconciled,
+      txns: [],
+    }) as unknown as ParsedDoc;
+  const stored = async (sql: Sql, id: string) =>
+    (await sql`select (select count(*) from trades where file_id = ${id})::int + (select count(*) from holdings where file_id = ${id})::int as n`)[0]!.n as number;
+
+  test("an evidence parse that does not reconcile stores no trades or holdings", async () => {
+    const { sql, id } = await setup("act-evidence");
+    await sql`update files set kind = 'dep' where id = ${id}`;
+    await parseFile(sql, id, extract, parsed(evidence(false)));
+    expect(await stored(sql, id)).toBe(0);
+  });
+
+  test("trades and holdings stored by an earlier unreconciled parse do not block the actions, and go with them", async () => {
+    for (const action of ["archive", "classify"]) {
+      const { sql, id, call, who } = await setup(`act-old-${action}`);
+      await sql`insert into trades (household_id, file_id, kind, trade_date, gross, total, dedupe_key) values (${who.householdId}, ${id}, 'buy', '2025-03-14', 1, -1, 'old')`;
+      await sql`insert into holdings (household_id, file_id, as_of, isin, name, currency, units, price, value) values (${who.householdId}, ${id}, '2025-03-31', 'CH0000000001', 'Muster Fonds', 'CHF', 1, 1, 100)`;
+      await sql`update files set state = 'review' where id = ${id}`;
+      expect((await call("GET", `/files/${id}`)).json.actions.archive).toBe(true);
+      expect((await call("POST", `/files/${id}/${action}`, { parser: "postfinance.dep" })).status).toBe(200);
+      expect(await stored(sql, id)).toBe(0);
+    }
+  });
+
+  test("trades of a parse that once reconciled still block the actions", async () => {
+    const { sql, id, call } = await setup("act-once-ok");
+    await sql`update files set kind = 'dep' where id = ${id}`;
+    await parseFile(sql, id, extract, parsed(evidence(true)));
+    await sql`update files set state = 'review' where id = ${id}`;
+    expect((await call("POST", `/files/${id}/archive`)).status).toBe(409);
+    expect(await stored(sql, id)).toBe(2);
+  });
+
+  test("a kept CSV or XML document can be moved back to review", async () => {
+    for (const [mime, kind] of [["text/csv", "csv"], ["application/xml", "xml"]] as const) {
+      const { sql, id, call } = await setup(`act-undo-${kind}`, mime);
+      await sql`update files set kind = ${kind} where id = ${id}`;
+      expect((await call("POST", `/files/${id}/unarchive`)).status).toBe(409);
+      await call("POST", `/files/${id}/archive`);
+      expect((await call("GET", `/files/${id}`)).json.actions).toEqual({ classify: [], archive: false, unarchive: true });
+      expect((await call("POST", `/files/${id}/unarchive`)).status).toBe(200);
+      expect(await queued(sql, id)).toBe(1);
+      await parseFile(sql, id);
+      expect((await file(sql, id)).state).toBe("held");
+    }
   });
 
   test("'keep as document' archives, no parse job touches it, and picking a parser brings it back", async () => {
     const { sql, id, call } = await setup("act-keep", "text/csv");
-    expect((await call("GET", `/files/${id}`)).json.actions).toEqual({ classify: [], archive: true });
+    expect((await call("GET", `/files/${id}`)).json.actions).toEqual({ classify: [], archive: true, unarchive: false });
     expect((await call("POST", `/files/${id}/archive`)).json).toEqual({ state: "archived" });
     await parseFile(sql, id, extract, parsed(statement()));
     expect((await file(sql, id)).state).toBe("archived");

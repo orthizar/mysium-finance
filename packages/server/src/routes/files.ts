@@ -21,13 +21,23 @@ const month = (col: typeof transactions.bookingDate) => q<string>`to_char(date_t
 /** Parsers read PDFs, and photos through OCR; XML and CSV have routes of their own. */
 const readable = (mime: string) => mime === "application/pdf" || mime.startsWith("image/");
 
-/** Whether anything was stored from the file. The review inbox actions never touch such a file. */
+/**
+ * Whether anything that counts was stored from the file; the review inbox actions never touch such a
+ * file. Trades and holdings count only once a parse of it has reconciled: older versions also stored
+ * them from parses that did not.
+ */
 async function hasRecords(c: Context<Env>, fileId: string) {
-  for (const t of [statements, transactions, trades, fees, holdings]) {
+  const [ok] = await dbOf(c).select({ id: parses.id }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.status, "ok"), visible(parses, ctxOf(c)))).limit(1);
+  for (const t of ok ? [statements, transactions, fees, trades, holdings] : [statements, transactions, fees]) {
     const [row] = await dbOf(c).select({ id: t.id }).from(t).where(and(eq(t.fileId, fileId), visible(t, ctxOf(c)))).limit(1);
     if (row) return true;
   }
   return false;
+}
+
+/** Remove the trades and holdings that never reconciled, once the user decides what the document is. */
+async function dropUnreconciled(c: Context<Env>, fileId: string) {
+  for (const t of [trades, holdings]) await dbOf(c).delete(t).where(and(eq(t.fileId, fileId), visible(t, ctxOf(c))));
 }
 
 /** The file of a review inbox action, its row locked against a parse job writing at the same time; or the refusal. */
@@ -114,6 +124,7 @@ export function fileRoutes() {
     const actions = {
       classify: open && readable(file.mime) ? registry.map((r) => ({ id: r.id, kind: r.kind })) : [],
       archive: open && file.state !== "archived",
+      unarchive: file.state === "archived",
     };
     return c.json({ file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), parserVersion: versionOf(p?.parser), actions });
   });
@@ -154,6 +165,7 @@ export function fileRoutes() {
     const { file, refused } = await actionable(c);
     if (refused) return refused;
     if (!readable(file.mime)) return c.json({ error: "no parser reads this file type", code: "unsupported_type" }, 400);
+    await dropUnreconciled(c, file.id);
     await dbOf(c)
       .update(files)
       .set({ detection: [chosen(parser.id)], state: "queued" })
@@ -166,8 +178,19 @@ export function fileRoutes() {
   app.post("/files/:id/archive", async (c) => {
     const { file, refused } = await actionable(c);
     if (refused) return refused;
+    await dropUnreconciled(c, file.id);
     await dbOf(c).update(files).set({ state: "archived" }).where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
     return c.json({ state: "archived" });
+  });
+
+  /** Undo "keep as document": the parse job decides again where the file stands. */
+  app.post("/files/:id/unarchive", async (c) => {
+    const { file, refused } = await actionable(c);
+    if (refused) return refused;
+    if (file.state !== "archived") return c.json({ error: "the document is not archived", code: "not_archived" }, 409);
+    await dbOf(c).update(files).set({ state: "queued" }).where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
+    await jobs.enqueue(txOf(c), "parse", { fileId: file.id }, "cpu", c.get("householdId"));
+    return c.json({ queued: true });
   });
 
   app.get("/transactions", async (c) => {

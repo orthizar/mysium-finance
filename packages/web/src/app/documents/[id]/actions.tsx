@@ -7,6 +7,7 @@ import { call } from "@/lib/call";
 export interface DocActions {
   classify: { id: string; kind: string }[];
   archive: boolean;
+  unarchive: boolean;
 }
 
 /** The review inbox actions (RFC 0004): say what a document is, or keep it without bookings. */
@@ -29,7 +30,7 @@ export function Actions({ fileId, actions }: { fileId: string; actions: DocActio
 
   return (
     <section aria-label="Review actions" className="space-y-2">
-      {(actions.classify.length > 0 || actions.archive) && (
+      {(actions.classify.length > 0 || actions.archive || actions.unarchive) && (
         <div className="space-y-3 rounded-xl border border-border bg-card p-4">
           {actions.classify.length > 0 && (
             <form
@@ -58,6 +59,11 @@ export function Actions({ fileId, actions }: { fileId: string; actions: DocActio
           {actions.archive && (
             <button type="button" disabled={disabled} onClick={() => run("archive", undefined, "Kept as a document.")} className="min-h-11 w-full rounded-lg border border-border px-4 text-sm disabled:opacity-60 sm:w-auto">
               Keep as document
+            </button>
+          )}
+          {actions.unarchive && (
+            <button type="button" disabled={disabled} onClick={() => run("unarchive", undefined, "Back in review. Reload in a moment to see the result.")} className="min-h-11 w-full rounded-lg border border-border px-4 text-sm disabled:opacity-60 sm:w-auto">
+              Move back to review
             </button>
           )}
         </div>

@@ -147,8 +147,8 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
         pages: pdf.pages,
         summary: { kind: "evidence", doc: r.doc, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0 },
       });
-      // A picked parser that does not reconcile may be the wrong one: nothing it read is stored.
-      if (forced && !r.reconciled) return;
+      // A document that does not reconcile may be misread, or read by the wrong parser: no rows from it.
+      if (!r.reconciled) return;
       for (const t of r.trades) {
         await tx
           .insert(trades)

@@ -307,7 +307,7 @@ integration("parse job", (db) => {
     expect((await rowCounts(sql, owner)).fees).toBe(1); // no commission, no fee
   });
 
-  test("the same evidence document in a second file adds no trade, fee or holding; an unreconciled one adds trades but no fees", async () => {
+  test("the same evidence document in a second file adds no trade, fee or holding; an unreconciled one adds nothing", async () => {
     const { sql } = db();
     const owner = "p-evidence-dup";
     const a = await addFile(sql, owner, "a.pdf", "dep", "application/pdf", "p-ev-dup-a");
@@ -318,7 +318,7 @@ integration("parse job", (db) => {
     expect(await n(sql`select count(*)::int as n from trades where file_id = ${b}`)).toBe(0);
     const c = await addFile(sql, owner, "c.pdf", "dep", "application/pdf", "p-ev-dup-c");
     await parseFile(sql, c, extract, parseWith(evidence({ reconciled: false, trades: [trade({ date: "2025-05-02" })], holdings: [] })));
-    expect(await rowCounts(sql, owner)).toEqual({ ...NOTHING, trades: 2, fees: 1, holdings: 1 });
+    expect(await rowCounts(sql, owner)).toEqual({ ...NOTHING, trades: 1, fees: 1, holdings: 1 });
     expect((await currentParse(sql, c)).status).toBe("review");
   });
 
