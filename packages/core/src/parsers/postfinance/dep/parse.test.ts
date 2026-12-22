@@ -59,3 +59,27 @@ test("depotNumber stops at a trailing date, text or number", () => {
 test("a custody fee cut off before its totals does not reconcile", () => {
   expect(parseDep(doc([["Gebührenbelastung"], ["Datum:", "31.03.2025"]])).reconciled).toBe(false);
 });
+
+const trade = (date: string, isin: string) => [
+  ["Transaktionsabrechnung", "Fondssparplan"],
+  ["Datum:", date],
+  ["Position", "Anteile", "Kurs"],
+  // A long name keeps the figures right of x = 300, where the parser reads them.
+  ["Muster Fonds Muster Fonds Muster Fonds Muster Fonds Muster Fonds Muster Fonds", "10.000", "100.00"],
+  ["ISIN", isin],
+  ["Kurswert", "1'000.00"],
+  ["Total", "1'000.00"],
+];
+
+test("two trades in one file do not reconcile: only the first would be read", () => {
+  const first = trade("14.03.2025", "CH0000000001");
+  expect(parseDep(doc(first)).reconciled).toBe(true);
+  expect(parseDep(doc([...first, ...trade("14.04.2025", "CH0000000001")])).reconciled).toBe(false);
+  expect(parseDep(doc([...first, ...trade("14.03.2025", "CH0000000002")])).reconciled).toBe(false);
+});
+
+test("two holdings statements in one file do not reconcile", () => {
+  const list = (date: string) => [["Depotauszug", "per", date], ["Positionsliste"], ["Total", "0.00"]];
+  expect(parseDep(doc(list("31.12.2024"))).reconciled).toBe(true);
+  expect(parseDep(doc([...list("31.12.2024"), ...list("31.12.2025")])).reconciled).toBe(false);
+});

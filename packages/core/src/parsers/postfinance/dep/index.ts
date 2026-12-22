@@ -31,9 +31,26 @@ const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
  * monthly account statement, so this returns evidence: trades and holdings.
  */
 export function parseDep(pdf: PdfText): ParsedEvidence {
-  const r = parseLayout(pdf);
-  const account = depotNumber(wordLines(pdf.words).map(text));
+  const lt = wordLines(pdf.words).map(text);
+  let r = parseLayout(pdf);
+  const count = documents(lt);
+  if (count > 1) r = { ...r, checks: [...r.checks, check("one document per file", 1, count)], reconciled: false };
+  const account = depotNumber(lt);
   return account ? { ...r, account } : r;
+}
+
+/**
+ * Each layout reads the first position or list only. A second date, security, market value or
+ * statement date means a second document follows, which would be dropped unseen.
+ */
+function documents(lt: string[]): number {
+  const distinct = (re: RegExp) => new Set(lt.flatMap((l) => re.exec(l)?.[1] ?? [])).size;
+  return Math.max(
+    distinct(/^Datum:\s*(\d{2}\.\d{2}\.\d{4})/),
+    distinct(/^ISIN\s+([A-Z]{2}[A-Z0-9]{9}\d)/),
+    distinct(/^Kurswert\b(.*\d\.\d{2})/),
+    distinct(/^Depotauszug\b.*per (\d{2}\.\d{2}\.\d{4})/),
+  );
 }
 
 /**
