@@ -20,8 +20,9 @@
 Documents that only confirm money already shown on a statement (single-booking
 confirmations, fund trade confirmations, interest closings) are kept as **evidence** and
 never create bookings. Counting them would count the money twice. Fund data goes to `trades`
-and `holdings`. These and `fees` are kept per depot number. Where a document or an older row has no
-number, identical content (for a holding: date, security, units and value) counts as the same row.
+and `holdings`. These and `fees` are kept twice only when both documents print a depot number and
+the numbers differ, or they are private to different members. Without a number, a trade or fee is
+the same row when its content is, a holding when date and security are.
 
 ## Storing originals
 
@@ -272,8 +273,9 @@ Known limits (accepted): privacy hides contents, not existence.
 - A payback income can be linked once: if anna links a shared income to her private expense, bea's
   later attempt to link it to a shared expense is accepted but is a silent no-op.
 - Any member's private upload can claim an IBAN first.
-- Evidence rows of one depot number are unique in the household: recorded privately by one member,
-  the same row uploaded as shared by another is a silent no-op. The worker acts for a household,
+- Evidence rows are never counted twice for a person: a row another member recorded privately makes
+  the same shared row a silent no-op. One exception: a numbered shared fee is still stored beside
+  another member's private unnumbered one, whose owner then sees both. The worker acts for a household,
 not a person, so parsing and categorising see private rows of that one household
 (`householdOf`); a categorise job's payload is `{ householdId }`, and a job an older backend queued
 with `{ owner }` is resolved once through `households.legacy_owner`: since migration 009 that

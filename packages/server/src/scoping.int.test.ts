@@ -722,11 +722,11 @@ integration("household scoping", (db) => {
     await parseFile(sql, beaFile, extract, () => evidence("DEPOT 7"));
     expect((await sql`select private_to, account from fees where file_id = ${annaFile}`).map((r) => ({ ...r }))).toEqual([{ private_to: w.anna, account: null }]);
     expect((await sql`select private_to, account from fees where file_id = ${beaFile}`).map((r) => ({ ...r }))).toEqual([{ private_to: null, account: "DEPOT 7" }]);
-    // A private trade without a depot number does not hide the other member's identical shared one.
+    // Known limit: an identical trade recorded privately first makes the other member's identical shared row a silent no-op.
     await sql`delete from trades where file_id = ${beaFile}`;
     await sql`insert into trades (household_id, private_to, file_id, kind, trade_date, isin, gross, total, dedupe_key) values (${w.A}, ${w.anna}, ${annaFile}, 'buy', '2025-05-14', 'CH0000000077', 100000, -100150, ${"buy|2025-05-14|CH0000000077|1|-100150"})`;
     await parseFile(sql, beaFile, extract, () => evidence("DEPOT 7"));
-    expect((await sql`select count(*)::int as n from trades where file_id = ${beaFile}`)[0]!.n).toBe(1);
+    expect((await sql`select count(*)::int as n from trades where file_id = ${beaFile}`)[0]!.n).toBe(0);
   });
 
   test("rows of an account take private_to from that account, on the first parse and on a reparse of a mixed camt file", async () => {
