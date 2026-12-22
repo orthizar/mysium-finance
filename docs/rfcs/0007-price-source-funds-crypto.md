@@ -102,3 +102,17 @@ Decisions for the maintainer:
 3. **Unit prices as `numeric(18,6)`**, with only values in Rappen. #15 says "values stored as
    integer Rappen"; confirm unit prices are not meant.
 4. **Price history** (daily, proposed) or latest price only?
+
+## Provider research (checked 2026-12-22, not legal advice)
+
+This corrects the text above where they differ.
+
+- No source was found that clearly offers free, licensed, ISIN-keyed prices for Swiss funds including PostFinance funds.
+- [EODHD](https://eodhd.com/financial-apis/terms-conditions): Swiss coverage of `EUFUND` is not shown by the cited [2019 post](https://eodhd.com/financial-apis-blog/new-european-funds-data); treat it as unverified. Its terms forbid account sharing including within groups.
+- [Twelve Data](https://twelvedata.com/terms): PostFinance funds appear on its pages (search snippets only); terms are framed as business use and require deletion after termination.
+- [Swiss Fund Data](https://www.swissfunddata.ch/sfdpub/en/legal-disclaimer): best Swiss coverage, no API found, public or commercial use needs written consent.
+- [Kraken](https://docs-legacy.kraken.com/api/docs/guides/global-intro/): free, no key, several CHF pairs; storage terms not found.
+- [CoinGecko](https://www.coingecko.com/en/api_terms): free quota is enough, but its terms bar storing the data.
+- OpenFIGI maps identifiers only; it has no prices.
+
+Recommendation: ship statement, manual and CSV prices for funds and opt-in Kraken for crypto. Before building a fund adapter, test the real ISINs on free EODHD and Twelve Data keys and ask the provider that passes whether household use is allowed.
