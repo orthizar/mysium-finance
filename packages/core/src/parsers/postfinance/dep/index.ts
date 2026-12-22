@@ -41,7 +41,9 @@ export function parseDep(pdf: PdfText): ParsedEvidence {
   return account ? { ...r, account } : r;
 }
 
-const DATE_LINE = /^Datum:\s*(\d{2}\.\d{2}\.\d{4})/;
+/** The date reader's lines: "Datum:" anywhere in them. */
+const DATUM = /\bDatum:/;
+const DATE_LINE = /\bDatum:\D*(\d{2}\.\d{2}\.\d{4})/;
 const ISIN_LINE = /^ISIN\s+([A-Z]{2}[A-Z0-9]{9}\d)/;
 
 /** Per layout, the lines it reads one of. The e-tax statement reads none. */
@@ -58,7 +60,17 @@ const READ_ONCE: Record<string, RegExp[]> = {
  * second document follows, which would be dropped unseen.
  */
 function documents(layout: string, lt: string[]): number {
-  const distinct = (re: RegExp) => new Set(lt.flatMap((l) => re.exec(l)?.[1] ?? [])).size;
+  const distinct = (re: RegExp) => {
+    // Dates are compared under the same label only: "Valuta-Datum:" is not the document's date.
+    const byLabel = new Map<string, Set<string>>();
+    for (const l of lt) {
+      const value = re.exec(l)?.[1];
+      if (value === undefined) continue;
+      const label = re === DATE_LINE ? l.slice(0, l.search(DATUM)) : "";
+      byLabel.set(label, (byLabel.get(label) ?? new Set()).add(value));
+    }
+    return Math.max(0, ...[...byLabel.values()].map((s) => s.size));
+  };
   return Math.max(0, ...(READ_ONCE[layout] ?? []).map(distinct));
 }
 
@@ -79,7 +91,7 @@ function parseLayout(pdf: PdfText): ParsedEvidence {
   const ls = wordLines(pdf.words);
   const lt = ls.map(text);
   const title = lt.find((t) => /^(Transaktionsabrechnung|Ausschüttung|Gebührenbelastung|Depotauszug|E-Steuerauszug)/.test(t)) ?? "";
-  const dateLine = lt.find((t) => /^Datum:/.test(t)) ?? lt.find((t) => /\bDatum:/.test(t)) ?? "";
+  const dateLine = lt.find((t) => /^Datum:/.test(t)) ?? lt.find((t) => DATUM.test(t)) ?? "";
   const date = isoDate(/(\d{2}\.\d{2}\.\d{4})/.exec(dateLine)?.[1] ?? "") ?? "";
   const at = (re: RegExp) => ls.find((l) => re.test(text(l)));
 

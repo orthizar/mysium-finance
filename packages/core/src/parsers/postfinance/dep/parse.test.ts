@@ -100,3 +100,12 @@ test("two depot numbers in one file do not reconcile", () => {
   expect(parseDep(with_("987.654.321")).reconciled).toBe(false);
   expect(parseDep(with_("123-456-789")).reconciled).toBe(true);
 });
+
+test("two trades are told apart when the date does not start its line", () => {
+  const midLine = (date: string) => trade(date, "CH0000000001").map((l) => (l[0] === "Datum:" ? ["Bern,", ...l] : l));
+  expect(parseDep(doc(midLine("14.03.2025"))).reconciled).toBe(true);
+  expect(parseDep(doc([...midLine("14.03.2025"), ...midLine("14.04.2025")])).reconciled).toBe(false);
+  // Differently labelled dates on one document are not two documents.
+  const labelled = [...midLine("14.03.2025"), ["Valuta-Datum:", "17.03.2025"]];
+  expect(parseDep(doc(labelled)).reconciled).toBe(true);
+});
