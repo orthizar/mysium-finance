@@ -392,7 +392,8 @@ queue itself (`jobs`, ids not finances) has no RLS.
 - tables with `private_to` (files, accounts, statements, transactions, trades, holdings, fees):
   `household_id = app_household() and (private_to is null or private_to = app_user())`;
 - rules, budgets, goals, reimbursements, parses: `household_id = app_household()`;
-- `reparse_carry` (migration 018, user input set aside by a re-parse): the worker policy only, no member reads it;
+- `reparse_carry` (migration 018, user input set aside by a re-parse): the worker policy only, no member reads it. A member
+  who labels or pairs a booking drops what is held for it through `forget_held`, which runs as `finance_owner` (own policy);
 - settings and ingest tokens: the household half and `user_id is null or user_id = app_user()` (a personal value or token is its owner's);
 - categories: select the preset (household null) or the own household's, only inside a context; insert, update and delete only
   the own household's. The preset is read-only to the app (a `finance_owner` policy lets the owner seed it);

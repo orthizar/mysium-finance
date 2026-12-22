@@ -1,6 +1,6 @@
 import { db, decodeCsv, orm, parseCsv, schema, validateMapping, versionOf, type Check, type CsvMapping, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull } = orm;
-import { keepingUserData } from "./keep-user-data";
+import { keepingUserData, lockReparse } from "./keep-user-data";
 import { accountRegistered, coverageOf, foreignAccount, storeStatement } from "./statements";
 import { type Run } from "./scope";
 import { blobs } from "./store";
@@ -62,6 +62,7 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
       await tx.insert(parses).values({ fileId, householdId: file.householdId, parser, parserVersion: versionOf(parser), status: "review", checks, pages: [], summary, error });
     };
     if (!pick.ok) return review(pick.checks, pick.reason);
+    await lockReparse(tx, hid); // before coverageOf takes the statement lock, as in parse-job
     const r = pick.statement;
     const cover = (await foreignAccount(tx, file, r.account))
       ? accountRegistered()

@@ -2,10 +2,12 @@
 // payback link) is set aside in `reparse_carry` first and put back on the booking it belonged to.
 // When that booking cannot be told apart from another one, or the parse books nothing, it stays set
 // aside and every later parse tries again. Guessing is never an option.
-import { orm, schema, type Tx } from "@finance/core";
+import { orm, schema, type Db, type Tx } from "@finance/core";
+
+import { visible, type Ctx } from "./scope";
 
 const { and, desc, eq, inArray, isNull, ne, or, sql } = orm;
-const { accounts, categories, reimbursements, reparseCarry, transactions } = schema;
+const { accounts, categories, parses, reimbursements, reparseCarry, transactions } = schema;
 
 /** A booking as it was, with what it takes to recognise it among new ones. */
 export interface Mark {
@@ -17,6 +19,8 @@ export interface Mark {
   details: string;
   key: string;
   privateTo: string | null;
+  /** The parser and version that read it, where those alone decide the dedupe keys; else null. */
+  by: string | null;
   /** How many of the file's bookings shared account, date and amount; and also these details. */
   peers: number;
   peerDetails: number;
@@ -39,6 +43,7 @@ export interface Row {
   details: string;
   key: string;
   privateTo: string | null;
+  by: string | null;
 }
 
 const flat = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
@@ -53,7 +58,7 @@ export function markOf(r: Row, fileRows: Row[]): Mark {
   const same = peers.filter((x) => flat(x.text) === flat(r.text));
   const twins = same.filter((x) => x.details === r.details);
   return {
-    file: r.file, account: r.account, date: r.date, amount: r.amount, key: r.key, privateTo: r.privateTo,
+    file: r.file, account: r.account, date: r.date, amount: r.amount, key: r.key, privateTo: r.privateTo, by: r.by,
     text: flat(r.text), details: r.details,
     peers: peers.length,
     peerDetails: peers.filter((x) => x.details === r.details).length,
@@ -69,13 +74,18 @@ export function markOf(r: Row, fileRows: Row[]): Mark {
  * undefined when that is not certain.
  */
 export function find(m: Mark, candidates: Row[]): Row | undefined {
+  // The same file read by the same parser gives the same keys.
+  const exact = m.by ? candidates.find((c) => c.key === m.key && c.by === m.by) : undefined;
+  if (exact) return exact;
   const same = inOrder(candidates.filter((c) => flat(c.text) === m.text));
   const twins = same.filter((c) => c.details === m.details);
   if (same.length) {
     if (m.details && m.sameDetails === 1 && twins.length === 1) return twins[0];
     // Fewer or more of them than before: which one is which is anybody's guess.
     if (same.length !== m.sameText) return undefined;
-    return twins.length === m.sameDetails ? twins[m.detailsRank] : same[m.rank];
+    if (twins.length === m.sameDetails && twins.length) return twins[m.detailsRank];
+    // Other details than before. Order only counts between bookings that are alike, then and now.
+    return m.sameDetails === m.sameText && same.every((c) => c.details === same[0]!.details) ? same[m.rank] : undefined;
   }
   // The parser now words it differently (a new dedupe key).
   if (m.peers === 1 && candidates.length === 1) return candidates[0];
@@ -93,6 +103,8 @@ const columns = {
   details: sql<string>`array_to_string(${transactions.details}, E'\n')`,
   key: transactions.dedupeKey,
   privateTo: transactions.privateTo,
+  // A CSV's mapping can change under the same name, and camt.053 numbers its keys per statement: neither is stable.
+  by: sql<string | null>`(select p.parser || '@' || p.parser_version from ${parses} p where p.file_id = ${transactions.fileId} and p.current and p.parser <> 'camt053' and p.parser not like 'csv%')`,
 };
 
 const bookings = (tx: Tx) => tx.select(columns).from(transactions).innerJoin(accounts, eq(accounts.id, transactions.accountId));
@@ -170,10 +182,40 @@ async function putBack(tx: Tx, householdId: string) {
   }
 }
 
+/**
+ * One re-parse of a household at a time: a link may join two files that are parsed concurrently.
+ * A parse job takes this before any other lock (the statement lock of `coverageOf`), or two jobs
+ * deadlock. Taking it again in the same transaction is free.
+ */
+export async function lockReparse(tx: Tx, householdId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`reparse|${householdId}`}, 0))`);
+}
+
+/**
+ * A person has just labelled this booking (`booking`) or paired this income (`income`): whatever
+ * was set aside for it is older than that and must never come back. Where it cannot be told whose
+ * it was (bookings alike in text), it is dropped too. Members cannot read what is set aside, so a
+ * database function does it (migration 018).
+ */
+export async function forgetHeld(d: Db, ctx: Ctx, bookingId: string, side: "booking" | "income") {
+  const [t] = await d
+    .select({ file: transactions.fileId, account: transactions.accountId, date: transactions.bookingDate, amount: sql<string>`${transactions.amount}::text`, key: transactions.dedupeKey, number: accounts.number })
+    .from(transactions)
+    .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), visible(accounts, ctx)))
+    .where(and(eq(transactions.id, bookingId), visible(transactions, ctx)));
+  if (!t) return;
+  // Choices set aside under another current booking's own text are that booking's, not this one's.
+  const others = await d
+    .select({ text: transactions.text })
+    .from(transactions)
+    .where(and(visible(transactions, ctx), eq(transactions.fileId, t.file), eq(transactions.accountId, t.account), eq(transactions.bookingDate, t.date), sql`${transactions.amount} = ${t.amount}::bigint`, ne(transactions.id, bookingId)));
+  const texts = sql.join(others.map((o) => sql`${flat(o.text)}`), sql`, `);
+  await d.execute(sql`select forget_held(${side}, ${t.file}::uuid, ${t.number}, ${t.date}, ${t.amount}, ${t.key}, array[${texts}]::text[])`);
+}
+
 /** Run `replace`, which may delete and re-insert the bookings of a file, without losing what a person entered. In the parse's transaction. */
 export async function keepingUserData<T>(tx: Tx, file: { id: string; householdId: string }, replace: () => Promise<T>): Promise<T> {
-  // One re-parse of a household at a time: a link may join two files that are parsed concurrently.
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`reparse|${file.householdId}`}, 0))`);
+  await lockReparse(tx, file.householdId);
   await setAside(tx, file.householdId, file.id);
   const result = await replace();
   await putBack(tx, file.householdId);

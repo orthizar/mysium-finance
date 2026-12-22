@@ -31,6 +31,9 @@ integration("re-parse keeps what a person entered", (database) => {
   const sql = () => database().sql;
   const file = async (owner: string, name = "konto.pdf") => addFile(sql(), owner, name, "rep", "application/pdf", owner + name);
   const parse = (id: string, d: ParsedDoc) => parseFile(sql(), id, extract, () => d);
+  /** The stored rows came from an older parser: what the next parse reads differently is its doing. */
+  const older = (id: string) => sql()`update parses set parser_version = 'older' where file_id = ${id} and current`;
+  const unlink = async (owner: string, income: string) => expect((await (await routes(sql()))(owner, "DELETE", `/reimbursements/${income}`)).status).toBe(200);
   const rows = (owner: string) => sql()`select id, text, details, amount::int as amount, dedupe_key as key, category_id as cat, category_source as src, file_id from transactions where household_id = ${hid(sql(), owner)} order by booking_date, dedupe_key`;
   const links = async (owner: string) =>
     (await sql()`select e.text as expense, i.text as income from reimbursements r join transactions e on e.id = r.expense_id join transactions i on i.id = r.income_id where r.household_id = ${hid(sql(), owner)}`).map((r) => `${r.expense} <- ${r.income}`);
@@ -96,6 +99,7 @@ integration("re-parse keeps what a person entered", (database) => {
     const id = await file(owner);
     await parse(id, doc([a, b]));
     await setCategory(owner, await idOf(owner, "Kaffee", 0));
+    await older(id);
     await parse(id, doc([b, a]));
     expect((await rows(owner)).filter((r) => r.src === "user").map((r) => r.details)).toEqual([["Ref A"]]);
   });
@@ -105,6 +109,7 @@ integration("re-parse keeps what a person entered", (database) => {
     const id = await file(owner);
     await parse(id, doc([COFFEE, COFFEE]));
     await setCategory(owner, await idOf(owner, "Kaffee", 1));
+    await older(id);
     await parse(id, doc([COFFEE]));
     expect(await categorised(owner)).toEqual([]);
     expect(await carried(owner)).toBe(1);
@@ -154,10 +159,97 @@ integration("re-parse keeps what a person entered", (database) => {
     const id = await file(owner);
     await parse(id, doc([COFFEE, COFFEE]));
     await setCategory(owner, await idOf(owner, "Kaffee", 0));
+    await older(id);
     await parse(id, doc([COFFEE]));
     await setCategory(owner, await idOf(owner, "Kaffee"), "food.groceries");
     await parse(id, doc([COFFEE]));
     expect(await categorised(owner)).toEqual(["Kaffee: food.groceries"]);
+  });
+
+  test("removing a link also forgets the one still set aside for that income", async () => {
+    const owner = "k-unlink";
+    const a = await file(owner, "jan.pdf");
+    const b = await file(owner, "feb.pdf");
+    const late: T = ["2025-02-02", 4000, "TWINT MUSTER ANNA"];
+    const february = { periodStart: "2025-02-01", periodEnd: "2025-02-28" };
+    await parse(a, doc([DINNER, COFFEE]));
+    await parse(b, doc([late], february));
+    await link(owner, await idOf(owner, DINNER[2]), await idOf(owner, late[2]));
+    await parse(a, doc([DINNER, COFFEE], { reconciled: false }));
+    await parse(b, doc([late], february));
+    expect(await carried(owner)).toBe(1);
+    // The person pairs the income with something else, thinks better of it, and removes that too.
+    const d: T = ["2025-01-20", -6000, "Zahlung Kino"];
+    const c = await file(owner, "kino.pdf");
+    await parse(c, doc([d]));
+    await link(owner, await idOf(owner, d[2]), await idOf(owner, late[2]));
+    expect(await carried(owner)).toBe(0);
+    await unlink(owner, await idOf(owner, late[2]));
+    await parse(a, doc([DINNER, COFFEE]));
+    expect(await links(owner)).toEqual([]);
+  });
+
+  test("an older category set aside never beats a newer hand-set one", async () => {
+    const owner = "k-older";
+    const id = await file(owner);
+    await parse(id, doc([COFFEE, COFFEE]));
+    await setCategory(owner, await idOf(owner, "Kaffee", 1), "food.restaurants");
+    await older(id);
+    await parse(id, doc([COFFEE]));
+    await setCategory(owner, await idOf(owner, "Kaffee"), "food.groceries");
+    await older(id);
+    await parse(id, doc([COFFEE, COFFEE]));
+    expect((await categorised(owner)).join()).not.toContain("food.restaurants");
+    await older(id);
+    await parse(id, doc([COFFEE]));
+    expect(await categorised(owner)).toEqual(["Kaffee: food.groceries"]);
+  });
+
+  test("twins whose details changed are not told apart by their order", async () => {
+    const owner = "k-swapped";
+    const id = await file(owner);
+    await parse(id, doc([["2025-01-05", -500, "Kaffee", ["Ref A"]], ["2025-01-05", -500, "Kaffee", ["Ref B"]]]));
+    await setCategory(owner, await idOf(owner, "Kaffee", 0));
+    await older(id);
+    await parse(id, doc([["2025-01-05", -500, "Kaffee", ["B"]], ["2025-01-05", -500, "Kaffee", ["A"]]]));
+    expect(await categorised(owner)).toEqual([]);
+    expect(await carried(owner)).toBe(1);
+  });
+
+  test("the same parser reading the same file: the dedupe key names the booking even among new twins", async () => {
+    const owner = "k-stable";
+    const first = await file(owner, "one.pdf");
+    const second = await file(owner, "two.pdf");
+    await parse(first, doc([COFFEE]));
+    await parse(second, doc([COFFEE, COFFEE])); // its first Kaffee is already booked by the other file
+    await setCategory(owner, (await rows(owner)).find((r) => r.file_id === second)!.id);
+    await sql()`delete from files where id = ${first}`;
+    await parse(second, doc([COFFEE, COFFEE]));
+    expect((await rows(owner)).map((r) => [r.key.slice(-1), r.src])).toEqual([["1", null], ["2", "user"]]);
+    expect(await carried(owner)).toBe(0);
+  });
+
+  test("a CSV re-parse takes the re-parse lock before the statement lock, like a PDF one", async () => {
+    const owner = "k-locks";
+    const { householdId } = await asOwner(sql(), owner);
+    const mapping = { name: "Example Bank", account: IBAN, accountAnchor: { line: 0, column: 2 }, delimiter: ";", skipLines: 2, openingBalance: { line: 0, column: 1 }, closingBalance: { line: 1, column: 1 }, columns: { date: "Date", text: ["Text"], amount: "Amount", balance: "Balance" }, dateFormat: "DD.MM.YYYY", number: { thousands: "'", decimal: "." }, sign: "signed", order: "oldest-first" };
+    await sql()`insert into settings (household_id, key, value) values (${householdId}, 'csv_mappings', ${sql().json([mapping])})`;
+    const id = await addFile(sql(), owner, "jan.csv", "csv", "text/csv", [`Opening;1'000.00;${IBAN}`, "Closing;995.00", "Date;Text;Amount;Balance", "05.01.2025;Kaffee;-5.00;995.00"].join("\n"));
+    let parsing: Promise<void> | undefined;
+    await sql().begin(async (other) => {
+      await other`select pg_advisory_xact_lock(hashtextextended(${`reparse|${householdId}`}, 0))`;
+      parsing = parseFile(sql(), id);
+      for (let i = 0; ; i++) {
+        const [w] = await sql()`select count(*)::int as n from pg_locks l join pg_database d on d.oid = l.database where d.datname = current_database() and l.locktype = 'advisory' and not l.granted`;
+        if (w!.n) break;
+        if (i > 500) throw new Error("the parse never waited");
+        await Bun.sleep(10);
+      }
+      const [free] = await other`select pg_try_advisory_xact_lock(hashtextextended(${`statement|${householdId}|${IBAN}`}, 0)) as ok`;
+      expect(free!.ok).toBe(true);
+    });
+    await parsing;
+    expect((await rows(owner)).length).toBe(1);
   });
 
   test("private bookings stay private, and what is set aside is readable by no member", async () => {
