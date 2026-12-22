@@ -61,3 +61,31 @@ test("rep without a closing balance does not reconcile, even when bookings net t
   expect(s.txns.length).toBe(2);
   expect(s.reconciled).toBe(false);
 });
+
+/** [date, label, credit?, debit?, saldo?] rows on one page. */
+function page(n: number, period: string, rows: [string, string, string?, string?, string?][]): Word[] {
+  const ws = [w(`Kontoauszug ${period}`, 40, 200, 60), ...header(100)];
+  rows.forEach(([date, label, credit, debit, saldo], i) => {
+    const y = 120 + i * 20;
+    if (date) ws.push(w(date, 40, 72, y));
+    ws.push(w(label, 112, 160, y));
+    if (credit) ws.push(w(credit, 310, 340, y));
+    if (debit) ws.push(w(debit, 370, 400, y));
+    if (saldo) ws.push(w(saldo, 480, 520, y));
+  });
+  return ws.map((x) => ({ ...x, page: n }));
+}
+
+const JAN = "01.01.2026 - 31.01.2026";
+
+test("rep with bookings after the closing balance does not reconcile", () => {
+  const words = page(1, JAN, [
+    ["", "Kontostand", "", "", "1000.00"],
+    ["05.01.26", "Gutschrift", "500.00"],
+    ["", "Kontostand", "", "", "1500.00"],
+    // The rest of a list whose closing balance is missing; it nets to zero.
+    ["06.01.26", "Zahlung", "", "200.00"],
+    ["07.01.26", "Storno", "200.00"],
+  ]);
+  expect(parseRep({ pages: [{ width: 595, height: 842 }], words }).reconciled).toBe(false);
+});
