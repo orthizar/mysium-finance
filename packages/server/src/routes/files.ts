@@ -129,8 +129,12 @@ export function fileRoutes() {
     // The row lock holds off a parse that is writing this file's bookings.
     const [file] = await dbOf(c).select({ sha256: files.sha256 }).from(files).where(and(eq(files.id, id), visible(files, ctx))).for("update");
     if (!file) return fail(c, "not_found");
+    // Nobody links a payback to these bookings between the check and the delete.
+    await dbOf(c).select({ id: transactions.id }).from(transactions).where(and(eq(transactions.fileId, id), visible(transactions, ctx))).for("update");
     const [others] = await sql`select file_has_foreign_private_rows(${id}) as found`;
     if (others?.found !== false) return fail(c, "others_private");
+    // What another document also shows was stored once: read those again when this one is gone.
+    for (const f of await sql`select files_supporting(${id}) as id`) await jobs.enqueue(sql, "parse", { fileId: f.id }, "cpu", ctx.householdId);
     await dbOf(c).delete(files).where(and(eq(files.id, id), visible(files, ctx)));
     await jobs.enqueue(sql, "blob-delete", { sha256: file.sha256 }, "cpu", ctx.householdId);
     return c.json({ deleted: true });

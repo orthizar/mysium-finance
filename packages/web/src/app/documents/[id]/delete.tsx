@@ -27,7 +27,7 @@ export function DeleteDocument({ id, name }: { id: string; name: string }) {
       r.status === 401
         ? "You are signed out."
         : r.code === "others_private"
-          ? "This document holds bookings that are private to another member, so you cannot delete it."
+          ? "This document holds, or is linked to, another member's private bookings, so you cannot delete it."
           : "The document could not be deleted. Try again.";
     setStatus({ error, signedOut: r.status === 401 });
   }
@@ -53,7 +53,7 @@ export function DeleteDocument({ id, name }: { id: string; name: string }) {
       <ConfirmDialog open={open} busy={busy} danger title="Delete this document?" confirmLabel="Delete" onConfirm={confirm} onCancel={() => setOpen(false)}>
         <p className="break-all">{name}</p>
         <p>This removes the uploaded original and everything read from it, including its bookings. It cannot be undone.</p>
-        <p>Bookings that another document also shows come back only when that document is read again.</p>
+        <p>Bookings that another of your documents also shows are read from it again.</p>
       </ConfirmDialog>
     </div>
   );

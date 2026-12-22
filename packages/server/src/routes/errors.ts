@@ -10,7 +10,7 @@ const CODES = {
   other_household: [409, "user belongs to another household"],
   last_admin: [409, "a household needs at least one admin"],
   no_change: [409, "no change"],
-  others_private: [409, "the document holds another member's private bookings"],
+  others_private: [409, "the document holds or is linked to another member's private bookings"],
   ambiguous_user: [409, "more than one user has that username"],
 } as const;
 export type ErrorCode = keyof typeof CODES;

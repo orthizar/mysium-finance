@@ -1,8 +1,8 @@
 import { visibleTo } from "./scope";
-import { check, counterparty, normaliseAccount, orm, schema, type Check, type ParsedStatement, type Tx } from "@finance/core";
-const { and, eq, isNull, isNotNull, ne, notInArray, sql } = orm;
+import { alias, check, counterparty, normaliseAccount, orm, schema, type Check, type ParsedStatement, type Tx } from "@finance/core";
+const { and, eq, isNull, isNotNull, ne, notInArray, or, sql } = orm;
 
-const { accounts, files, statements, transactions } = schema;
+const { accounts, files, reimbursements, statements, transactions } = schema;
 
 /** A statement's period as ISO dates, inclusive; a missing bound is open. */
 export interface Period {
@@ -102,6 +102,35 @@ export async function foreignAccountIds(tx: Tx, file: { householdId: string; upl
 
 /** `col not in ids`, or nothing to filter when there are none. */
 export const outside = (col: Parameters<typeof notInArray>[0], ids: string[]) => (ids.length ? notInArray(col, ids) : undefined);
+
+/**
+ * A parse replaces a file's bookings. Call this before they are deleted and the result after they are
+ * stored again: categories the user set and payback links (anyone's) move to the bookings with the same key.
+ */
+export async function keepUserData(tx: Tx, householdId: string, fileId: string) {
+  const mine = eq(transactions.householdId, householdId);
+  const categorised = await tx
+    .select({ key: transactions.dedupeKey, categoryId: transactions.categoryId, categorySource: transactions.categorySource, categoryConfidence: transactions.categoryConfidence })
+    .from(transactions)
+    .where(and(mine, eq(transactions.fileId, fileId), eq(transactions.categorySource, "user")));
+  const e = alias(transactions, "ke");
+  const i = alias(transactions, "ki");
+  const links = await tx
+    .select({ expense: e.dedupeKey, income: i.dedupeKey })
+    .from(reimbursements)
+    .innerJoin(e, eq(e.id, reimbursements.expenseId))
+    .innerJoin(i, eq(i.id, reimbursements.incomeId))
+    .where(and(eq(reimbursements.householdId, householdId), or(eq(e.fileId, fileId), eq(i.fileId, fileId))));
+  return async () => {
+    for (const { key, ...set } of categorised) await tx.update(transactions).set(set).where(and(mine, eq(transactions.dedupeKey, key)));
+    const idOf = async (key: string) => (await tx.select({ id: transactions.id }).from(transactions).where(and(mine, eq(transactions.dedupeKey, key))))[0]?.id;
+    for (const l of links) {
+      const expenseId = await idOf(l.expense);
+      const incomeId = await idOf(l.income);
+      if (expenseId && incomeId) await tx.insert(reimbursements).values({ householdId, expenseId, incomeId }).onConflictDoNothing();
+    }
+  };
+}
 
 /** Insert a statement with its bookings; shared by the PDF, XML and CSV parsers. The account is stored without whitespace, upper case. */
 export async function storeStatement(tx: Tx, file: { id: string; householdId: string; privateTo: string | null; uploadedBy: string | null }, r: ParsedStatement) {

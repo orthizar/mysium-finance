@@ -23,7 +23,8 @@ begin
 end $$;
 
 -- Deleting a file cascades to its rows, and a cascade ignores row-level security. A member must not
--- remove another member's private rows that way (a shared file can feed somebody's private account).
+-- remove another member's private rows that way (a shared file can feed somebody's private account),
+-- nor their payback links between a booking of this file and a private one.
 create or replace function file_has_foreign_private_rows(p_file uuid) returns boolean
   language plpgsql stable security definer
   set search_path = pg_catalog, public, pg_temp
@@ -35,12 +36,46 @@ begin
   if h is null or me is null or not exists (select 1 from public.memberships m where m.household_id = h and m.user_id = me) then
     raise exception 'not_admin' using errcode = 'FH403';
   end if;
-  perform public.finance_reads_all(array['public.statements', 'public.transactions', 'public.trades', 'public.holdings', 'public.fees']::regclass[]);
+  perform public.finance_reads_all(array['public.statements', 'public.transactions', 'public.trades', 'public.holdings', 'public.fees', 'public.reimbursements']::regclass[]);
   return exists (select 1 from public.statements x where x.household_id = h and x.file_id = p_file and x.private_to <> me)
       or exists (select 1 from public.transactions x where x.household_id = h and x.file_id = p_file and x.private_to <> me)
       or exists (select 1 from public.trades x where x.household_id = h and x.file_id = p_file and x.private_to <> me)
       or exists (select 1 from public.holdings x where x.household_id = h and x.file_id = p_file and x.private_to <> me)
-      or exists (select 1 from public.fees x where x.household_id = h and x.file_id = p_file and x.private_to <> me);
+      or exists (select 1 from public.fees x where x.household_id = h and x.file_id = p_file and x.private_to <> me)
+      or exists (select 1 from public.reimbursements r
+                 join public.transactions e on e.id = r.expense_id
+                 join public.transactions i on i.id = r.income_id
+                 where r.household_id = h and (e.file_id = p_file or i.file_id = p_file) and (e.private_to <> me or i.private_to <> me));
+end $$;
+
+-- A booking, trade or fee that several documents show is stored once, under one of them. These are the
+-- household's other files that may show what goes with p_file, to be parsed again: those that stored
+-- fewer bookings than they read in an overlapping period, and, when p_file has investment rows, the
+-- evidence documents. Ids only; some may be private to another member.
+create or replace function files_supporting(p_file uuid) returns setof uuid
+  language plpgsql stable security definer
+  set search_path = pg_catalog, public, pg_temp
+  as $$
+declare
+  h uuid := public.app_household();
+  me uuid := public.app_user();
+begin
+  if h is null or me is null or not exists (select 1 from public.memberships m where m.household_id = h and m.user_id = me) then
+    raise exception 'not_admin' using errcode = 'FH403';
+  end if;
+  perform public.finance_reads_all(array['public.files', 'public.parses', 'public.statements', 'public.transactions', 'public.trades', 'public.holdings', 'public.fees']::regclass[]);
+  return query
+    select p.file_id from public.parses p
+    where p.household_id = h and p.current and p.file_id <> p_file and (
+      (coalesce((p.summary ->> 'count')::int, 0) > (select count(*) from public.transactions t where t.household_id = h and t.file_id = p.file_id)
+        and exists (select 1 from public.statements s where s.household_id = h and s.file_id = p_file and (
+          coalesce((p.summary ->> 'statements')::int, 1) > 1 -- the summary of a multi-statement file has only its outer dates
+          or (coalesce(s.period_start::text, '') <= coalesce(p.summary ->> 'periodEnd', '9999')
+              and coalesce(p.summary ->> 'periodStart', '') <= coalesce(s.period_end::text, '9999')))))
+      or (p.summary ->> 'kind' = 'evidence' and (
+        exists (select 1 from public.trades x where x.household_id = h and x.file_id = p_file)
+        or exists (select 1 from public.holdings x where x.household_id = h and x.file_id = p_file)
+        or exists (select 1 from public.fees x where x.household_id = h and x.file_id = p_file))));
 end $$;
 
 -- Whether ANY household has a file with these bytes. For the worker only: a request never learns
@@ -70,7 +105,7 @@ begin
   return query select distinct f.sha256 from public.files f;
 end $$;
 
-revoke all on function finance_reads_all(regclass[]), file_has_foreign_private_rows(uuid), blob_referenced(text), blob_hashes() from public;
+revoke all on function finance_reads_all(regclass[]), file_has_foreign_private_rows(uuid), blob_referenced(text), blob_hashes(), files_supporting(uuid) from public;
 
 do $$
 declare
@@ -81,13 +116,14 @@ begin
     alter function file_has_foreign_private_rows(uuid) owner to finance_owner;
     alter function blob_referenced(text) owner to finance_owner;
     alter function blob_hashes() owner to finance_owner;
-    for t in select unnest(array['trades', 'holdings', 'fees']) loop
+    alter function files_supporting(uuid) owner to finance_owner;
+    for t in select unnest(array['trades', 'holdings', 'fees', 'reimbursements', 'parses']) loop
       execute format('drop policy if exists owner_read on %I', t);
       execute format('create policy owner_read on %I for select to finance_owner using (true)', t);
     end loop;
   end if;
   if exists (select from pg_roles where rolname = 'finance_app') then
-    grant execute on function file_has_foreign_private_rows(uuid), blob_referenced(text), blob_hashes() to finance_app;
+    grant execute on function file_has_foreign_private_rows(uuid), blob_referenced(text), blob_hashes(), files_supporting(uuid) to finance_app;
   end if;
 end $$;
 

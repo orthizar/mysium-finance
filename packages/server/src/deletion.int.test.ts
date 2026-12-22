@@ -1,9 +1,9 @@
-import { withCtx } from "@finance/core";
+import { withCtx, type ParsedDoc } from "@finance/core";
 import { expect, test } from "bun:test";
 import { Hono } from "hono";
 import { putBlob, removeIfUnreferenced } from "./blob-gc";
 import type { Env } from "./identity";
-import { addFile, asOwner, hid, ingest, integration, ownerMiddleware, type Db } from "./int-support";
+import { addFile, asOwner, hid, ingest, integration, ownerMiddleware, parseFile, type Db } from "./int-support";
 import { fileRoutes } from "./routes/files";
 import { blobs } from "./store";
 
@@ -44,6 +44,66 @@ async function book(db: Db, owner: string, fileId: string, number: string, priva
 }
 const shaOf = async (db: Db, fileId: string) => (await db.sql`select sha256 from files where id = ${fileId}`)[0]!.sha256 as string;
 const queued = async (db: Db, sha256: string) => (await db.sql`select count(*)::int n from jobs where kind = 'blob-delete' and payload->>'sha256' = ${sha256}`)[0]!.n as number;
+
+const IBAN = "CH9300762011623852957";
+const txn = (text: string, amount = -4275) => ({ date: "2025-01-10", amount, text, details: [], boxes: [] });
+/** Parse a stored file as a January statement with these bookings. */
+const read = (db: Db, fileId: string, txns: unknown[]) =>
+  parseFile(db.sql, fileId, async () => ({ pdf: { pages: [{ width: 595, height: 842 }], words: [{ page: 1, text: "Saldo", x0: 1, y0: 1, x1: 2, y1: 2 }] }, ocr: false }), () =>
+    ({ kind: "account", account: IBAN, reconciled: true, checks: [], opening: 0, closing: 0, periodStart: "2025-01-01", periodEnd: "2025-01-31", txns }) as unknown as ParsedDoc);
+const evidenceDoc = () =>
+  ({ kind: "evidence", doc: "dep", date: "2025-03-31", fields: {}, boxes: [], checks: [], reconciled: true, txns: [], holdings: [], trades: [{ kind: "buy", date: "2025-03-14", isin: "CH0000000001", name: "Muster Fonds", units: 1, price: 1, gross: 100, commission: 5, tax: 0, total: -105 }] }) as unknown as ParsedDoc;
+const statementFile = (db: Db, owner: string, name: string) => addFile(db.sql, owner, name, "rep", "application/pdf", pdf(owner + name));
+const reparsesOf = async (db: Db, fileId: string) => (await db.sql`select count(*)::int n from jobs where kind = 'parse' and payload->>'fileId' = ${fileId}`)[0]!.n as number;
+const textsOf = async (db: Db, fileId: string) => (await db.sql`select text from transactions where file_id = ${fileId} order by text`).map((r) => r.text);
+const idOf = async (db: Db, fileId: string, text: string) => (await db.sql`select id from transactions where file_id = ${fileId} and text = ${text}`)[0]!.id as string;
+
+integration("deleting a file another document also supports", (db) => {
+  test("queues a parse of the files that lost a booking to it, and that parse keeps the user's work", async () => {
+    const first = await statementFile(db(), "re-anna", "first");
+    const second = await statementFile(db(), "re-anna", "second");
+    const unrelated = await statementFile(db(), "re-anna", "unrelated");
+    await read(db(), first, [txn("Pizzeria Roma")]);
+    const own = [txn("Pizzeria Roma"), txn("Essen", -100), txn("Zurueck", 100)];
+    await read(db(), second, own);
+    await read(db(), unrelated, [txn("Miete", -5)]);
+    expect(await textsOf(db(), second)).toEqual(["Essen", "Zurueck"]);
+    await db().sql`update transactions set category_id = 'food.groceries', category_source = 'user', category_confidence = 1 where file_id = ${second} and text = 'Essen'`;
+    await db().sql`insert into reimbursements (household_id, expense_id, income_id) values (${hid(db().sql, "re-anna")}, ${await idOf(db(), second, "Essen")}, ${await idOf(db(), second, "Zurueck")})`;
+
+    expect((await api(db())("re-anna", "DELETE", `/files/${first}`)).status).toBe(200);
+    expect([await reparsesOf(db(), second), await reparsesOf(db(), unrelated)]).toEqual([1, 0]);
+    await read(db(), second, own);
+    expect(await textsOf(db(), second)).toEqual(["Essen", "Pizzeria Roma", "Zurueck"]);
+    const [essen] = await db().sql`select category_id, category_source from transactions where file_id = ${second} and text = 'Essen'`;
+    expect(essen).toMatchObject({ category_id: "food.groceries", category_source: "user" });
+    const [link] = await db().sql`select expense_id, income_id from reimbursements where household_id = ${hid(db().sql, "re-anna")}`;
+    expect(link).toMatchObject({ expense_id: await idOf(db(), second, "Essen"), income_id: await idOf(db(), second, "Zurueck") });
+  });
+
+  test("queues the other documents of a trade or fee that goes with the file", async () => {
+    const a = await addFile(db().sql, "re-berta", "a.pdf", "dep", "application/pdf", pdf("trade a"));
+    const b = await addFile(db().sql, "re-berta", "b.pdf", "dep", "application/pdf", pdf("trade b"));
+    const extract = async () => ({ pdf: { pages: [], words: [{ page: 1, text: "x", x0: 1, y0: 1, x1: 2, y1: 2 }] }, ocr: false });
+    await parseFile(db().sql, a, extract, evidenceDoc);
+    await parseFile(db().sql, b, extract, evidenceDoc);
+    await api(db())("re-berta", "DELETE", `/files/${a}`);
+    expect(await reparsesOf(db(), b)).toBe(1);
+  });
+
+  test("another member's payback link to a private booking refuses the deletion", async () => {
+    const shared = await addFile(db().sql, "re-carl", "c.pdf", "statement", "application/pdf", pdf("c"));
+    const other = await addFile(db().sql, "re-carl", "p.pdf", "statement", "application/pdf", pdf("p"));
+    const mate = await asOwner(db().sql, "re-carl-mate");
+    await book(db(), "re-carl", shared, "CH-C1");
+    await book(db(), "re-carl", other, "CH-C2", mate.userId);
+    const id = async (f: string) => (await db().sql`select id from transactions where file_id = ${f}`)[0]!.id as string;
+    await db().sql`insert into reimbursements (household_id, expense_id, income_id) values (${hid(db().sql, "re-carl")}, ${await id(shared)}, ${await id(other)})`;
+    const r = await api(db())("re-carl", "DELETE", `/files/${shared}`);
+    expect([r.status, r.json.code]).toEqual([409, "others_private"]);
+    expect((await db().sql`select count(*)::int n from reimbursements where household_id = ${hid(db().sql, "re-carl")}`)[0]!.n).toBe(1);
+  });
+});
 
 integration("deleting a file and its original", (db) => {
   test("removes the file with everything read from it, and queues the original", async () => {
