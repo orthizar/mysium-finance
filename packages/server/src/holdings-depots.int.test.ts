@@ -102,6 +102,8 @@ integration("holdings per depot", (db) => {
     const q = async (t: string) => (await sql.unsafe(`select to_jsonb(x)->>'account' as a from ${t} x where household_id = (select id from households where legacy_owner = $1) order by 1 nulls first`, [owner])).map((r) => r.a as string | null);
     return { trades: await q("trades"), fees: await q("fees") };
   };
+  /** A numbered fee and an unnumbered one are both kept; the trade counts once. */
+  const split = (trades: (string | null)[], ...fees: (string | null)[]) => ({ trades, fees });
   const both = (...a: (string | null)[]) => ({ trades: a, fees: a });
 
   test("an identical trade in a second depot is kept; copies and reparses count once", async () => {
@@ -110,7 +112,7 @@ integration("holdings per depot", (db) => {
     await upload("t-two", buy("222.222"));
     await upload("t-two", buy(undefined));
     await parseFile(db().sql, a, extract, buy("111.111"));
-    expect(await ledger("t-two")).toEqual(both("111.111", "222.222"));
+    expect(await ledger("t-two")).toEqual(split(["111.111", "222.222"], null, "111.111", "222.222"));
   });
 
   test("a confirmation without and with a depot number counts once, in either order", async () => {
@@ -119,7 +121,7 @@ integration("holdings per depot", (db) => {
     expect(await ledger("t-up")).toEqual(both(null));
     await upload("t-up", buy("111.111"));
     await upload("t-up", buy(undefined));
-    expect(await ledger("t-up")).toEqual(both("111.111"));
+    expect(await ledger("t-up")).toEqual(split(["111.111"], null, "111.111"));
   });
 
   test("an identical trade in another member's private depot is kept, with and without a number", async () => {
@@ -138,7 +140,7 @@ integration("holdings per depot", (db) => {
     const h = await household("t-scope");
     await upload("t-scope", buy(undefined));
     await h.privately(h.anna, buy("111.111"));
-    expect(await ledger("t-scope")).toEqual(both(null));
+    expect(await ledger("t-scope")).toEqual(split([null], null, "111.111"));
   });
 
   /** A whole fund document: one holding, one trade with a commission. */
@@ -164,7 +166,7 @@ integration("holdings per depot", (db) => {
     const g = await household("f1-numbered");
     await g.privately(g.anna, fund("111.111"));
     await upload("f1-numbered", fund(undefined));
-    expect(await seenBy(g.anna, "f1-numbered")).toEqual(ONCE);
+    expect(await seenBy(g.anna, "f1-numbered")).toEqual({ ...ONCE, fees: 2 });
   });
 
   test("a numbered shared copy never removes a shared row it cannot replace", async () => {

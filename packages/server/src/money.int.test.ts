@@ -56,19 +56,20 @@ integration("fee ledger and spending views", (db) => {
     expect((await call(owner, "GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "10000000003", n: 2 }]);
   });
 
-  test("a fee stored without a depot is replaced, not doubled, when the depot number becomes known", async () => {
+  test("a fee with and without a depot number is kept twice; reparses and copies add nothing", async () => {
     const { sql } = db();
     const call = await routes(sql);
-    const owner = "fees-legacy";
-    const id = await addFile(sql, owner, "dep.pdf", "dep", "application/pdf", "fees-legacy");
-    await parseFile(sql, id, extract, parseWith(evidence([buy("2025-03-14", 150)], { account: undefined })));
-    expect((await sql`select account from fees where household_id = ${hid(sql, owner)}`)[0]).toEqual({ account: null });
-    await parseFile(sql, id, extract, parseWith(evidence([buy("2025-03-14", 150)])));
-    // Same document, now with its depot: still one fee. A second file of it with the depot is also one.
-    const other = await addFile(sql, owner, "dep-copy.pdf", "dep", "application/pdf", "fees-legacy-2");
-    await parseFile(sql, other, extract, parseWith(evidence([buy("2025-03-14", 150)])));
-    expect((await call(owner, "GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "150", n: 1 }]);
-    expect((await sql`select account from fees where household_id = ${hid(sql, owner)}`)[0]).toEqual({ account: "DEPOT 1" });
+    for (const [owner, order] of [["fees-num-last", [undefined, "DEPOT 1"]], ["fees-num-first", ["DEPOT 1", undefined]]] as const) {
+      for (const [i, account] of order.entries()) {
+        const doc = parseWith(evidence([buy("2025-03-14", 150)], { account }));
+        for (const copy of [0, 1]) {
+          const id = await addFile(sql, owner, "dep.pdf", "dep", "application/pdf", `${owner}-${i}-${copy}`);
+          await parseFile(sql, id, extract, doc);
+          await parseFile(sql, id, extract, doc);
+        }
+      }
+      expect((await call(owner, "GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "300", n: 2 }]);
+    }
   });
 
   test("two depots with the identical trade on one day stay apart", async () => {

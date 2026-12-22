@@ -1,5 +1,5 @@
 import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedEvidence, type ParsedStatement, type Scoped } from "@finance/core";
-const { and, eq, isNull, like, or, sql: q } = orm;
+const { and, eq, isNull, or, sql: q } = orm;
 type SQL = NonNullable<ReturnType<typeof and>>;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
@@ -131,10 +131,10 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
 }
 
 /**
- * Trades, fees and holdings, never counted twice for anybody. Two rows are kept apart only when
- * both name a depot and the numbers differ, or neither is visible to the same person (two members'
- * private documents). Otherwise the row already stored wins. Without a number, a trade or fee is
- * the same row when its content is, a holding when date and security are.
+ * Trades and holdings, never counted twice for anybody (fees differ, see below). Two rows are kept
+ * apart only when both name a depot and the numbers differ, or neither is visible to the same person (two members'
+ * private documents). Otherwise the row already stored wins. Without a number, a trade is the same
+ * row when its content is, a holding when date and security are.
  *
  * A new shared row is compared with every row of the household, private ones included: their owner
  * would see both. A new private row is compared with shared rows and its owner's. A skip says
@@ -153,21 +153,21 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
   const exists = async (table: Table, where: SQL) => (await tx.select({ id: table.id }).from(table).where(where).limit(1)).length > 0;
 
   /**
-   * Whether the row is already stored, after replacing an unnumbered one. `content` matches an
-   * identical row, `position` any row that is the same without a number, `numbered` one of this
-   * document's depot. `unnumberedScope` narrows which unnumbered rows a numbered one defers to.
+   * Whether the trade or holding is already stored, after replacing an unnumbered one. `content`
+   * matches an identical row, `position` the rows that are the same when a number is missing or both
+   * name this depot.
    */
-  const stored = async (table: Table, { content, position = content, numbered = content, unnumberedScope = comparable(table) }: { content: SQL; position?: SQL; numbered?: SQL; unnumberedScope?: SQL }) => {
+  const stored = async (table: typeof trades | typeof holdings, content: SQL, position: SQL = content) => {
     if (!account) return exists(table, and(comparable(table), position)!);
-    if (await exists(table, and(eq(table.householdId, hid), eq(table.account, account), numbered)!)) return true;
+    if (await exists(table, and(eq(table.householdId, hid), eq(table.account, account), position)!)) return true;
     const scope = file.privateTo ? eq(table.privateTo, file.privateTo) : isNull(table.privateTo);
     await tx.delete(table).where(and(eq(table.householdId, hid), scope, isNull(table.account), content));
-    return exists(table, and(unnumberedScope, isNull(table.account), position)!);
+    return exists(table, and(comparable(table), isNull(table.account), position)!);
   };
 
   for (const t of r.trades) {
     const dedupeKey = tradeKey(t);
-    if (await stored(trades, { content: eq(trades.dedupeKey, dedupeKey) })) continue;
+    if (await stored(trades, eq(trades.dedupeKey, dedupeKey))) continue;
     await tx
       .insert(trades)
       .values({
@@ -190,13 +190,12 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
   // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
   // Only reconciled documents write fees; the key is the document's, not the file's.
   for (const f of feeRows(r)) {
-    const legacy = eq(fees.dedupeKey, f.legacyKey);
-    // A document without a number may repeat a fee stored under any depot.
-    const position = account ? legacy : or(legacy, like(fees.dedupeKey, f.anyDepotKey))!;
-    // Kept from before depot numbers: a numbered shared fee does not defer to another member's
-    // private unnumbered one, so that member sees both. Skipping it would lose a shared row.
-    const unnumberedScope = file.privateTo ? undefined : visibleTo(fees, hid, viewerOf(file));
-    if (await stored(fees, { content: legacy, position, numbered: eq(fees.dedupeKey, f.dedupeKey), unnumberedScope })) continue;
+    // Unlike trades, a numbered and an unnumbered fee of the same key are both kept, so that they
+    // can be flagged as a possible duplicate. Each only meets its own kind.
+    const same = account
+      ? and(eq(fees.householdId, hid), eq(fees.dedupeKey, f.dedupeKey))!
+      : and(comparable(fees), isNull(fees.account), eq(fees.dedupeKey, f.dedupeKey))!;
+    if (await exists(fees, same)) continue;
     await tx
       .insert(fees)
       .values({ ...own, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
@@ -205,7 +204,7 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
   for (const h of r.holdings) {
     const position = and(eq(holdings.asOf, h.date), eq(holdings.isin, h.isin))!;
     const content = and(position, eq(holdings.units, String(h.units)), eq(holdings.value, BigInt(h.value)))!;
-    if (await stored(holdings, { content, position, numbered: position })) continue;
+    if (await stored(holdings, content, position)) continue;
     await tx
       .insert(holdings)
       .values({ ...own, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })

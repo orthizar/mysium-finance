@@ -13,8 +13,8 @@ test("an unreconciled document yields no fees", () => {
 
 test("a reconciled document yields commission and custody rows in positive Rappen", () => {
   expect(feeRows({ reconciled: true, trades: [buy, custody] })).toEqual([
-    { kind: "commission", date: "2025-01-02", isin: "XX0000000001", amount: 150, account: undefined, dedupeKey: "buy|2025-01-02|XX0000000001|5|-10150||commission|0", legacyKey: "buy|2025-01-02|XX0000000001|5|-10150||commission|0", anyDepotKey: "buy|2025-01-02|XX0000000001|5|-10150|%|commission|0" },
-    { kind: "custody", date: "2025-03-31", amount: 468, account: undefined, dedupeKey: "fee|2025-03-31|||-468||custody|0", legacyKey: "fee|2025-03-31|||-468||custody|0", anyDepotKey: "fee|2025-03-31|||-468|%|custody|0" },
+    { kind: "commission", date: "2025-01-02", isin: "XX0000000001", amount: 150, account: undefined, dedupeKey: "buy|2025-01-02|XX0000000001|5|-10150||commission|0", legacyKey: "buy|2025-01-02|XX0000000001|5|-10150||commission|0" },
+    { kind: "custody", date: "2025-03-31", amount: 468, account: undefined, dedupeKey: "fee|2025-03-31|||-468||custody|0", legacyKey: "fee|2025-03-31|||-468||custody|0" },
   ]);
 });
 

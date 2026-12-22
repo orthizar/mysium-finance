@@ -10,7 +10,8 @@ export function tradeKey(t: ParsedTrade): string {
  * the document prints one, so two depots with an identical trade on the same day stay apart. `seq`
  * counts identical fees inside one document, so two of them never collapse. Without a depot number,
  * the same fee in two different files still shares a key: that is the same document re-issued, and
- * counting it twice would double count. Migration 006 backfills with the same shape (no account, seq 0).
+ * counting it twice would double count. A numbered and an unnumbered copy have different keys and
+ * are both kept. Migration 006 backfills with the same shape (no account, seq 0).
  */
 export function feeKey(trade: string, account: string | undefined, kind: ParsedFee["kind"], seq: number): string {
   return `${trade}|${account ?? ""}|${kind}|${seq}`;
@@ -21,8 +22,6 @@ export interface FeeRow extends ParsedFee {
   dedupeKey: string;
   /** The key the same fee had before the depot number was known (and in the 006 backfill). */
   legacyKey: string;
-  /** `like` pattern of the same fee under any depot number. */
-  anyDepotKey: string;
 }
 
 /** The fee-ledger rows of a parsed fund document. Only a reconciled document yields fees. */
@@ -34,7 +33,7 @@ export function feeRows(r: Pick<ParsedEvidence, "reconciled" | "trades" | "accou
       const base = feeKey(tradeKey(t), r.account, f.kind, 0);
       const seq = seen.get(base) ?? 0;
       seen.set(base, seq + 1);
-      return { ...f, account: r.account, dedupeKey: feeKey(tradeKey(t), r.account, f.kind, seq), legacyKey: feeKey(tradeKey(t), undefined, f.kind, seq), anyDepotKey: feeKey(tradeKey(t), "%", f.kind, seq) };
+      return { ...f, account: r.account, dedupeKey: feeKey(tradeKey(t), r.account, f.kind, seq), legacyKey: feeKey(tradeKey(t), undefined, f.kind, seq) };
     }),
   );
 }
