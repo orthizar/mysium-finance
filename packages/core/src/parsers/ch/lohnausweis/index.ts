@@ -135,6 +135,9 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   // Equal totals are not enough to be a copy: another year's certificate may repeat them.
   const others = certs.slice(1).map((c) => periodOf(ls.filter((l) => c.pages.includes(l[0]!.page)), c.pages[0]!));
   if (others.some((d) => d.length === 2 && d.join() !== dates.join())) checks.push(check("one period per file", 1, 2));
+  // Pages after the last complete certificate: a different gross or net there is another one.
+  const cut = certs[0] !== st && ["8", "11"].some((k) => st.z[k] && st.z[k]!.v !== v(k));
+  if (cut) checks.push(check("no incomplete second certificate", 1, 0));
   const start = isoDate(dates[0] ?? "");
   const end = isoDate(dates[1] ?? "");
   checks.push(check("period found", 1, start && end && start <= end && start.slice(0, 4) === end.slice(0, 4) ? 1 : 0));

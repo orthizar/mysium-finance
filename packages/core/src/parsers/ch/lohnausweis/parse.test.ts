@@ -294,3 +294,12 @@ test("certificates for two periods with equal totals are not reconciled", () => 
   const r = parseLohnausweis({ pages: twoPages, words: [...yearCert(1, "2024"), ...yearCert(2, "2025")] });
   expect(r.reconciled).toBe(false);
 });
+
+test("a second certificate cut off before Ziffer 11 is not silently dropped", () => {
+  const cut = [
+    ...onPage(2, 302, [[66, "1."], [76, "Lohn"], [520, "2'000.00"]]),
+    ...onPage(2, 471, [[67, "8"], [74, "Bruttolohn"], [520, "2'000.00"]]),
+  ];
+  const r = parseLohnausweis({ pages: twoPages, words: [...yearCert(1, "2025"), ...cut] });
+  expect(r.reconciled).toBe(false);
+});
