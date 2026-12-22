@@ -47,7 +47,7 @@ export function CategoryPicker({ txnId, value, options, groups, merchant }: { tx
           Always for {merchant}
         </label>
       )}
-      {error && <span role="alert" className="text-sm text-critical">{error}</span>}
+      {error && <span role="alert" className="text-sm text-critical-ink">{error}</span>}
     </div>
   );
 }

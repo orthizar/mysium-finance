@@ -25,7 +25,7 @@ export function Reimburse({ id, linked, candidates }: { id: string; linked: Mini
           {linked.map((l) => (
             <li key={l.id} className="flex items-center gap-3 text-sm">
               <span className="flex-1 truncate">{day(l.booking_date)} · {l.counterparty}</span>
-              <span className="tabular-nums text-good">{money(l.amount)}</span>
+              <span className="tabular-nums text-good-ink">{money(l.amount)}</span>
               <button disabled={pending} onClick={() => call(`/api/v1/reimbursements/${l.id}`, "DELETE")} className="min-h-11 px-2 text-brand-ink">Unlink</button>
             </li>
           ))}
@@ -39,7 +39,7 @@ export function Reimburse({ id, linked, candidates }: { id: string; linked: Mini
               <li key={c.id}>
                 <button disabled={pending} onClick={() => call(`/api/v1/transactions/${id}/reimbursements`, "POST", { incomeId: c.id })} className="flex min-h-11 w-full items-center gap-3 rounded-md px-2 text-left text-sm hover:bg-muted">
                   <span className="flex-1 truncate">{day(c.booking_date)} · {c.counterparty}</span>
-                  <span className="tabular-nums text-good">{money(c.amount)}</span>
+                  <span className="tabular-nums text-good-ink">{money(c.amount)}</span>
                 </button>
               </li>
             ))}

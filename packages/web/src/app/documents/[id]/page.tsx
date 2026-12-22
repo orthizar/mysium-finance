@@ -44,7 +44,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
       {p && p.checks.length > 0 && (
         <ul className="grid gap-1 text-sm">
           {p.checks.map((c, i) => (
-            <li key={`${i}-${c.name}`} className={c.ok ? "text-good" : "text-critical"}>
+            <li key={`${i}-${c.name}`} className={c.ok ? "text-good-ink" : "text-critical-ink"}>
               {c.ok ? "✓" : "✗"} {c.name}
               {!c.ok && ` — expected ${money(c.expected)}, parsed ${money(c.actual)}`}
             </li>

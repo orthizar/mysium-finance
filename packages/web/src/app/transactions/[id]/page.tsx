@@ -41,7 +41,7 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
           <h1 className="text-xl font-semibold">{t.counterparty || t.text}</h1>
           {isPrivate(t) && <PrivateBadge />}
         </div>
-        <p className={`mt-1 text-2xl font-semibold tabular-nums ${amount > 0 ? "text-good" : ""}`}>{money(amount)}</p>
+        <p className={`mt-1 text-2xl font-semibold tabular-nums ${amount > 0 ? "text-good-ink" : ""}`}>{money(amount)}</p>
         {back > 0 && <p className="text-sm text-muted-foreground">Your share after paybacks: {money(amount + back)}</p>}
       </div>
       <section className="space-y-2 rounded-xl border border-border bg-card p-4">

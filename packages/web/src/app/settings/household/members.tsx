@@ -101,12 +101,12 @@ export function Members({ household }: { household: Household }) {
                     </button>
                   )}
                   {a.canRemove && (
-                    <button type="button" disabled={busy} onClick={() => setConfirm(m)} className="min-h-11 rounded-lg px-3 text-sm text-critical disabled:opacity-60">
+                    <button type="button" disabled={busy} onClick={() => setConfirm(m)} className="min-h-11 rounded-lg px-3 text-sm text-critical-ink disabled:opacity-60">
                       Remove<span className="sr-only"> {m.username}</span>
                     </button>
                   )}
                   {a.canLeave && (
-                    <button type="button" disabled={busy} onClick={() => setConfirm(m)} className="min-h-11 rounded-lg px-3 text-sm text-critical disabled:opacity-60">
+                    <button type="button" disabled={busy} onClick={() => setConfirm(m)} className="min-h-11 rounded-lg px-3 text-sm text-critical-ink disabled:opacity-60">
                       Leave household
                     </button>
                   )}
