@@ -64,3 +64,29 @@ test("ZIP limits come from the central directory", async () => {
   expect(reasons(await refused("mac.zip", hidden))).toEqual([["mac.zip", "empty"]]);
   expect(reasons(await refused("outer.zip", zipSync({ "inner.zip": zipSync({ a: text("a") }) })))).toEqual([["inner.zip", "unsupported-type"]]);
 });
+
+test("a PDF header may follow a BOM or blank lines", () => {
+  for (const head of ["\xef\xbb\xbf%PDF-1.7", "\n%PDF-1.7", "\r\n  %PDF-1.4"]) expect(sniff(Uint8Array.from(head, (c) => c.charCodeAt(0)))?.type).toBe("pdf");
+  expect(sniff(text("see %PDF-1.7"))).toBeUndefined();
+});
+
+test("a DOS end-of-file byte does not make a CSV binary", () => {
+  expect(sniff(text("Datum;Betrag\r\n01.01.2025;1.00\r\n\x1a"))?.type).toBe("csv");
+});
+
+test("a mapping's own delimiter counts", () => {
+  const b = text("Datum|Betrag\n01.01.2025|1.00\n");
+  expect(sniff(b)).toBeUndefined();
+  expect(sniff(b, ["|"])?.type).toBe("csv");
+});
+
+test("vCards, calendars and text files in a ZIP are not CSV exports", async () => {
+  const lines = "Hallo, Welt\nzweite, Zeile\n";
+  expect(sniff(text("BEGIN:VCARD\nN:MUSTER;ANNA\nORG:A;B\nEND:VCARD\n"))).toBeUndefined();
+  expect(sniff(text("BEGIN:VCALENDAR\nRRULE:FREQ=DAILY;COUNT=2\nX:a;b\nEND:VCALENDAR\n"))).toBeUndefined();
+  expect(reasons(await refused("export.zip", zipSync({ "README.txt": text(lines), "a.vcf": text(lines), "b.ics": text(lines) })))).toEqual([
+    ["README.txt", "unsupported-type"],
+    ["a.vcf", "unsupported-type"],
+    ["b.ics", "unsupported-type"],
+  ]);
+});

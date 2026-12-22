@@ -5,7 +5,7 @@
  */
 import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, schema, sniffImage, type BlobStore, type Scoped } from "@finance/core";
 import { unzipSync, type UnzipFileInfo } from "fflate";
-import { MAX_CSV_BYTES } from "./csv-job";
+import { loadMappings, MAX_CSV_BYTES } from "./csv-job";
 import type { DocTypeHint } from "./route";
 import type { Ctx } from "./scope";
 import { blobs } from "./store";
@@ -43,7 +43,9 @@ function textHead(bytes: Uint8Array): string | undefined {
   const utf16 = head[0] === 0xff && head[1] === 0xfe ? "utf-16le" : head[0] === 0xfe && head[1] === 0xff ? "utf-16be" : undefined;
   // latin1 maps every byte to a character, so Windows-1252 exports pass; control characters mean binary.
   const text = new TextDecoder(utf16 ?? "latin1").decode(head);
-  return /[\x00-\x08\x0e-\x1f]/.test(text) ? undefined : text.replace(/^(﻿|\xEF\xBB\xBF)/, "");
+  // DOS tools end a text file with 0x1A.
+  const body = text.replace(/\x1a+\s*$/, "");
+  return /[\x00-\x08\x0e-\x1f]/.test(body) ? undefined : body.replace(/^(\uFEFF|\xEF\xBB\xBF)/, "");
 }
 
 /** Decode the head of an XML file as the parser will (BOM, UTF-16, declared encoding) and look for the camt.053 namespace. */
@@ -55,15 +57,21 @@ export function isCamt053(bytes: Uint8Array): boolean {
   }
 }
 
-/** Delimited text: at least two lines that share a delimiter. */
-function isCsv(text: string): boolean {
-  const lines = text.split(/\r\n|\n|\r/).filter((l) => l.trim());
-  return [";", ",", "\t"].some((d) => lines.filter((l) => l.includes(d)).length >= 2);
+const textLines = (text: string) => text.split(/\r\n|\n|\r/).filter((l) => l.trim());
+
+/** Delimited text: at least two lines that share a delimiter. Contacts and calendars are delimited too, but no export. */
+function isCsv(text: string, delimiters: string[]): boolean {
+  if (/^\s*BEGIN:V(CARD|CALENDAR)/i.test(text)) return false;
+  const lines = textLines(text);
+  return [";", ",", "\t", ...delimiters].some((d) => lines.filter((l) => l.includes(d)).length >= 2);
 }
 
-/** What a file is, from its bytes. */
-export function sniff(bytes: Uint8Array): Sniffed | undefined {
-  if (starts(bytes, "%PDF-")) return { type: "pdf", mime: "application/pdf" };
+/** The PDF header, which some tools put behind a byte order mark or blank lines. */
+const isPdf = (bytes: Uint8Array) => /^(\xEF\xBB\xBF)?[\t\n\f\r ]*%PDF-/.test(String.fromCharCode(...bytes.subarray(0, 1024)));
+
+/** What a file is, from its bytes. `delimiters`: those of the household's CSV mappings, beyond the usual ones. */
+export function sniff(bytes: Uint8Array, delimiters: string[] = []): Sniffed | undefined {
+  if (isPdf(bytes)) return { type: "pdf", mime: "application/pdf" };
   if (starts(bytes, "PK\x03\x04") || starts(bytes, "PK\x05\x06")) return { type: "zip", mime: "application/zip" };
   const image = sniffImage(bytes);
   if (image) return { type: "image", mime: image === "heif" ? "image/heic" : `image/${image}` };
@@ -71,7 +79,7 @@ export function sniff(bytes: Uint8Array): Sniffed | undefined {
   if (text === undefined) return undefined;
   // Markup is stored only when it says it is XML: an HTML page is not a document we hold.
   if (/^\s*</.test(text)) return /^\s*<\?xml/.test(text) || isCamt053(bytes) ? { type: "xml", mime: "application/xml" } : undefined;
-  return isCsv(text) ? { type: "csv", mime: "text/csv" } : undefined;
+  return isCsv(text, delimiters) ? { type: "csv", mime: "text/csv" } : undefined;
 }
 
 const LIMITS = { pdf: MAX_FILE, image: MAX_FILE, xml: MAX_XML_BYTES, csv: MAX_CSV_BYTES };
@@ -80,8 +88,14 @@ const LIMITS = { pdf: MAX_FILE, image: MAX_FILE, xml: MAX_XML_BYTES, csv: MAX_CS
 export async function ingest(sql: Scoped, who: Ctx, input: IngestInput, store: BlobStore = blobs()): Promise<Ingested[]> {
   const { name, bytes } = input;
   if (!bytes.length) return [{ name, skipped: "empty" }];
-  const found = sniff(bytes);
-  if (!found) return [{ name, skipped: "unsupported-type" }];
+  let found = sniff(bytes);
+  // A saved mapping may use a delimiter of its own; only text of several lines is worth the look-up.
+  if (!found && (input.source !== "zip" || /\.csv$/i.test(name)) && textLines(textHead(bytes) ?? "").length > 1) {
+    const own = (await loadMappings(sql, who.householdId)).flatMap((m) => m.delimiter ?? []);
+    if (own.length) found = sniff(bytes, own);
+  }
+  // Inside an archive the name may veto: an export is called .csv, a README with commas is not one.
+  if (!found || (input.source === "zip" && found.type === "csv" && !/\.csv$/i.test(name))) return [{ name, skipped: "unsupported-type" }];
   if (found.type === "zip") {
     // Only the upload itself is expanded; an archive inside an archive is skipped.
     return input.source === "zip" ? [{ name, skipped: "unsupported-type" }] : unzip(sql, who, input, store);

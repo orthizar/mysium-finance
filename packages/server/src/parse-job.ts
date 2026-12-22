@@ -65,10 +65,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   });
   if (!file) return;
   if (file.kind === "camt053") return parseCamtFile(run, file);
-  if (file.kind === "csv") {
-    await parseCsvFile(run, file);
-    return csvState(run, file);
-  }
+  if (file.kind === "csv") return parseCsvFile(run, file);
   if (file.kind === "xml") return holdFile(run, file, "XML, but not camt.053: no parser for it yet");
   // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed.
   // extractDocument turns OCR failures (crash, timeout, limits) into a note, which ends as a
@@ -101,13 +98,16 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   await run((sql) => db(sql).transaction(async (tx) => {
     const hid = file.householdId;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-    // Rows in an account that is now private to somebody else stay as they are.
-    const kept = await foreignAccountIds(tx, file);
-    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
-    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
-    await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
-    await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
-    await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
+    // Nothing parsed, nothing to replace the rows with: what the file booked before stays.
+    if (r) {
+      // Rows in an account that is now private to somebody else stay as they are.
+      const kept = await foreignAccountIds(tx, file);
+      await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
+      await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
+      await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
+      await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
+      await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
+    }
     const base = { fileId, householdId: file.householdId, parser: parserId(kind), parserVersion: versionOf(parserId(kind)) };
     await tx.update(files).set({ kind }).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
     const mark = (state: FileState) => setState(tx, file, state, { docType: routed.ambiguous ? null : docTypeFor(kind), detection: routed.candidates });
@@ -210,17 +210,6 @@ interface FileRow {
   sha256: string;
 }
 
-/** The CSV job writes the parse; a review without a statement means no mapping claims the file yet. */
-async function csvState(run: Run, file: FileRow) {
-  await run(async (sql) => {
-    const [p] = await db(sql)
-      .select({ status: parses.status, summary: parses.summary })
-      .from(parses)
-      .where(and(eq(parses.fileId, file.id), eq(parses.householdId, file.householdId), eq(parses.current, true)));
-    if (p) await setState(db(sql), file, p.status === "ok" ? "parsed" : (p.summary as { account?: string }).account ? "review" : "held");
-  });
-}
-
 /** A stored document that waits for a parser: listed in the review inbox with the reason, never dropped. */
 async function holdFile(run: Run, file: FileRow, reason: string) {
   await run((sql) => db(sql).transaction(async (tx) => {
@@ -245,9 +234,11 @@ async function parseCamtFile(run: Run, file: FileRow) {
   await run((sql) => db(sql).transaction(async (tx) => {
     const hid = file.householdId;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-    const kept = await foreignAccountIds(tx, file);
-    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
-    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
+    if (!error) {
+      const kept = await foreignAccountIds(tx, file);
+      await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
+      await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
+    }
     const perStmt: Check[][] = [];
     for (const s of stmts) {
       // A statement that fails its own balances, or whose period is already booked, creates no bookings.

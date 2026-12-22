@@ -355,3 +355,51 @@ integration("backend: ingest tokens and CSV mappings", (db) => {
     expect(got).toEqual([...names].sort());
   });
 });
+
+integration("backend: CSV files waiting for a mapping", (db) => {
+  const stateOf = async (sql: Sql, id: string) => (await sql`select state from files where id = ${id}`)[0]!.state as string;
+
+  test("saving a mapping queues the held CSVs again, and the reason stays readable until then", async () => {
+    const { sql } = db();
+    const call = appFor(sql);
+    const [c] = (await upload(sql, "wait", ["x.csv", csv])).json.results;
+    await parseFile(sql, c.id);
+    expect(await stateOf(sql, c.id)).toBe("held");
+    expect((await call("wait", "GET", "/files")).json.files[0].error).toBe("no CSV mapping is registered for this account owner");
+    // Another household's held file is left alone.
+    const [other] = (await upload(sql, "wait-other", ["x.csv", csv])).json.results;
+    await parseFile(sql, other.id);
+    await sql`update jobs set status = 'done'`;
+    expect((await call("wait", "PUT", "/csv-mappings", mapping)).status).toBe(200);
+    expect((await call("wait", "PUT", "/csv-mappings", mapping)).status).toBe(200); // no second job while one waits
+    const queued = await sql`select payload->>'fileId' as id from jobs where kind = 'parse' and status = 'queued'`;
+    expect(queued.map((j) => j.id)).toEqual([c.id]);
+    await parseFile(sql, c.id);
+    expect(await stateOf(sql, c.id)).toBe("parsed");
+  });
+
+  test("a mapping that matches but does not reconcile is review; deleting a mapping keeps a parsed file parsed", async () => {
+    const { sql } = db();
+    const call = appFor(sql);
+    await call("rec", "PUT", "/csv-mappings", mapping);
+    const [bad] = (await upload(sql, "rec", ["bad.csv", csv.replace("Closing;955.50", "Closing;955.51")])).json.results;
+    await parseFile(sql, bad.id);
+    expect(await stateOf(sql, bad.id)).toBe("review");
+    const [good] = (await upload(sql, "rec", ["good.csv", csv])).json.results;
+    await parseFile(sql, good.id);
+    expect(await stateOf(sql, good.id)).toBe("parsed");
+    await call("rec", "DELETE", `/csv-mappings/${encodeURIComponent(mapping.name)}`);
+    await parseFile(sql, good.id);
+    expect(await stateOf(sql, good.id)).toBe("parsed");
+  });
+
+  test("a CSV with the delimiter of a saved mapping is accepted", async () => {
+    const { sql } = db();
+    const call = appFor(sql);
+    await call("pipe", "PUT", "/csv-mappings", { ...mapping, delimiter: "|" });
+    const [r] = (await upload(sql, "pipe", ["p.csv", csv.replaceAll(";", "|")])).json.results;
+    expect(r.id).toBeTruthy();
+    await parseFile(sql, r.id);
+    expect(await stateOf(sql, r.id)).toBe("parsed");
+  });
+});
