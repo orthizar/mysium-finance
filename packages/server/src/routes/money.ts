@@ -1,11 +1,11 @@
 import { alias, bigintsToStrings, CATEGORIES, computeAggregates, jobs, merchantKey, orm, schema, VALID, type Db, } from "@finance/core";
 import { Hono, type Context } from "hono";
-import { DEPOT_NUMBER, resolveFees, totalFees } from "../fee-key";
+import { DEPOT_NUMBER, depotId, depotLabels, depotLists, resolveFees, totalFees } from "../fee-key";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
 import { categoriesOf, ctxOf, dbOf, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
 
 const { and, count, desc, eq, gt, inArray, isNull, lt, notInArray, or, sql: q } = orm;
-const { budgets, categories, fees, goals, reimbursements, rules, settings, transactions } = schema;
+const { budgets, categories, fees, files, goals, reimbursements, rules, settings, transactions } = schema;
 
 import type { Env } from "../identity";
 
@@ -159,26 +159,28 @@ export function money() {
         kind: fees.kind,
         isin: fees.isin,
         account: fees.account,
-        assigned: fees.assignedAccount,
+        // A printed depot wins; else the one a member chose (kept on the file, so it outlives the row).
+        assigned: q<string | null>`case when ${fees.account} is null then ${files.feeDepots} ->> ${fees.dedupeKey} end`,
         amount: q<string>`${fees.amount}::text`,
         private: q<boolean>`${fees.privateTo} is not null`,
         dedupeKey: fees.dedupeKey,
+        fileId: fees.fileId,
       })
       .from(fees)
+      .leftJoin(files, and(eq(files.id, fees.fileId), visible(files, ctxOf(c))))
       .where(visible(fees, ctxOf(c)))
       .orderBy(desc(fees.feeDate), fees.dedupeKey);
 
   /**
    * What investments cost. Reporting detail from fund documents; never added to bookings.
-   * `fees`: totals per year and kind. `items`: every fee; one with `countedUnder` is the same fee as
-   * another row and is in no total. Each `amount` is integer Rappen as a string.
-   * `depots`: the depot numbers the caller can see, to choose from.
+   * `fees`: totals per year and kind. `items`: every fee; one with `countedUnder` was assigned to a
+   * depot that already has it and is in no total. Each `amount` is integer Rappen as a string.
+   * `depots`: the depot numbers the caller can see; `sharedDepots`: those to offer for a shared fee.
    */
   app.get("/fees", async (c) => {
     const rows = resolveFees(await feeRowsOf(c));
-    const items = rows.map(({ dedupeKey: _, ...r }) => r);
-    const depots = [...new Set(rows.flatMap((r) => r.account ?? r.assigned ?? []))].sort();
-    return c.json({ fees: totalFees(rows.filter((r) => r.countedUnder === null) as never), items, depots });
+    const items = rows.map(({ dedupeKey: _, fileId: __, ...r }) => r);
+    return c.json({ fees: totalFees(rows.filter((r) => r.countedUnder === null) as never), items, ...depotLists(rows) });
   });
 
   /** Assign a depot to a fee whose document prints none (`account: null` removes the assignment). */
@@ -190,11 +192,14 @@ export function money() {
     const row = rows.find((r) => r.id === c.req.param("id"));
     if (!row) return c.json({ error: "not found" }, 404);
     if (row.account !== null) return c.json({ error: "the document states the depot", code: "printed_depot" }, 409);
-    // A number some visible document prints, or one that looks like a depot number.
-    if (account !== null && !DEPOT_NUMBER.test(account) && !rows.some((r) => r.account === account)) {
-      return c.json({ error: "not a depot number", code: "invalid_depot" }, 400);
-    }
-    await dbOf(c).update(fees).set({ assignedAccount: account }).where(and(eq(fees.id, row.id), visible(fees, ctxOf(c))));
+    // Spelled like the depot already known, never taking a private spelling into a shared fee.
+    const known = account === null ? undefined : depotLabels(row.private ? rows : rows.filter((r) => !r.private)).get(depotId(account));
+    if (account !== null && !known && !DEPOT_NUMBER.test(account)) return c.json({ error: "not a depot number", code: "invalid_depot" }, 400);
+    const depots =
+      account === null
+        ? q`${files.feeDepots} - ${row.dedupeKey}::text`
+        : q`${files.feeDepots} || jsonb_build_object(${row.dedupeKey}::text, ${known ?? account}::text)`;
+    await dbOf(c).update(files).set({ feeDepots: depots }).where(and(eq(files.id, row.fileId), visible(files, ctxOf(c))));
     return c.json({ ok: true });
   });
 

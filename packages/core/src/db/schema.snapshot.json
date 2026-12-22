@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "be2ea112-e31c-4935-b412-562f8bc50ac0",
+  "id": "4dfb15b5-eca9-46ac-b126-00d4bf130fe9",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -2053,19 +2053,6 @@
     },
     {
       "schema": "public",
-      "table": "fees",
-      "name": "assigned_account",
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "entityType": "columns"
-    },
-    {
-      "schema": "public",
       "table": "files",
       "name": "id",
       "type": "uuid",
@@ -2203,6 +2190,19 @@
       "notNull": false,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "fee_depots",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'{}'",
       "generated": null,
       "identity": null,
       "entityType": "columns"

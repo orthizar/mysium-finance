@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { byDepot, byYear, type Fee } from "../lib/fees";
 
-const fee = (o: Partial<Fee>): Fee => ({ id: "f", date: "2025-03-14", kind: "commission", isin: null, account: null, assigned: null, amount: "150", private: false, countedUnder: null, ...o });
+const fee = (o: Partial<Fee>): Fee => ({ id: "f", date: "2025-03-14", kind: "commission", isin: null, account: null, assigned: null, depot: o.account ?? o.assigned ?? null, amount: "150", private: false, countedUnder: null, possibleDuplicate: null, ...o });
 
 test("years are newest first and summed exactly beyond 2^53", () => {
   expect(
@@ -17,7 +17,7 @@ test("years are newest first and summed exactly beyond 2^53", () => {
 });
 
 test("depot totals use the printed or chosen depot, skip uncounted rows, and list 'none' last", () => {
-  expect(byDepot([fee({}), fee({ account: "2" }), fee({ assigned: "1" }), fee({ assigned: "2" }), fee({ countedUnder: "2" })])).toEqual([
+  expect(byDepot([fee({}), fee({ account: "2" }), fee({ assigned: "1" }), fee({ assigned: "2.0", depot: "2" }), fee({ countedUnder: "2" })])).toEqual([
     { depot: "1", total: "150" },
     { depot: "2", total: "300" },
     { depot: null, total: "150" },

@@ -322,12 +322,12 @@ integration("parse job", (db) => {
     expect((await currentParse(sql, c)).status).toBe("review");
   });
 
-  test("the legacy fee key without a depot is removed only for the same owner", async () => {
+  // It may be another depot's fee (a flat custody fee), so a parse never removes another file's row.
+  test("a fee without a depot is not removed when another file's fee with one arrives", async () => {
     const { sql } = db();
-    for (const o of ["p-legacy-a", "p-legacy-b"]) await parseFile(sql, await addFile(sql, o, "d.pdf", "dep", "application/pdf", `p-legacy-${o}`), extract, parseWith(evidence({ account: undefined })));
+    await parseFile(sql, await addFile(sql, "p-legacy-a", "d.pdf", "dep", "application/pdf", "p-legacy-a"), extract, parseWith(evidence({ account: undefined })));
     await parseFile(sql, await addFile(sql, "p-legacy-a", "d2.pdf", "dep", "application/pdf", "p-legacy-a-2"), extract, parseWith(evidence()));
-    expect([...(await sql`select account from fees where household_id = ${hid(sql, 'p-legacy-a')}`)]).toEqual([{ account: "DEPOT 1" }]);
-    expect([...(await sql`select account from fees where household_id = ${hid(sql, 'p-legacy-b')}`)]).toEqual([{ account: null }]);
+    expect([...(await sql`select account from fees where household_id = ${hid(sql, 'p-legacy-a')} order by account nulls last`)]).toEqual([{ account: "DEPOT 1" }, { account: null }]);
   });
 
   test("re-parsing one owner's file never touches another owner's rows", async () => {

@@ -24,6 +24,7 @@ exports[`static and read routes 1`] = `
       "depots": [],
       "fees": [],
       "items": [],
+      "sharedDepots": [],
     },
     "status": 200,
   },

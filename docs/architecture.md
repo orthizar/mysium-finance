@@ -102,8 +102,8 @@ bookings or spending totals; it only says what part of that money was a cost.
   the fee kind and a sequence number inside the document, never the file. The same document
   uploaded twice counts once; two identical fees in one document, or in two depots, stay apart.
 - The depot number is read where a line says `Depot-Nr.` or `Depotnummer`, and stored on the
-  fee. Without one, the same fee on the same day in two different files is taken to be one
-  re-issued document, as trades are.
+  fee. Without one, the same fee on the same day in two different files without a number is
+  taken to be one re-issued document, as trades are.
 - Migration `006_fees.sql` backfills fees from trades already stored, with the same rules.
 
 `GET /v1/fees` returns totals per year and kind (summed as bigint in `totalFees`). Each `amount` is integer Rappen as a string
@@ -111,10 +111,16 @@ bookings or spending totals; it only says what part of that money was a cost.
 It also returns every fee (`items`) and the depot numbers seen (`depots`); the web page `/fees`
 shows them.
 
-A member can choose the depot of a fee whose document prints none (`PUT /v1/fees/:id/account`,
-stored in `assigned_account`, kept across re-parses). The dedupe key does not change, so this adds
-no row. A fee without a printed depot that also exists with one (same trade, kind and sequence
-number, among the rows the caller can see) is in no total, unless it was assigned to another depot.
+A member can choose the depot of a fee whose document prints none (`PUT /v1/fees/:id/account`).
+The choice is stored on the file (`files.fee_depots`, keyed by the fee dedupe key), so it survives
+a re-parse, including one that writes no fees for a while; it goes when the file is deleted. The
+dedupe key does not change, so this adds no row. Depot numbers that differ only in punctuation are
+one depot.
+
+A fee without a printed depot may also exist with one (same trade, kind and sequence number). It
+can be the same fee or another depot's, so it is counted and flagged as a possible duplicate. It is
+left out of the totals only when a member assigned it to that depot. For a shared fee the picker
+offers only depot numbers the household can already see.
 
 ## Categorising
 

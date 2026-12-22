@@ -7,7 +7,7 @@ import { AssignDepot } from "./assign";
 export const metadata = { title: "Investment fees" };
 
 export default async function Fees() {
-  const { fees, items, depots } = await backendJson<FeeLedger>("/v1/fees");
+  const { fees, items, depots, sharedDepots } = await backendJson<FeeLedger>("/v1/fees");
   const years = byYear(fees);
   const max = Math.max(...years.map((y) => Number(y.total)), 1);
   const card = "rounded-xl border border-border bg-card p-4";
@@ -89,15 +89,22 @@ export default async function Fees() {
                     <p className="break-all text-xs text-muted-foreground">
                       {day(f.date)}
                       {f.isin && ` · ${f.isin}`}
-                      {f.account !== null && ` · Depot ${f.account}`}
+                      {f.depot !== null && ` · Depot ${f.depot}`}
                       {f.assigned !== null && " · depot chosen by hand"}
                     </p>
                     {f.countedUnder !== null && (
                       <p className="text-xs text-warning">
-                        Not counted: the same fee is already counted under depot {f.countedUnder}. If it belongs to another depot, choose that one.
+                        Not counted: you assigned it to depot {f.countedUnder}, which already has this fee. If it is a second fee, choose another depot or none.
                       </p>
                     )}
-                    {f.account === null && <AssignDepot key={f.assigned ?? ""} id={f.id} assigned={f.assigned} depots={depots} context={context} />}
+                    {f.possibleDuplicate !== null && (
+                      <p className="text-xs text-warning">
+                        Possible duplicate of a fee in depot {f.possibleDuplicate}. It is counted. If it is the same fee, choose that depot.
+                      </p>
+                    )}
+                    {f.account === null && (
+                      <AssignDepot key={f.assigned ?? ""} id={f.id} assigned={f.assigned && f.depot} depots={f.private ? depots : sharedDepots} shared={!f.private} context={context} />
+                    )}
                   </li>
                 );
               })}

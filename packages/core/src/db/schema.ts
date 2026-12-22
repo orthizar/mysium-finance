@@ -92,6 +92,8 @@ export const files = pgTable(
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
     uploadedBy: uuid("uploaded_by"), // null for files stored before 008
+    // 015: depots a member assigned to this file's fees, {fee dedupe_key: depot number}.
+    feeDepots: jsonb("fee_depots").notNull().default(sql`'{}'`),
   },
   (t) => [
     foreignKey({ name: "files_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
@@ -434,8 +436,6 @@ export const fees = pgTable(
     dedupeKey: text("dedupe_key").notNull(),
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"), // the file's (an evidence document of a private account)
-    // 015: the depot a member chose for a fee whose document prints none; `account` stays the document's.
-    assignedAccount: text("assigned_account"),
   },
   (t) => [
     foreignKey({ name: "fees_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),

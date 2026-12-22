@@ -6,7 +6,7 @@ import { call } from "@/lib/call";
 const OTHER = "other";
 
 /** Choose the depot of a fee whose document prints none. `context` names the fee for screen readers. */
-export function AssignDepot({ id, assigned, depots, context }: { id: string; assigned: string | null; depots: string[]; context: string }) {
+export function AssignDepot({ id, assigned, depots, shared, context }: { id: string; assigned: string | null; depots: string[]; shared: boolean; context: string }) {
   const router = useRouter();
   const [choice, setChoice] = useState(assigned ?? "");
   const [typed, setTyped] = useState("");
@@ -51,6 +51,7 @@ export function AssignDepot({ id, assigned, depots, context }: { id: string; ass
           <span className="sr-only"> depot for {context}</span>
         </button>
       </div>
+      {shared && <p className="text-xs text-muted-foreground">This fee is shared: everyone in your household sees the depot number you choose.</p>}
       {error && (
         <p role="alert" className="text-sm text-critical">
           {error}

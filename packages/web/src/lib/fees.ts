@@ -8,16 +8,22 @@ export interface Fee {
   account: string | null;
   /** The depot a member chose, only for fees whose document prints none. */
   assigned: string | null;
+  /** The printed or chosen depot, in one spelling per depot. */
+  depot: string | null;
   amount: string;
   private: boolean;
-  /** Set when this is the same fee as one already counted under that depot: it is in no total. */
+  /** Set when a member assigned it to a depot that already has this fee: it is in no total. */
   countedUnder: string | null;
+  /** A depot with an identical fee; this one has no number and is counted. */
+  possibleDuplicate: string | null;
 }
 
 export interface FeeLedger {
   fees: { year: number; kind: Fee["kind"]; amount: string; n: number }[];
   items: Fee[];
   depots: string[];
+  /** Depots already visible to the household: the only ones offered for a shared fee. */
+  sharedDepots: string[];
 }
 
 export const feeKind = (k: Fee["kind"]) => (k === "custody" ? "Custody fee" : "Commission");
@@ -47,8 +53,7 @@ export function byDepot(items: Fee[]): { depot: string | null; total: string }[]
   const acc = new Map<string | null, bigint>();
   for (const f of items) {
     if (f.countedUnder !== null) continue;
-    const depot = f.account ?? f.assigned;
-    acc.set(depot, (acc.get(depot) ?? 0n) + BigInt(f.amount));
+    acc.set(f.depot, (acc.get(f.depot) ?? 0n) + BigInt(f.amount));
   }
   return [...acc]
     .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b)))
