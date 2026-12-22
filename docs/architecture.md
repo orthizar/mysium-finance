@@ -122,6 +122,11 @@ can be the same fee or another depot's, so it is counted and flagged as a possib
 left out of the totals only when a member assigned it to that depot. For a shared fee the picker
 offers only depot numbers the household can already see.
 
+The result depends on the order of parsing. A numbered document that arrives after an unnumbered
+one with the same fee removes the unnumbered row, even one assigned to another depot, so only one
+fee counts. In the other order both count, with the hint. Changing this needs a way to tell a
+re-issued document from another depot's.
+
 ## Categorising
 
 | Layer | Source | Confidence |

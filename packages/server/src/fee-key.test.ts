@@ -13,8 +13,8 @@ test("an unreconciled document yields no fees", () => {
 
 test("a reconciled document yields commission and custody rows in positive Rappen", () => {
   expect(feeRows({ reconciled: true, trades: [buy, custody] })).toEqual([
-    { kind: "commission", date: "2025-01-02", isin: "XX0000000001", amount: 150, account: undefined, dedupeKey: "buy|2025-01-02|XX0000000001|5|-10150||commission|0" },
-    { kind: "custody", date: "2025-03-31", amount: 468, account: undefined, dedupeKey: "fee|2025-03-31|||-468||custody|0" },
+    { kind: "commission", date: "2025-01-02", isin: "XX0000000001", amount: 150, account: undefined, dedupeKey: "buy|2025-01-02|XX0000000001|5|-10150||commission|0", legacyKey: "buy|2025-01-02|XX0000000001|5|-10150||commission|0" },
+    { kind: "custody", date: "2025-03-31", amount: 468, account: undefined, dedupeKey: "fee|2025-03-31|||-468||custody|0", legacyKey: "fee|2025-03-31|||-468||custody|0" },
   ]);
 });
 
@@ -41,6 +41,13 @@ test("the same fee in two depots stays apart", () => {
   expect(a!.dedupeKey).not.toBe(b!.dedupeKey);
 });
 
+test("a fee with a depot knows the key it had without one", () => {
+  const [withDepot] = feeRows({ reconciled: true, trades: [custody], account: "111.111" });
+  const [without] = feeRows({ reconciled: true, trades: [custody] });
+  expect(withDepot!.legacyKey).toBe(without!.dedupeKey);
+  expect(without!.legacyKey).toBe(without!.dedupeKey);
+  expect(withDepot!.legacyKey).not.toBe(withDepot!.dedupeKey);
+});
 
 test("two identical fees inside one document never collapse", () => {
   const keys = feeRows({ reconciled: true, trades: [custody, { ...custody }, { ...custody }] }).map((f) => f.dedupeKey);

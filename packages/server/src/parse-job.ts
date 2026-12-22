@@ -1,9 +1,9 @@
 import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedStatement, type Scoped } from "@finance/core";
-const { and, eq } = orm;
+const { and, eq, isNull } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
-import { type Run } from "./scope";
+import { visibleTo, type Run } from "./scope";
 import { blobs } from "./store";
 
 const { files, fees, holdings, parses, statements, trades, transactions } = schema;
@@ -125,6 +125,8 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
       // Only reconciled documents write fees; the key is the document's, not the file's, so the same document twice adds its fees once.
       for (const f of feeRows(r)) {
+        // A row stored without a depot (006 backfill, or an older parse) is the same fee: drop it, or /fees counts it twice.
+        if (f.account) await tx.delete(fees).where(and(visibleTo(fees, hid, viewerOf(file)), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account)));
         await tx
           .insert(fees)
           .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
