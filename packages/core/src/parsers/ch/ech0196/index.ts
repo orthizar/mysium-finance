@@ -216,11 +216,17 @@ function statement(root: XmlNode, pdf: PdfText): ParsedEvidence {
   // One holding per depot and ISIN, at the reference date; positions of one security are added up.
   const held = new Map<string, { depot: string; isin: string; name: string; currency: string; date: string; units: bigint; value: bigint; price?: bigint; mixed: boolean }>();
   const other: string[] = [];
+  // Coins and bullion are in no total of the document, so nothing gates their value: listed only.
+  const assets: string[] = [];
   for (const { depot, s } of positions) {
     const tax = one(s, "taxValue");
     const worth = tax && amount(tax, "value");
     if (!tax || !worth) continue; // sold, or the value is still undefined
     const name = (s.attrs.securityName ?? "").slice(0, 60);
+    if (s.attrs.securityCategory === "COINBULL") {
+      assets.push(`${name} ${francs(rappen(worth.v))}`);
+      continue;
+    }
     const isin = s.attrs.isin?.trim() ?? "";
     if (!/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin)) {
       other.push(`${name} ${francs(rappen(worth.v))}`);
@@ -253,7 +259,7 @@ function statement(root: XmlNode, pdf: PdfText): ParsedEvidence {
   const reconciled = checks.every((c) => c.ok);
   return evidence("ech0196", checks, {
     date: to,
-    replacesHoldings: true,
+    taxStatement: true,
     holdings: reconciled ? holdings : [],
     fields: reconciled
       ? {
@@ -272,6 +278,7 @@ function statement(root: XmlNode, pdf: PdfText): ParsedEvidence {
           expenses: rappen(expenses),
           bankAccounts: accounts.map((a, i) => `${(a.attrs.iban ?? a.attrs.bankAccountNumber ?? "?").slice(0, 34)} ${francs(rappen(banks[i]!.value))}`).join("; "),
           positionsWithoutIsin: other.join("; "),
+          otherAssets: assets.join("; "),
         }
       : {},
   });

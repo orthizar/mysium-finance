@@ -16,7 +16,8 @@
   "liabilityInterest": 0,
   "expenses": 0,
   "bankAccounts": "CH9300762011623852957 10000.00",
-  "positionsWithoutIsin": "Genossenschaft Muster 456.79"
+  "positionsWithoutIsin": "Genossenschaft Muster 456.79",
+  "otherAssets": ""
  },
  "trades": [],
  "holdings": [
@@ -43,7 +44,7 @@
  ],
  "boxes": [],
  "date": "2025-12-31",
- "replacesHoldings": true,
+ "taxStatement": true,
  "checks": [
   {
    "name": "statement: tax value",

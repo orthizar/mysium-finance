@@ -145,8 +145,8 @@ export interface ParsedEvidence {
   fields: Record<string, number | string>;
   trades: ParsedTrade[];
   holdings: ParsedHolding[];
-  /** The holdings replace those another document stored for the same date, depot and ISIN. */
-  replacesHoldings?: boolean;
+  /** An e-tax statement: its holdings are kept beside a bank's own and counted instead of them. */
+  taxStatement?: boolean;
   boxes: { label: string; box: Box }[];
   checks: Check[];
   reconciled: boolean;

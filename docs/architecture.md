@@ -62,9 +62,10 @@ with the database.
 The XML of a Swiss e-tax statement is taken from the PDF's attachment, else from its PDF417 barcode
 sheets (`pdftoppm` renders them, `zxing-wasm` decodes them from the WASM file in `node_modules`,
 never from a CDN). A PDF that carries it is parsed as `ch.ech0196` whatever its name. It is
-evidence, never bookings; its holdings replace those another document of the same visibility stored
-for the same date, depot and ISIN. Deleting the statement does not restore them: reparse the bank's
-holdings statement. Without `pdftoppm` (`WITH_OCR=false`) only attached XML is read. See the
+evidence, never bookings. Its holdings are stored beside the bank's own (`holdings.source`), and
+nothing of another document is deleted: whoever reads holdings goes through `effectiveHoldings`
+(`packages/server/src/holdings.ts`), which counts the tax statement instead of the bank's row of the
+same date, depot and ISIN. Attached files are read in a subprocess with a memory limit. Without `pdftoppm` (`WITH_OCR=false`) only attached XML is read. See the
 [parser's README](../packages/core/src/parsers/ch/ech0196/README.md) for the checks.
 
 ## Scans and photos (OCR)

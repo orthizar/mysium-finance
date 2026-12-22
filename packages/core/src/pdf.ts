@@ -16,12 +16,9 @@ export interface PdfText {
   words: Word[];
   /** The XML of an e-tax statement (eCH-0196) that the PDF carries, attached or as barcode sheets. */
   ech?: EchSource;
-  /** Files attached to the PDF, as extractWords() found them. */
-  attachments?: Uint8Array[];
+  /** Set by extractWords(): the PDF has attached files (their content is read by attachments.ts). */
+  hasAttachments?: boolean;
 }
-
-/** Attachments of a PDF that are looked at. */
-const MAX_ATTACHMENTS = 20;
 
 /**
  * Words with coordinates. The text stream of PostFinance PDFs is unusable
@@ -46,13 +43,10 @@ export async function extractWords(data: Uint8Array): Promise<PdfText> {
       words.push({ page: n, text: item.str.trim(), x0: e, x1: e + item.width, y0: vp.height - f - h, y1: vp.height - f });
     }
   }
-  const attachments: Uint8Array[] = [];
-  for (const [id, meta] of [...((await doc.getAttachments()) ?? [])].slice(0, MAX_ATTACHMENTS)) {
-    const content = meta.content ?? (await doc.getAttachmentContent(id));
-    if (content) attachments.push(content);
-  }
+  // Names only: nothing is decompressed here.
+  const hasAttachments = !!(await doc.getAttachments())?.size;
   await task.destroy();
-  return { pages, words, ...(attachments.length && { attachments }) };
+  return { pages, words, ...(hasAttachments && { hasAttachments }) };
 }
 
 /** Group words into visual lines (same page, baselines within `tol`). */

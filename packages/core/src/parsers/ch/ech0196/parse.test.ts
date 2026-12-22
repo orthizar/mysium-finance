@@ -1,7 +1,7 @@
 /** Sources, refusals and the barcode sheets of eCH-0196. Everything here is synthetic. */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { deflateSync } from "node:zlib";
+import { constants, deflateRawSync, deflateSync } from "node:zlib";
 import { extractDocument, type OcrEngine } from "../../../ocr";
 import type { PdfText } from "../../../pdf";
 import { pdfDoc, type PdfPage, type PdfRect } from "../../../test-support/pdf";
@@ -51,6 +51,15 @@ describe("totals", () => {
   });
 });
 
+test("coins and bullion are in no total, so they are not holdings either", () => {
+  // Anything at all as their value would pass the checks.
+  const gold = zurich.replace('securityCategory="FUND"', 'securityCategory="COINBULL"').replace('totalTaxValue="3456.80"', 'totalTaxValue="2456.79"').replace('totalTaxValue="13456.80"', 'totalTaxValue="12456.79"');
+  const r = parseEch0196({ pages: [], words: [], ech: { xml: gold, from: "attachment" } });
+  expect(r.reconciled).toBe(true);
+  expect(r.holdings.map((h) => h.account)).toEqual(["222.222"]);
+  expect(r.fields.otherAssets).toBe("Muster Fonds 1000.01");
+});
+
 describe("attachment", () => {
   const printed: PdfPage = { items: ["Steuerauszug 2025", "Total 13'456.80", "Bruttoertrag A 350.00", "Bruttoertrag B 40.13"].map((text, i) => ({ x: 50, y: 100 + 20 * i, text })) };
 
@@ -64,6 +73,21 @@ describe("attachment", () => {
   test("two different statements attached are refused", async () => {
     const { pdf } = await extract(pdfDoc([printed], [{ name: "a.xml", content: zurich }, { name: "b.xml", content: zurich.replace("ZH", "BE") }]));
     expect(pdf.ech).toMatchObject({ error: expect.stringContaining("several") });
+  });
+
+  test("a compressed attachment is not inflated without bound", async () => {
+    // 1500 MB of zeros in about 1.5 MB.
+    const bomb = pdfDoc([printed], [{ name: "statement.xml", content: flateBomb(1500), filter: "FlateDecode" }]);
+    const before = process.memoryUsage().rss;
+    const { pdf } = await extract(bomb);
+    expect(pdf.ech).toMatchObject({ error: expect.stringContaining("attach") });
+    expect(process.memoryUsage().rss - before).toBeLessThan(300 * 1024 * 1024);
+  }, 60_000);
+
+  test("a compressed attachment of normal size is read", async () => {
+    const content = deflateSync(zurich).toString("latin1");
+    const { pdf } = await extract(pdfDoc([printed], [{ name: "statement.xml", content, filter: "FlateDecode" }]));
+    expect(pdf.ech).toEqual({ xml: zurich, from: "attachment" });
   });
 
   test("a PDF without it is left alone", async () => {
@@ -92,6 +116,13 @@ describe("symbol sequences", () => {
   });
   test("another document's barcodes are not a tax statement", () => expect(assemble([{ index: 0, count: 1, id: "1", bytes: deflateSync("<salaryDeclaration/>") }])).toBeUndefined());
 });
+
+/** A zlib stream of `mb` megabytes of zeros as a latin1 string, built without holding them. */
+function flateBomb(mb: number): string {
+  // One megabyte, repeated as raw deflate blocks: a full flush makes each copy independent.
+  const one = deflateRawSync(Buffer.alloc(1024 * 1024), { finishFlush: constants.Z_FULL_FLUSH });
+  return Buffer.concat([Buffer.from([0x78, 0x9c]), ...Array<Buffer>(mb).fill(one), Buffer.from([0x03, 0x00, 0, 0, 0, 1])]).toString("latin1");
+}
 
 /** Six symbols per landscape page, with the module size of the standard (0.042 x 0.08 cm). */
 function sheets(symbols: string[][]): PdfPage[] {

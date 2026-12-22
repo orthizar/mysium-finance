@@ -23,10 +23,10 @@ export interface PdfPage {
 
 /**
  * A minimal PDF (Helvetica, A4) for tests, so a synthetic document goes through the same pdf.js
- * extraction and poppler rendering as a real one. Attachments must be ASCII. Test use only: no
+ * extraction and poppler rendering as a real one. Text is ASCII; attachment bytes are latin1. Test use only: no
  * escaping beyond ( ) \.
  */
-export function pdfDoc(pages: PdfPage[], attachments: { name: string; content: string }[] = []): Uint8Array {
+export function pdfDoc(pages: PdfPage[], attachments: { name: string; content: string; filter?: string }[] = []): Uint8Array {
   const esc = (s: string) => s.replace(/[\\()]/g, (c) => `\\${c}`);
   const stream = (body: string, dict = "") => `<< /Length ${body.length} ${dict}>>\nstream\n${body}\nendstream`;
   const objs = ["", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
@@ -40,7 +40,7 @@ export function pdfDoc(pages: PdfPage[], attachments: { name: string; content: s
     return add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Contents ${c} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`);
   });
   const files = attachments.map((a) => {
-    const data = add(stream(a.content, "/Type /EmbeddedFile "));
+    const data = add(stream(a.content, `/Type /EmbeddedFile ${a.filter ? `/Filter /${a.filter} ` : ""}`));
     return `(${esc(a.name)}) ${add(`<< /Type /Filespec /F (${esc(a.name)}) /EF << /F ${data} 0 R >> >>`)} 0 R`;
   });
   objs[0] = `<< /Type /Catalog /Pages 2 0 R ${files.length ? `/Names << /EmbeddedFiles << /Names [${files.join(" ")}] >> >> ` : ""}>>`;
@@ -55,7 +55,7 @@ export function pdfDoc(pages: PdfPage[], attachments: { name: string; content: s
   out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
   for (const o of offsets) out += `${String(o).padStart(10, "0")} 00000 n \n`;
   out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return new TextEncoder().encode(out);
+  return Uint8Array.from(Buffer.from(out, "latin1"));
 }
 
 /** A one-page text-layer PDF. */

@@ -1,5 +1,5 @@
 import { db, extractDocument, kindFor, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedEvidence, type ParsedStatement, type Scoped } from "@finance/core";
-const { and, eq, isNull, ne, or, sql: q } = orm;
+const { and, eq, isNull, or, sql: q } = orm;
 type SQL = NonNullable<ReturnType<typeof and>>;
 /** Depot numbers are printed with or without dots, dashes and spaces. */
 const sameDepot = (column: (typeof schema.holdings)["account"] | (typeof schema.trades)["account"], depot: string) =>
@@ -212,19 +212,15 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
       .onConflictDoNothing();
   }
   for (const h of r.holdings) {
-    const position = and(eq(holdings.asOf, h.date), eq(holdings.isin, h.isin))!;
+    // A tax statement and a bank's own statement never meet: both are kept (holdings.ts counts one).
+    const source = r.taxStatement ? "tax" : "statement";
+    const position = and(eq(holdings.asOf, h.date), eq(holdings.isin, h.isin), eq(holdings.source, source))!;
     const content = and(position, eq(holdings.units, String(h.units)), eq(holdings.value, BigInt(h.value)))!;
     const depot = h.account ?? account;
-    if (r.replacesHoldings) {
-      // Only other documents' rows of the same visibility: another member's row is never removed.
-      const scope = file.privateTo ? eq(holdings.privateTo, file.privateTo) : isNull(holdings.privateTo);
-      const depots = depot ? or(isNull(holdings.account), sameDepot(holdings.account, depot)) : undefined;
-      await tx.delete(holdings).where(and(eq(holdings.householdId, hid), scope, ne(holdings.fileId, file.id), depots, position));
-    }
     if (await stored(holdings, content, position, depot)) continue;
     await tx
       .insert(holdings)
-      .values({ ...own, account: depot, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
+      .values({ ...own, account: depot, source, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
       .onConflictDoNothing();
   }
 }

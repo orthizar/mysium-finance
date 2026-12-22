@@ -1,8 +1,12 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fromAttachments, fromBarcodes, looksLikeTaxStatement, mayHaveSheets } from "./parsers/ch/ech0196/source";
+import { fromBarcodes, looksLikeTaxStatement, mayHaveSheets } from "./parsers/ch/ech0196/source";
 import { extractWords, type PdfText, type Word } from "./pdf";
+import { readAttachments } from "./attachments";
+import { OCR_TIMEOUT_MS, run } from "./run";
+
+export { childEnv, MAX_OUTPUT_BYTES, OCR_TIMEOUT_MS, run } from "./run";
 
 /**
  * OCR for photos and image-only PDFs. It is optional and local: the engine is a CLI
@@ -50,8 +54,6 @@ export interface OcrEngine {
 
 /** Longest raster side in pixels: A4 at 300 dpi is 3508. A huge MediaBox is scaled down to this. */
 export const MAX_RASTER_PX = 4000;
-/** Per-subprocess wall-clock limit; a hung tesseract or pdftoppm is killed. */
-export const OCR_TIMEOUT_MS = 120_000;
 /**
  * Wall-clock budget for all OCR of one document. The parse job's lease is 10 minutes
  * (`jobs.ts`); past it another worker would claim the same file. 8 minutes leaves room for
@@ -231,17 +233,6 @@ export function refuseImage(bytes: Uint8Array, mime: string): string | undefined
 }
 
 /**
- * The environment of an OCR subprocess. It is built from scratch, never copied from the worker,
- * so DATABASE_URL, tokens and other secrets do not reach a decoder that parses untrusted files.
- * OMP_THREAD_LIMIT=1: Tesseract uses one thread per process, so a scan cannot saturate the host.
- */
-export function childEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
-  const out: Record<string, string> = { PATH: env.PATH || "/usr/local/bin:/usr/bin:/bin", OMP_THREAD_LIMIT: "1" };
-  if (env.TESSDATA_PREFIX) out.TESSDATA_PREFIX = env.TESSDATA_PREFIX;
-  return out;
-}
-
-/**
  * Address-space limit (KiB) for the HEIF decoder: a 40 MP decode needs a few hundred MB, but
  * libheif threads reserve address space, so many-core hosts may need more. FINANCE_OCR_DECODER_MEM_MB
  * overrides the default of 1024 MB.
@@ -261,47 +252,12 @@ export function decoderMemoryKiB(env: Record<string, string | undefined> = proce
  */
 const limited = (cmd: string[]) => ["sh", "-c", `ulimit -v ${decoderMemoryKiB()} || { echo "cannot set memory limit" >&2; exit 125; }; exec "$@"`, "sh", ...cmd];
 
-/** Most bytes read from one subprocess stream; beyond it the process is killed. */
-export const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
-
-async function readCapped(stream: ReadableStream<Uint8Array>, kill: () => void): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let n = 0;
-  for await (const c of stream) {
-    n += c.length;
-    if (n > MAX_OUTPUT_BYTES) {
-      kill();
-      throw new Error(`subprocess output over ${MAX_OUTPUT_BYTES} bytes`);
-    }
-    chunks.push(c);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
 /** Size of a PNG written by one of our subprocesses, from its IHDR. */
 async function pngSize(file: string): Promise<{ width: number; height: number }> {
   const head = new Uint8Array(await Bun.file(file).slice(0, 32).arrayBuffer());
   const size = sniffImage(head) === "png" ? imageSize(head, "png") : undefined;
   if (!size) throw new Error("decoder wrote no readable PNG");
   return size;
-}
-
-/** Run a subprocess; it is killed (SIGKILL) and the call rejects when it exceeds `timeoutMs`. */
-export async function run(cmd: string[], timeoutMs = OCR_TIMEOUT_MS): Promise<{ code: number; out: string; err: string }> {
-  const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore", env: childEnv() });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    p.kill("SIGKILL");
-  }, timeoutMs);
-  try {
-    const kill = () => p.kill("SIGKILL");
-    const [out, err, code] = await Promise.all([readCapped(p.stdout, kill), readCapped(p.stderr, kill), p.exited]);
-    if (timedOut) throw new Error(`${cmd[0]} timed out after ${timeoutMs} ms`);
-    return { code, out, err };
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function have(bin: string): Promise<boolean> {
@@ -468,9 +424,16 @@ export async function extractDocument(
   const deadline = Date.now() + budgetMs;
   const empty: PdfText = { pages: [], words: [] };
   if (mime === "application/pdf") {
-    const { attachments, ...pdf }: PdfText = await extractWords(bytes.slice()); // pdf.js takes ownership of the buffer it is given
-    const attached = attachments && fromAttachments(attachments);
-    if (attached) return { pdf: { ...pdf, ech: attached }, ocr: false };
+    const { hasAttachments, ...pdf }: PdfText = await extractWords(bytes.slice()); // pdf.js takes ownership of the buffer it is given
+    if (hasAttachments) {
+      let attached: PdfText["ech"];
+      try {
+        attached = await readAttachments(bytes, timeLeft(deadline));
+      } catch (e) {
+        if (looksLikeTaxStatement(pdf)) attached = { error: `the attached files cannot be read: ${(e as Error).message}`.slice(0, 200), from: "attachment" };
+      }
+      if (attached) return { pdf: { ...pdf, ech: attached }, ocr: false };
+    }
     // Barcode sheets of an e-tax statement carry error-corrected data, so reading them is not OCR.
     let note: string | undefined;
     const text = hasTextLayer(pdf);
