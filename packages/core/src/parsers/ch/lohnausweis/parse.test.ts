@@ -303,3 +303,13 @@ test("a second certificate cut off before Ziffer 11 is not silently dropped", ()
   const r = parseLohnausweis({ pages: twoPages, words: [...yearCert(1, "2025"), ...cut] });
   expect(r.reconciled).toBe(false);
 });
+
+test("a second certificate cut off before Ziffer 8 is told by its Ziffer 1", () => {
+  const second = (label: string, amt: string) =>
+    parseLohnausweis({ pages: twoPages, words: [...yearCert(1, "2025"), ...onPage(2, 302, [[66, "1."], [76, label], [520, amt]])] });
+  expect(second("Lohn", "2'000.00").reconciled).toBe(false);
+  expect(second("Salaire", "2'000.00").reconciled).toBe(false);
+  expect(second("Lohn", "1'000.00").reconciled).toBe(true);
+  // An attachment's numbered list is not a certificate.
+  expect(second("Spesenpauschale", "500.00").reconciled).toBe(true);
+});
