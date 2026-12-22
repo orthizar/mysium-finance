@@ -1,5 +1,6 @@
 import { db, decodeCsv, orm, parseCsv, schema, validateMapping, versionOf, type Check, type CsvMapping, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull } = orm;
+import { keepingUserData } from "./keep-user-data";
 import { accountRegistered, coverageOf, foreignAccount, storeStatement } from "./statements";
 import { type Run } from "./scope";
 import { blobs } from "./store";
@@ -68,11 +69,13 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
     const checks = [...r.checks, cover];
     const summary = { account: r.account, kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
     if (!cover.ok) return review(checks, null, summary, "csv:" + pick.mapping.name);
-    await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
-    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
-    await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: versionOf("csv"), status: "ok", checks, pages: [], summary });
-    await storeStatement(tx, file, r);
+    await keepingUserData(tx, file, async () => {
+      await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
+      await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
+      await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
+      await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: versionOf("csv"), status: "ok", checks, pages: [], summary });
+      await storeStatement(tx, file, r);
+    });
   }));
 }
 
