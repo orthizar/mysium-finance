@@ -142,7 +142,8 @@ export function parseKk(pdf: PdfText): ParsedStatement {
   const charges = txns.filter((t) => !payments.includes(t));
   const s = prepaid ? 1 : -1;
   const checks: Check[] = [
-    check("summary found", 1, summary ? 1 : 0),
+    // Four figures at least: without the new balance it would default to 0.
+    check("summary found", 1, next !== undefined ? 1 : 0),
     // The new balance is rounded to 5 Rappen (Swiss cash rounding): 329.69 prints as 329.70.
     // The sum is rounded before comparing, so no difference is accepted on top.
     { ...total("previous + payments + transactions = new (5 Rp. rounding)", next ?? 0, round5((last ?? 0) + (pay ?? 0) + (tx ?? 0))), tolerance: { rappen: 0, reason: ROUNDING } },
