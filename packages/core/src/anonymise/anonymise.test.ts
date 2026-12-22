@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { detect, parse, registry } from "../parsers";
 import { extractWords, type PdfText, type Word } from "../pdf";
+import { GENERATORS } from "../synth";
 import { SYNTHETIC_IBANS } from "../synthetic";
 import { drawPdf } from "../synthetic-pdf";
 import { RULES } from "./amounts";
@@ -217,6 +218,18 @@ test("every registered parser is supported, over many seeds", () => {
     for (const f of readdirSync(`${dir}fixtures`).filter((f) => f.endsWith(".words.json") && !f.includes(".broken"))) {
       const original = JSON.parse(readFileSync(`${dir}fixtures/${f}`, "utf8")) as PdfText;
       for (let seed = 0; seed < 8; seed++) expect(anonymise(original, p.id, seed).expected.reconciled).toBe(true);
+    }
+  }
+});
+
+test("generated documents of every layout can be anonymised, as words and as extracted PDFs", async () => {
+  for (const [id, generate] of Object.entries(GENERATORS)) {
+    for (const [i, doc] of generate({ seed: 5, months: 3 }).entries()) {
+      for (const pdf of [doc.pdf, await extractWords(drawPdf(doc.pdf))]) {
+        const { expected, fixture } = anonymise(pdf, id, i);
+        expect(expected.reconciled).toBe(true);
+        expect(fixture.pages.length).toBe(doc.pdf.pages.length);
+      }
     }
   }
 });
