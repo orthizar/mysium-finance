@@ -104,7 +104,8 @@ export class Classifier {
   }
 
   predict(t: TxnIn): { category: string; confidence: number } | undefined {
-    if (!this.n) return undefined;
+    // With one category the probability is 1 whatever the booking says: that is no evidence.
+    if (this.docs.size < 2) return undefined;
     const ws = tokens(t);
     const V = this.vocab.size;
     const scores: [string, number][] = [];

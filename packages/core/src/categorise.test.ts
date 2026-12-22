@@ -44,3 +44,9 @@ test("classifier generalises from merchant tokens", () => {
   expect(p.category).toBe("food.restaurants");
   expect(p.confidence).toBeGreaterThan(0.6);
 });
+
+test("a classifier that has seen one category says nothing", () => {
+  const c = new Classifier();
+  for (let i = 0; i < 5; i++) c.train(t({ counterparty: "Apotheke Muster", text: "KAUF" }), "health.pharmacy");
+  expect(c.predict(t({ counterparty: "Muster AG", text: "LOHN", amount: 200000 }))).toBeUndefined();
+});
