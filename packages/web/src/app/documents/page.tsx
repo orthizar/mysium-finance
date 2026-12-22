@@ -39,8 +39,9 @@ export default async function Documents({ searchParams }: { searchParams: Promis
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
                   {f.summary?.count != null ? `${f.summary.count} bookings · ` : ""}
-                  {f.error ?? f.name}
+                  {f.name}
                 </p>
+                {f.error && <p className="truncate text-xs text-muted-foreground">{f.error}</p>}
               </div>
               {isPrivate(f) && <PrivateBadge />}
               <StatusChip f={f} />
