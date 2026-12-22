@@ -18,6 +18,16 @@ export interface Household {
   name: string;
   role: Role;
   members: Member[];
+  /** Model inference: the household's opt-in, and the provider the operator configured (null: none). */
+  inference: { enabled: boolean; provider: Provider | null };
+}
+
+export interface Provider {
+  name: string;
+  /** Host (and port) documents are sent to. */
+  destination: string;
+  model: string;
+  visionModel: string | null;
 }
 
 export interface Account {
@@ -67,10 +77,19 @@ export function parseMember(v: unknown): Member {
   };
 }
 
+function parseInference(v: unknown): Household["inference"] {
+  const o = obj(v, "inference");
+  if (o.provider === null) return { enabled: bool(o, "enabled"), provider: null };
+  const p = obj(o.provider, "provider");
+  const vm = p.visionModel;
+  if (vm !== null && typeof vm !== "string") throw new ContractError("visionModel: expected a string or null");
+  return { enabled: bool(o, "enabled"), provider: { name: str(p, "name"), destination: str(p, "destination"), model: str(p, "model"), visionModel: vm } };
+}
+
 export function parseHousehold(v: unknown): Household {
   const o = obj(v, "household");
   if (!Array.isArray(o.members)) throw new ContractError("members: expected a list");
-  return { id: str(o, "id"), name: str(o, "name"), role: role(o, "role"), members: o.members.map(parseMember) };
+  return { id: str(o, "id"), name: str(o, "name"), role: role(o, "role"), members: o.members.map(parseMember), inference: parseInference(o.inference) };
 }
 
 export function parseAccount(v: unknown): Account {
@@ -147,10 +166,10 @@ export function memberActions(h: Pick<Household, "role" | "members">, m: Member)
   return { canChangeRole: iAmAdmin && !lastAdmin, canRemove: iAmAdmin && !lastAdmin, canLeave: false, note: null };
 }
 
-export type Op = "add" | "role" | "remove" | "leave" | "privacy";
+export type Op = "add" | "role" | "remove" | "leave" | "privacy" | "inference";
 
 /** Stable error codes the backend sends next to `error`. */
-export const CODES = ["unknown_user", "other_household", "already_member", "ambiguous_user", "last_admin", "not_admin", "not_found", "no_change", "invalid"] as const;
+export const CODES = ["unknown_user", "other_household", "already_member", "ambiguous_user", "last_admin", "not_admin", "not_found", "no_change", "invalid", "not_configured"] as const;
 export type ErrorCode = (typeof CODES)[number];
 export const asCode = (v: unknown): ErrorCode | undefined => CODES.find((c) => c === v);
 
@@ -178,6 +197,8 @@ export function errorMessage(op: Op, status: number | null, code?: string): stri
       return op === "privacy" ? "This account is no longer available to you. Reload the page." : "That member is no longer in the household. Reload the page.";
     case "no_change":
       return "Nothing changed: it already had that setting. Reload the page.";
+    case "not_configured":
+      return "No model provider is set up on this server any more. Reload the page.";
     case "invalid":
       return op === "add" ? "Enter the exact username, as it appears when they sign in." : "That request was not accepted. Reload the page and try again.";
   }

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { backend } from "@/lib/api";
 import { ContractError, parseHousehold, type Household } from "@/lib/household";
+import { Inference } from "./inference";
 import { Members } from "./members";
 
 export const metadata = { title: "Household" };
@@ -50,6 +51,7 @@ export default async function HouseholdPage() {
             page.
           </p>
           <Members household={res.household} />
+          {(res.household.inference.provider || res.household.inference.enabled) && <Inference household={res.household} />}
         </>
       )}
     </div>

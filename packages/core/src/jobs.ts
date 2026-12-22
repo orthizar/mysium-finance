@@ -28,6 +28,23 @@ export async function claim(sql: Sql, requires: "cpu" | "llm"): Promise<Job | un
   return job;
 }
 
+/**
+ * Claim one due `llm` job of the kinds this worker can run, for a household that opted in (RFC
+ * 0006). Every other `llm` job stays queued, untouched.
+ */
+export async function claimLlm(sql: Sql, kinds: string[]): Promise<Job | undefined> {
+  await sql`update jobs set status = 'queued', lease_until = null
+            where status = 'running' and lease_until < now()`;
+  const [job] = await sql<Job[]>`
+    update jobs set status = 'running', attempts = attempts + 1,
+      lease_until = now() + ${LEASE}::interval, updated_at = now()
+    where id = (select id from jobs where status = 'queued' and requires = 'llm' and run_after <= now()
+                and kind in ${sql(kinds)} and household_llm_enabled(household_id)
+                order by id for update skip locked limit 1)
+    returning id, kind, payload, attempts, household_id as "householdId"`;
+  return job;
+}
+
 export async function complete(sql: Sql, id: number) {
   await sql`update jobs set status = 'done', lease_until = null, error = null, updated_at = now() where id = ${id}`;
 }

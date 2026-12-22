@@ -58,7 +58,7 @@ integration("household management (migration 010, routes/household.ts, routes/ac
 
     const g = await call(ann, "GET", "/household");
     expect(g.status).toBe(200);
-    expect(g.json).toEqual({ id: A.householdId, name: ann, role: "admin", members: [{ userId: A.userId, username: ann, displayName: null, role: "admin", isMe: true }] });
+    expect(g.json).toEqual({ id: A.householdId, name: ann, role: "admin", members: [{ userId: A.userId, username: ann, displayName: null, role: "admin", isMe: true }], inference: { enabled: false, provider: null } });
 
     // Unknown user: 404, and case matters.
     expect(await call(ann, "POST", "/household/members", { username: ghost })).toMatchObject({ status: 404, json: { code: "unknown_user", error: "no such user" } });

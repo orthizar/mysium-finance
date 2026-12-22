@@ -14,3 +14,4 @@ export * from "./categories";
 export * from "./categorise";
 export * from "./insights";
 export * from "./storage";
+export * from "./inference";

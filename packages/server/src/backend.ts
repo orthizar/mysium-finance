@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { openDatabase } from "./database";
 import { authMiddleware, requiredIssuer, type Env } from "./identity";
+import { providerInfo } from "./llm";
 import { accountRoutes } from "./routes/accounts";
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes, MAX_UPLOAD } from "./routes/files";
@@ -16,6 +17,7 @@ import { blobs } from "./store";
  */
 const ISSUER = requiredIssuer(process.env.OIDC_ISSUER); // before anything touches the database
 blobs(); // a misconfigured store stops the start, not the first upload
+const llm = providerInfo(); // so does a half-set inference configuration
 const sql = await openDatabase();
 const INTERNAL = (await Bun.file(process.env.FINANCE_INTERNAL_TOKEN_FILE ?? "/run/secrets/internal_token").text()).trim();
 
@@ -34,7 +36,7 @@ app.route("/v1", tokenRoutes());
 app.route("/v1", fileRoutes());
 app.route("/v1", money());
 app.route("/v1", csvRoutes());
-app.route("/v1", householdRoutes());
+app.route("/v1", householdRoutes(llm));
 app.route("/v1", accountRoutes());
 
 export default { port: Number(process.env.PORT ?? 8080), fetch: app.fetch, maxRequestBodySize: MAX_UPLOAD };

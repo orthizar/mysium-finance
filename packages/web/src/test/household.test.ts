@@ -19,6 +19,7 @@ import {
 } from "../lib/household";
 
 const member = (o: Record<string, unknown> = {}) => ({ userId: "u1", username: "anna", displayName: null, role: "admin", isMe: true, ...o });
+const off = { enabled: false, provider: null };
 const account = (o: Record<string, unknown> = {}) => ({
   id: "a1",
   number: "CH9300762011623852957",
@@ -33,10 +34,18 @@ const account = (o: Record<string, unknown> = {}) => ({
 
 describe("response validation", () => {
   test("accepts the contract", () => {
-    const h = parseHousehold({ id: "h", name: "Muster", role: "admin", members: [member(), member({ userId: "u2", username: "bob", displayName: "Bob", role: "member", isMe: false })] });
+    const h = parseHousehold({ id: "h", name: "Muster", role: "admin", members: [member(), member({ userId: "u2", username: "bob", displayName: "Bob", role: "member", isMe: false })], inference: off });
     expect(h.members).toHaveLength(2);
     expect(h.members[1]!.displayName).toBe("Bob");
     expect(parseAccounts({ accounts: [account()] })[0]!.transactionCount).toBe(3);
+  });
+  test("the inference opt-in and provider", () => {
+    const base = { id: "h", name: "n", role: "admin", members: [member()] };
+    const provider = { name: "ollama", destination: "ollama:11434", model: "m", visionModel: null };
+    expect(parseHousehold({ ...base, inference: { enabled: true, provider } }).inference).toEqual({ enabled: true, provider });
+    for (const inference of [undefined, {}, { enabled: "yes", provider: null }, { enabled: true }, { enabled: true, provider: { name: "ollama" } }]) {
+      expect(() => parseHousehold({ ...base, inference })).toThrow(ContractError);
+    }
   });
   test("rejects wrong shapes and values", () => {
     for (const bad of [null, [], "x", {}, { id: "h", name: "n", role: "owner", members: [] }, { id: "h", name: "n", role: "admin", members: [member({ role: "root" })] }, { id: "h", name: "n", role: "admin", members: [member({ isMe: "yes" })] }, { id: 1, name: "n", role: "admin", members: [] }]) {
@@ -70,7 +79,7 @@ describe("masking", () => {
 });
 
 describe("which actions are allowed", () => {
-  const h = (members: ReturnType<typeof member>[], role: "admin" | "member"): Household => ({ id: "h", name: "n", role, members: members.map((m) => ({ ...m, role: m.role as "admin" | "member" })) });
+  const h = (members: ReturnType<typeof member>[], role: "admin" | "member"): Household => ({ id: "h", name: "n", role, inference: off, members: members.map((m) => ({ ...m, role: m.role as "admin" | "member" })) });
   test("privacy toggle follows the flags", () => {
     expect(privacyAction({ private: false, canMakePrivate: true, canMakeShared: false })).toBe("make-private");
     expect(privacyAction({ private: true, canMakePrivate: false, canMakeShared: true })).toBe("make-shared");

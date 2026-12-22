@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "3fb926a9-f69f-4490-97a8-7fd6bfbea1e4",
+  "id": "ca13f473-12f0-46f9-8cf8-c560e4bad08d",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -2515,6 +2515,19 @@
       "notNull": false,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "households",
+      "name": "llm_enabled",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
       "generated": null,
       "identity": null,
       "entityType": "columns"

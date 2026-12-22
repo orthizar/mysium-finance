@@ -135,6 +135,27 @@ lease. An expired lease returns the job to the queue, and failures retry with ba
 job has a `requires` column (`cpu` or `llm`), so inference jobs can wait while the inference
 endpoint (for example, a laptop) is offline, without blocking anything else.
 
+## Model inference
+
+Optional and off by default (RFC 0006). `packages/core/src/inference` holds one contract
+(`complete`, `vision`, `available`) and three adapters over `fetch`: `openai` (and compatible servers), `anthropic` and `ollama`.
+No feature calls a model yet; receipts (#23) and the fallback for unknown layouts (#24) will.
+
+**Two switches, both required** before a document leaves the server:
+
+1. The operator sets `FINANCE_LLM_PROVIDER` and its settings (`.env.example`). A half-set configuration stops the start.
+2. An admin of the household switches it on under Settings, Household (`households.llm_enabled`, migration 020, written only by
+   `set_household_llm`). It covers all of that household's documents, private accounts included. It is one switch per household,
+   not per address: if the operator later names another provider, a household that had opted in stays opted in.
+
+The worker runs `llm` jobs in a second loop (`packages/server/src/llm.ts`). It claims a job only while `available()` answers
+(cached 30 s) and the household has opted in, so otherwise jobs wait without spending attempts. A job receives an `Inference`
+that asks for the opt-in again before every call. `Unavailable` (network, timeout, 429, 5xx, 401/403/404) costs no attempt and
+closes the gate; `BadAnswer` (refusal, truncation, invalid JSON, schema mismatch, a rejected request) spends one. The host
+checks every answer against the schema. Redirects are refused, no tools are offered to the model, and keys, prompts, answers and
+provider error bodies are not logged. An answer is a suggestion for review: there is no path from it to a booking. A feature
+records the model and a prompt version with what it derives.
+
 ## Money
 
 All amounts are integer Rappen (`bigint`). Floats never touch money.
@@ -420,7 +441,7 @@ returns one live token's id, user and household. The tables themselves are unrea
 ### Household management (RFC 0001, stage 4)
 
 `finance_app` cannot read other users or write memberships, so the management endpoints (`routes/household.ts`) call five `security definer`
-functions of migration 010: `list_household_members`, `add_household_member`, `remove_household_member`, `set_household_member_role` and
+functions of migration 010 (migration 020 adds `set_household_llm` for the inference opt-in, and `household_llm_enabled`, which answers the worker one flag for one household id): `list_household_members`, `add_household_member`, `remove_household_member`, `set_household_member_role` and
 `files_private_to_only`. Like the stage 3 functions they are owned by `finance_owner`, pin `search_path`, qualify every name, and are executable by
 `finance_app` only. None takes a household: it is `app_household()`, and the caller is `app_user()`; a context whose user is not a member of its
 household is refused. The admin check, the last-admin rule and the empty-household rule live inside the functions (a mutation test removes the

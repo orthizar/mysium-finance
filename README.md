@@ -85,7 +85,7 @@ starts.
 ## Privacy
 
 Your statements never leave your server. The app makes no outbound calls, except to your
-identity provider and, once configured, an inference endpoint of your choice. Never attach
+identity provider and, once you configure it and a household opts in, an inference endpoint of your choice. Never attach
 real statements to issues: describe the layout, or anonymise the output of `dump.ts`.
 
 ## Community

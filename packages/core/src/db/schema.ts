@@ -58,6 +58,8 @@ export const households = pgTable(
     createdAt: createdAt(),
     /** Transitional: the `owner` string this household's rows carried; dropped together with `owner`. */
     legacyOwner: text("legacy_owner"),
+    /** 020: the household's opt-in to model inference (RFC 0006); written by set_household_llm only. */
+    llmEnabled: boolean("llm_enabled").notNull().default(false),
   },
   (t) => [unique("households_legacy_owner_key").on(t.legacyOwner)],
 );

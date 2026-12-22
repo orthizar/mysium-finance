@@ -10,6 +10,7 @@ const CODES = {
   other_household: [409, "user belongs to another household"],
   last_admin: [409, "a household needs at least one admin"],
   no_change: [409, "no change"],
+  not_configured: [409, "no inference provider is configured"],
   ambiguous_user: [409, "more than one user has that username"],
 } as const;
 export type ErrorCode = keyof typeof CODES;

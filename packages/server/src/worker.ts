@@ -1,11 +1,13 @@
-import { jobs } from "@finance/core";
+import { Gate, inferenceFromEnv, jobs } from "@finance/core";
 import { categoriseHousehold, enqueueCategorise, householdOfJob, type CategorisePayload } from "./categorise-job";
 import { openDatabase } from "./database";
+import { runLlmJob, type LlmHandler } from "./llm";
 import { parseFile } from "./parse-job";
 import { workerRun, type Run } from "./scope";
 import { blobs } from "./store";
 
 blobs(); // a misconfigured store stops the start, not the first job
+const inference = inferenceFromEnv(); // null unless configured; a half-set configuration stops the start
 const sql = await openDatabase();
 
 /**
@@ -28,9 +30,26 @@ const handlers: Record<string, (run: Run, job: jobs.Job<any>) => Promise<void>> 
   },
 };
 
+/** Jobs that need a model (`jobs.requires = 'llm'`). None yet: #23 and #24. */
+const llmHandlers: Record<string, LlmHandler> = {};
+
 let stopping = false;
 process.on("SIGTERM", () => (stopping = true));
-console.log("[worker] started");
+console.log(`[worker] started${inference ? `, inference: ${inference.id}` : ""}`);
+
+/** Its own loop, so a slow or absent provider never holds up parsing. */
+async function llmLoop() {
+  if (!inference) return;
+  const gate = new Gate((signal) => inference.available(signal));
+  while (!stopping) {
+    const ran = await runLlmJob(sql, inference, gate, llmHandlers).catch((e) => {
+      console.error(`[worker] llm queue: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    });
+    if (!ran) await Bun.sleep(2000);
+  }
+}
+const llm = llmLoop();
 
 while (!stopping) {
   const job = await jobs.claim(sql, "cpu");
@@ -52,4 +71,5 @@ while (!stopping) {
     await jobs.fail(sql, job.id, msg);
   }
 }
+await llm;
 await sql.end();
