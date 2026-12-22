@@ -50,3 +50,11 @@ test("a classifier that has seen one category says nothing", () => {
   for (let i = 0; i < 5; i++) c.train(t({ counterparty: "Apotheke Muster", text: "KAUF" }), "health.pharmacy");
   expect(c.predict(t({ counterparty: "Muster AG", text: "LOHN", amount: 200000 }))).toBeUndefined();
 });
+
+test("money in is a refund by the classifier only from a merchant booked in that category", () => {
+  const c = new Classifier();
+  for (let i = 0; i < 5; i++) c.train(t({ counterparty: "Apotheke Muster", text: "KAUF" }), "health.pharmacy");
+  c.train(t({ counterparty: "Pizzeria Roma", text: "KAUF" }), "food.restaurants");
+  expect(c.predict(t({ counterparty: "Beispiel AG", text: "LOHN", amount: 500000 }))).toBeUndefined();
+  expect(c.predict(t({ counterparty: "Pizzeria Roma", text: "GUTSCHRIFT", amount: 1500 }))?.category).toBe("food.restaurants");
+});
