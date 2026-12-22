@@ -2,6 +2,7 @@ import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, re
 const { and, eq, isNull } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
+import { detectAll, docTypeFor, route, type Route } from "./route";
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
 import { visibleTo, type Run } from "./scope";
 import { blobs } from "./store";
@@ -13,6 +14,25 @@ export const OCR_NOT_BOOKED = "read by OCR; bookings from scans are not created 
 
 async function readAndExtract(file: { sha256: string; mime: string }): Promise<Extracted> {
   return extractDocument(await blobs().get(file), file.mime);
+}
+
+/** More pages than this are not handed to a parser (RFC 0004). */
+export const MAX_PDF_PAGES = 200;
+
+/** Where a document stands (files.state). */
+export type FileState = "parsed" | "review" | "unrecognised" | "held";
+
+const setState = (tx: ReturnType<typeof db>, f: { id: string; householdId: string }, state: FileState, more: { docType?: string | null; detection?: unknown } = {}) =>
+  tx.update(files).set({ state, ...more }).where(and(eq(files.id, f.id), eq(files.householdId, f.householdId)));
+
+/** A PDF that needs a password is kept and flagged for review; any other extraction failure stays a failed job. */
+async function readOrFlag(file: { sha256: string; mime: string }, extract: typeof readAndExtract): Promise<Extracted> {
+  try {
+    return await extract(file);
+  } catch (e) {
+    if ((e as Error).name !== "PasswordException") throw e;
+    return { pdf: { pages: [], words: [] }, ocr: false, note: "encrypted PDF: upload a copy without a password" };
+  }
 }
 
 /** Whose rows a parse of this file may compare with: the person the file is private to, else its uploader (nobody for a legacy shared file). */
@@ -31,7 +51,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   // 1. A short transaction: the file row (and its kind, when it is classified again). No connection is held afterwards.
   const file = await run(async (sql) => {
   const [file] = await db(sql)
-    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
+    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime, hint: files.hint })
     .from(files)
     .where(eq(files.id, fileId));
   if (!file) return undefined;
@@ -45,18 +65,30 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   });
   if (!file) return;
   if (file.kind === "camt053") return parseCamtFile(run, file);
-  if (file.kind === "csv") return parseCsvFile(run, file);
+  if (file.kind === "csv") {
+    await parseCsvFile(run, file);
+    return csvState(run, file);
+  }
+  if (file.kind === "xml") return holdFile(run, file, "XML, but not camt.053: no parser for it yet");
   // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed.
   // extractDocument turns OCR failures (crash, timeout, limits) into a note, which ends as a
   // 'review' parse. A file that cannot be read, or text extraction that throws, is NOT swallowed:
   // the job fails and is retried, and the file's existing statements and bookings are kept.
   // 2. Outside any transaction: reading the stored file, OCR and parsing can take minutes.
-  const ex: Extracted = await extract(file);
+  const ex: Extracted = await readOrFlag(file, extract);
   const { pdf, ocr } = ex;
   let note = ex.note;
+  const tooLong = pdf.pages.length > MAX_PDF_PAGES;
+  if (tooLong) note ??= `${pdf.pages.length} pages; documents over ${MAX_PDF_PAGES} pages are not parsed`;
+  const readable = pdf.words.length > 0 && !tooLong;
+  // Every parser is asked. Without a clear answer the kind from the file name stands, as before:
+  // the document's own totals gate whatever parser reads it.
+  const routed: Route = readable ? route(detectAll({ name: file.name, mime: file.mime, pdf }), file.hint) : { candidates: [] };
+  const kind = routed.kind ?? file.kind;
+  if (routed.ambiguous) note = `more than one parser claims this document: ${routed.ambiguous.join(", ")}`;
   let r: ReturnType<typeof parseDoc>;
   try {
-    r = pdf.words.length ? parse(file.kind, pdf) : undefined;
+    r = readable && !routed.ambiguous ? parse(kind, pdf) : undefined;
   } catch (e) {
     // Misread OCR text can break a parser in ways clean text never does. That is a review parse
     // with a note, not a failed job that retries the same scan. A text PDF still fails loudly.
@@ -76,8 +108,12 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
     await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
     await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
-    const base = { fileId, householdId: file.householdId, parser: parserId(file.kind), parserVersion: versionOf(parserId(file.kind)) };
+    const base = { fileId, householdId: file.householdId, parser: parserId(kind), parserVersion: versionOf(parserId(kind)) };
+    await tx.update(files).set({ kind }).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
+    const mark = (state: FileState) => setState(tx, file, state, { docType: routed.ambiguous ? null : docTypeFor(kind), detection: routed.candidates });
     if (!r) {
+      // A note, two claimants or a parser with nothing to read: a person must look. No parser at all: unrecognised.
+      await mark(note || docTypeFor(kind) ? "review" : "unrecognised");
       await tx.insert(parses).values({ ...base, status: "review", pages: pdf.pages, error: note ?? (ocr ? "read by OCR; no parser for this document type yet" : "no parser for this document type yet") });
       return;
     }
@@ -87,11 +123,13 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       // and a single misread character in a booking text changes its dedupe key, so the same
       // money would be booked twice; a misread amount can also cancel out in the totals. The
       // parse is kept, in review, so the user sees what was read and can upload the original.
+      await mark("review");
       await tx.insert(parses).values({ ...base, status: "review", checks: r.checks, pages: pdf.pages, summary: { kind: r.kind, ocr: true, count: 0 }, error: OCR_NOT_BOOKED });
       return;
     }
     const status = r.reconciled ? "ok" : "review";
     if (r.kind === "evidence") {
+      await mark(r.reconciled ? "parsed" : "review");
       // Its cash movement is already a statement booking: store the detail, never a booking.
       await tx.insert(parses).values({
         ...base,
@@ -152,6 +190,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
         ? await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId, viewerOf(file))
         : undefined;
     const checks = cover ? [...r.checks, cover] : r.checks;
+    await mark(r.reconciled && (cover?.ok ?? true) ? "parsed" : "review");
     await tx.insert(parses).values({
       ...base,
       status: cover && !cover.ok ? "review" : status,
@@ -169,6 +208,26 @@ interface FileRow {
   privateTo: string | null;
   uploadedBy: string | null;
   sha256: string;
+}
+
+/** The CSV job writes the parse; a review without a statement means no mapping claims the file yet. */
+async function csvState(run: Run, file: FileRow) {
+  await run(async (sql) => {
+    const [p] = await db(sql)
+      .select({ status: parses.status, summary: parses.summary })
+      .from(parses)
+      .where(and(eq(parses.fileId, file.id), eq(parses.householdId, file.householdId), eq(parses.current, true)));
+    if (p) await setState(db(sql), file, p.status === "ok" ? "parsed" : (p.summary as { account?: string }).account ? "review" : "held");
+  });
+}
+
+/** A stored document that waits for a parser: listed in the review inbox with the reason, never dropped. */
+async function holdFile(run: Run, file: FileRow, reason: string) {
+  await run((sql) => db(sql).transaction(async (tx) => {
+    await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, file.id), eq(parses.householdId, file.householdId)));
+    await tx.insert(parses).values({ fileId: file.id, householdId: file.householdId, parser: "xml", parserVersion: versionOf("xml"), status: "review", checks: [], pages: [], summary: {}, error: reason });
+    await setState(tx, file, "held");
+  }));
 }
 
 /** camt.053: one file may hold several statements, each gated by its own balances. */
@@ -200,6 +259,7 @@ async function parseCamtFile(run: Run, file: FileRow) {
     const checks = labelChecks(stmts, perStmt);
     const ok = !error && stmts.length > 0 && stmts.every((s) => s.reconciled) && checks.every((c) => c.ok);
     const first = stmts[0];
+    await setState(tx, file, ok ? "parsed" : "review");
     await tx.insert(parses).values({
       fileId,
       householdId: file.householdId,

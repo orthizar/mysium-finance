@@ -463,3 +463,32 @@ integration("parse job", (db) => {
     expect(failing).toMatch(/^CSV skipped: no registered CSV mapping matches this file and reconciles \(failed: /);
   });
 });
+
+integration("parse job: detection routing and the file's state", (db) => {
+  const stateOf = async (sql: any, id: string) => ({ ...(await one(sql`select kind, state, doc_type from files where id = ${id}`)) });
+
+  test("a document no parser claims is kept, unrecognised, with a parse row for the inbox", async () => {
+    const { sql } = db();
+    const id = await addFile(sql, "r-unknown", "letter.pdf", "unknown", "application/pdf", "unknown bytes");
+    await parseFile(sql, id, extract);
+    expect(await stateOf(sql, id)).toEqual({ kind: "unknown", state: "unrecognised", doc_type: null });
+    expect((await currentParse(sql, id)).status).toBe("review");
+  });
+
+  test("the file name still decides when no parser is confident", async () => {
+    const { sql } = db();
+    const id = await addFile(sql, "r-name", "REP_1.pdf", "rep", "application/pdf", "rep bytes");
+    await parseFile(sql, id, extract, parseWith(statement()));
+    expect(await stateOf(sql, id)).toEqual({ kind: "rep", state: "parsed", doc_type: "postfinance.rep" });
+  });
+
+  test("an encrypted PDF is flagged for review, not retried", async () => {
+    const { sql } = db();
+    const id = await addFile(sql, "r-locked", "locked.pdf", "unknown", "application/pdf", "locked bytes");
+    await parseFile(sql, id, async () => {
+      throw Object.assign(new Error("No password given"), { name: "PasswordException" });
+    });
+    expect((await stateOf(sql, id)).state).toBe("review");
+    expect((await currentParse(sql, id)).error).toContain("encrypted");
+  });
+});

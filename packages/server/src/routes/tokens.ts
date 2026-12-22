@@ -1,6 +1,8 @@
 import { db, orm, schema, withCtx, type Sql } from "@finance/core";
-import { Hono } from "hono";
-import { ingest, type Ingested } from "../ingest";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { ingest, type Ingested, type IngestInput } from "../ingest";
+import { asHint } from "../route";
 import type { Env } from "../identity";
 import { dbOf, type Ctx } from "../scope";
 
@@ -29,7 +31,6 @@ export class RateLimiter {
 }
 
 export const MAX_INGEST = 50 * 1024 * 1024;
-const ACCEPT = /\.(pdf|zip|csv|jpe?g|png|heic|webp)$/i;
 
 export interface Found {
   tokenId: string;
@@ -41,7 +42,7 @@ export interface TokenDeps {
   /** The token's id, user and household, for a live (not revoked) token with this hash whose user still belongs to its household. */
   find(hash: string): Promise<Found | undefined>;
   touch(tok: Found): Promise<void>;
-  ingest(who: Ctx, name: string, bytes: Uint8Array): Promise<Ingested[]>;
+  ingest(who: Ctx, input: IngestInput): Promise<Ingested[]>;
 }
 
 const { and, desc, eq, isNull, sql: q } = orm;
@@ -62,7 +63,7 @@ export function sqlDeps(pool: Sql): TokenDeps {
     async touch(tok) {
       await withCtx(pool, { householdId: tok.householdId, userId: tok.userId }, (tx) => db(tx).update(ingestTokens).set({ lastUsedAt: q`now()` }).where(eq(ingestTokens.id, tok.tokenId)));
     },
-    ingest: (who, name, bytes) => withCtx(pool, who, (tx) => ingest(tx, who, name, bytes)),
+    ingest: (who, input) => withCtx(pool, who, (tx) => ingest(tx, who, input)),
   };
 }
 
@@ -84,24 +85,22 @@ const fail = (error: string, message: string) => ({ error, message: `Mysium Fina
  */
 export function ingestRoute(deps: TokenDeps, limiter = new RateLimiter(60, 10 * 60_000)) {
   const app = new Hono();
-  app.post("/api/ingest", async (c) => {
+  // A body without a content-length is cut off while it is read, not after.
+  const tooLarge = (c: Context) => c.json(fail("too large", "upload larger than 50 MB"), 413);
+  app.post("/api/ingest", bodyLimit({ maxSize: MAX_INGEST + 1024 * 1024, onError: tooLarge }), async (c) => {
     const m = /^Bearer\s+(\S+)$/.exec(c.req.header("authorization") ?? "");
     const tok = m ? await deps.find(hashToken(m[1]!)) : undefined;
     if (!tok) return c.json(fail("unauthorized", "token missing or revoked"), 401);
     if (!limiter.allow(tok.tokenId)) return c.json(fail("rate limited", "too many uploads, try again later"), 429);
-    if (Number(c.req.header("content-length") ?? 0) > MAX_INGEST + 1024 * 1024)
-      return c.json(fail("too large", "upload larger than 50 MB"), 413);
     const body = await c.req.parseBody({ all: true });
     const files = ([] as unknown[]).concat(body.file ?? []).filter((f): f is File => f instanceof File);
     if (!files.length) return c.json(fail("no file", "nothing to upload"), 400);
-    if (files.reduce((a, f) => a + f.size, 0) > MAX_INGEST) return c.json(fail("too large", "upload larger than 50 MB"), 413);
+    if (files.reduce((a, f) => a + f.size, 0) > MAX_INGEST) return tooLarge(c);
+    const hint = asHint(body.hint);
     const results: Ingested[] = [];
     for (const f of files) {
-      if (!ACCEPT.test(f.name)) {
-        results.push({ name: f.name, skipped: "not a PDF, image or ZIP" });
-        continue;
-      }
-      results.push(...(await deps.ingest({ householdId: tok.householdId, userId: tok.userId }, f.name, new Uint8Array(await f.arrayBuffer()))));
+      const input: IngestInput = { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), source: "share", hint };
+      results.push(...(await deps.ingest({ householdId: tok.householdId, userId: tok.userId }, input)));
     }
     await deps.touch(tok);
     return c.json(summarise(results));
