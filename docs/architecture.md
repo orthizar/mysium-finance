@@ -15,7 +15,10 @@
    (one glyph per line, reversed order, glyphs drawn twice for bold), so every parser works from
    positions. `files.state` says where a document stands: `parsed`, `review`, `unrecognised`
    (no parser claims it) or `held` (XML or CSV waiting for a parser or mapping). Everything but
-   `parsed` is listed under *Needs review*.
+   `parsed` or `archived` is listed under *Needs review*. A document nothing was booked from can
+   there be given a type ("this is a …": that parser is forced, stored in `files.detection` as the
+   user's choice, gated by the same checks) or be kept as a document (`archived`: never parsed
+   again unless a type is picked).
 3. **Checks**: every statement must reconcile with its own printed totals. A failing document
    is marked *Needs review* and creates no bookings.
 4. **`categorise` job**: labels every booking a person has not labelled, in layers (below).

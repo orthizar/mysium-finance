@@ -1,5 +1,6 @@
 import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull } = orm;
+import { chosen, stillWanted, userParser } from "./choice";
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { detectAll, docTypeFor, route, type Route } from "./route";
@@ -51,10 +52,11 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   // 1. A short transaction: the file row (and its kind, when it is classified again). No connection is held afterwards.
   const file = await run(async (sql) => {
   const [file] = await db(sql)
-    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime, hint: files.hint })
+    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime, hint: files.hint, state: files.state, detection: files.detection })
     .from(files)
     .where(eq(files.id, fileId));
-  if (!file) return undefined;
+  // Kept as a document by the user: never parsed again unless they pick a parser.
+  if (!file || file.state === "archived") return undefined;
   // Files stored before a kind was known (or before its parser existed) are classified again.
   const kind = reclassify(file.kind, file.name);
   if (kind !== file.kind) {
@@ -80,7 +82,12 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   const readable = pdf.words.length > 0 && !tooLong;
   // Every parser is asked. Without a clear answer the kind from the file name stands, as before:
   // the document's own totals gate whatever parser reads it.
-  const routed: Route = readable ? route(detectAll({ name: file.name, mime: file.mime, pdf }), file.hint) : { candidates: [] };
+  const detected = readable ? detectAll({ name: file.name, mime: file.mime, pdf }) : [];
+  // A parser the user picked wins over detection, also after a parser upgrade. Its checks still gate it.
+  const forced = userParser(file.detection);
+  const routed: Route = forced
+    ? { kind: forced.kind, candidates: [chosen(forced.id), ...detected.filter((d) => d.parser !== forced.id)] }
+    : readable ? route(detected, file.hint) : { candidates: [] };
   const kind = routed.kind ?? file.kind;
   if (routed.ambiguous) note = `more than one parser claims this document: ${routed.ambiguous.join(", ")}`;
   let r: ReturnType<typeof parseDoc>;
@@ -89,14 +96,16 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   } catch (e) {
     // Misread OCR text can break a parser in ways clean text never does. That is a review parse
     // with a note, not a failed job that retries the same scan. A text PDF still fails loudly.
-    if (!ocr) throw e;
+    // A parser the user picked for the wrong document is expected to fail: that is a review, too.
+    if (!ocr && !forced) throw e;
     r = undefined;
-    note = `read by OCR; the parser could not make sense of it: ${(e as Error).message}`.slice(0, 300);
+    note = `${ocr ? "read by OCR; " : ""}the parser could not make sense of it: ${(e as Error).message}`.slice(0, 300);
   }
 
   // 3. A second short transaction writes everything; the reconcile, overlap and foreign-account decisions are made inside it.
   await run((sql) => db(sql).transaction(async (tx) => {
     const hid = file.householdId;
+    if (!(await stillWanted(tx, file))) return;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
     // Nothing parsed, nothing to replace the rows with: what the file booked before stays.
     if (r) {
@@ -138,6 +147,8 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
         pages: pdf.pages,
         summary: { kind: "evidence", doc: r.doc, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0 },
       });
+      // A picked parser that does not reconcile may be the wrong one: nothing it read is stored.
+      if (forced && !r.reconciled) return;
       for (const t of r.trades) {
         await tx
           .insert(trades)
@@ -208,11 +219,13 @@ interface FileRow {
   privateTo: string | null;
   uploadedBy: string | null;
   sha256: string;
+  detection: unknown;
 }
 
 /** A stored document that waits for a parser: listed in the review inbox with the reason, never dropped. */
 async function holdFile(run: Run, file: FileRow, reason: string) {
   await run((sql) => db(sql).transaction(async (tx) => {
+    if (!(await stillWanted(tx, file))) return;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, file.id), eq(parses.householdId, file.householdId)));
     await tx.insert(parses).values({ fileId: file.id, householdId: file.householdId, parser: "xml", parserVersion: versionOf("xml"), status: "review", checks: [], pages: [], summary: {}, error: reason });
     await setState(tx, file, "held");
@@ -233,6 +246,7 @@ async function parseCamtFile(run: Run, file: FileRow) {
   }
   await run((sql) => db(sql).transaction(async (tx) => {
     const hid = file.householdId;
+    if (!(await stillWanted(tx, file))) return;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
     if (!error) {
       const kept = await foreignAccountIds(tx, file);

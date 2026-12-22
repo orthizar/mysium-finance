@@ -1,5 +1,6 @@
-import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, versionOf } from "@finance/core";
-import { Hono } from "hono";
+import { BlobNotFoundError, bigintsToStrings, jobs, orm, registry, schema, versionOf } from "@finance/core";
+import { Hono, type Context } from "hono";
+import { chosen } from "../choice";
 import { ingest } from "../ingest";
 import { rawHeaders } from "../raw";
 import { asHint } from "../route";
@@ -11,11 +12,35 @@ export { MAX_UPLOAD };
 
 import type { Env } from "../identity";
 const { and, asc, desc, eq, ilike, notInArray, or, sql: q } = orm;
-const { accounts, categories, files, jobs: jobsTable, parses, reimbursements, transactions } = schema;
+const { accounts, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, transactions } = schema;
 
 /** Postgres `date` columns are read as strings; the API has always sent them as ISO timestamps (midnight UTC). */
 const asDate = (d: string | null) => (d === null ? null : new Date(d));
 const month = (col: typeof transactions.bookingDate) => q<string>`to_char(date_trunc('month', ${col}), 'YYYY-MM')`;
+
+/** Parsers read PDFs, and photos through OCR; XML and CSV have routes of their own. */
+const readable = (mime: string) => mime === "application/pdf" || mime.startsWith("image/");
+
+/** Whether anything was stored from the file. The review inbox actions never touch such a file. */
+async function hasRecords(c: Context<Env>, fileId: string) {
+  for (const t of [statements, transactions, trades, fees, holdings]) {
+    const [row] = await dbOf(c).select({ id: t.id }).from(t).where(and(eq(t.fileId, fileId), visible(t, ctxOf(c)))).limit(1);
+    if (row) return true;
+  }
+  return false;
+}
+
+/** The file of a review inbox action, its row locked against a parse job writing at the same time; or the refusal. */
+async function actionable(c: Context<Env>) {
+  const [file] = await dbOf(c)
+    .select({ id: files.id, mime: files.mime, state: files.state })
+    .from(files)
+    .where(and(eq(files.id, c.req.param("id")!), visible(files, ctxOf(c))))
+    .for("update");
+  if (!file) return { refused: c.json({ error: "not found" }, 404) };
+  if (file.state === "parsed" || (await hasRecords(c, file.id))) return { refused: c.json({ error: "the document is already booked", code: "already_parsed" }, 409) };
+  return { file };
+}
 
 /** Files (upload, list, detail, raw, reparse), the transaction list and the monthly summary. Mounted under /v1, household and user already set. */
 export function fileRoutes() {
@@ -85,7 +110,12 @@ export function fileRoutes() {
       .where(and(eq(transactions.fileId, file.id), visible(transactions, ctx)))
       .orderBy(asc(transactions.bookingDate), asc(transactions.id));
     const transactionsOut = txns.map((t) => ({ ...t, booking_date: asDate(t.booking_date), value_date: asDate(t.value_date) }));
-    return c.json({ file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), parserVersion: versionOf(p?.parser) });
+    const open = file.state !== "parsed" && !(await hasRecords(c, file.id));
+    const actions = {
+      classify: open && readable(file.mime) ? registry.map((r) => ({ id: r.id, kind: r.kind })) : [],
+      archive: open && file.state !== "archived",
+    };
+    return c.json({ file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), parserVersion: versionOf(p?.parser), actions });
   });
 
   app.get("/files/:id/raw", async (c) => {
@@ -114,6 +144,30 @@ export function fileRoutes() {
     if (!file) return c.json({ error: "not found" }, 404);
     await jobs.enqueue(txOf(c), "parse", { fileId: file.id }, "cpu", c.get("householdId"));
     return c.json({ queued: true });
+  });
+
+  /** "This is a …": parse again with this parser. The choice is kept, so a later reparse uses it too. */
+  app.post("/files/:id/classify", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { parser?: unknown } | null;
+    const parser = registry.find((r) => r.id === body?.parser);
+    if (!parser) return c.json({ error: "unknown parser", code: "unknown_parser" }, 400);
+    const { file, refused } = await actionable(c);
+    if (refused) return refused;
+    if (!readable(file.mime)) return c.json({ error: "no parser reads this file type", code: "unsupported_type" }, 400);
+    await dbOf(c)
+      .update(files)
+      .set({ detection: [chosen(parser.id)], state: "queued" })
+      .where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
+    await jobs.enqueue(txOf(c), "parse", { fileId: file.id }, "cpu", c.get("householdId"));
+    return c.json({ queued: true });
+  });
+
+  /** "Keep as document": no bookings, out of the review inbox, and no parse job touches it again. */
+  app.post("/files/:id/archive", async (c) => {
+    const { file, refused } = await actionable(c);
+    if (refused) return refused;
+    await dbOf(c).update(files).set({ state: "archived" }).where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
+    return c.json({ state: "archived" });
   });
 
   app.get("/transactions", async (c) => {

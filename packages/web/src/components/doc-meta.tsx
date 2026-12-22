@@ -4,6 +4,8 @@ export interface FileRow {
   kind: string;
   status: "ok" | "review" | "failed" | null;
   job: string | null;
+  /** files.state; "archived" means kept as a document without bookings. */
+  state?: string;
   summary: { periodStart?: string; periodEnd?: string; count?: number; proof?: boolean } | null;
   error: string | null;
   /** Additive: only its owner can see it. Missing means shared. */
@@ -25,9 +27,11 @@ export const KIND: Record<string, string> = {
   unknown: "Other",
 };
 
-export function StatusChip({ f }: { f: Pick<FileRow, "status" | "job"> }) {
+export function StatusChip({ f }: { f: Pick<FileRow, "status" | "job" | "state"> }) {
   const [label, cls] =
-    f.job === "queued" || f.job === "running"
+    f.state === "archived"
+      ? ["Kept", "bg-muted text-muted-foreground"]
+      : f.job === "queued" || f.job === "running"
       ? ["Parsing", "bg-muted text-muted-foreground"]
       : f.status === "ok"
         ? ["Reconciled", "bg-good/15 text-good"]

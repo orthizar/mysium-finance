@@ -10,7 +10,7 @@ export const metadata = { title: "Documents" };
 export default async function Documents({ searchParams }: { searchParams: Promise<{ show?: string }> }) {
   const { show } = await searchParams;
   const { files } = await backendJson<{ files: FileRow[] }>("/v1/files");
-  const review = files.filter((f) => f.status !== "ok");
+  const review = files.filter((f) => f.status !== "ok" && f.state !== "archived");
   const list = show === "review" ? review : files;
   return (
     <div className="space-y-4">
