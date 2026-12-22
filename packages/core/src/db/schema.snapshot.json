@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "9de0ea8f-5de2-412f-854d-4f666ed324e0",
+  "id": "8ec00e64-045a-4f12-b529-17e1060f8750",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -2310,6 +2310,19 @@
     },
     {
       "schema": "public",
+      "table": "files",
+      "name": "ocr_confirmed",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "goals",
       "name": "id",
       "type": "uuid",
@@ -3552,6 +3565,19 @@
       "notNull": true,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "statements",
+      "name": "via_ocr",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
       "generated": null,
       "identity": null,
       "entityType": "columns"

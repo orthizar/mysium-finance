@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 
 import { addFile, asOwner, hid, integration, routes, loadMappings, matchOnUpload, parseFile } from "./int-support";
 import { OCR_NOT_BOOKED } from "./parse-job";
+import { SCAN_BLOCKED } from "./scan";
 import { blobs } from "./store";
 
 // Characterisation of the parse job against a real database: what it writes, replaces and refuses.
@@ -202,7 +203,7 @@ integration("parse job", (db) => {
     expect(await rowCounts(sql, owner)).toEqual(NOTHING);
   });
 
-  test("an OCR'd statement that reconciles is kept in review and never booked, and it drops the file's earlier bookings", async () => {
+  test("an OCR'd statement nobody confirmed is kept in review and never booked, and it drops the file's earlier bookings", async () => {
     const { sql } = db();
     const owner = "p-ocr";
     const id = await addFile(sql, owner, "scan.pdf", "rep", "application/pdf", "p-ocr");
@@ -211,9 +212,10 @@ integration("parse job", (db) => {
     await parseFile(sql, id, extractOcr, parseWith(statement()));
     expect(await rowCounts(sql, owner)).toMatchObject({ statements: 0, transactions: 0, trades: 0, holdings: 0, fees: 0 });
     const p = await currentParse(sql, id);
-    expect(p).toMatchObject({ status: "review", error: OCR_NOT_BOOKED, parser: "postfinance.rep" });
-    expect(p.summary).toEqual({ kind: "account", ocr: true, count: 0 });
-    expect(p.checks).toEqual([{ name: "opening + entries = closing", ok: true, expected: 0, actual: 0 }]);
+    // It has no check against a printed total, so it cannot be confirmed either (scan.int.test.ts).
+    expect(p).toMatchObject({ status: "review", error: SCAN_BLOCKED, parser: "postfinance.rep" });
+    expect(p.summary).toMatchObject({ kind: "account", ocr: true, count: 0, scan: { bookable: false, booked: false } });
+    expect(p.checks[0]).toEqual({ name: "opening + entries = closing", ok: true, expected: 0, actual: 0 });
     expect(p.pages).toEqual(words.pages);
     expect(await parseCount(sql, id)).toBe(2);
     // A scan of another month, never seen before: no statement and no booking.

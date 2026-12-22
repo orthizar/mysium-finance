@@ -4,6 +4,7 @@ import { KIND, StatusChip, type FileRow } from "@/components/doc-meta";
 import { day } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
 import { PrivateBadge } from "@/components/private-badge";
+import { ReadScans } from "./read-scans";
 
 export const metadata = { title: "Documents" };
 
@@ -28,6 +29,7 @@ export default async function Documents({ searchParams }: { searchParams: Promis
           Needs review {review.length}
         </Link>
       </div>
+      {review.length > 0 && <ReadScans />}
       <ul className="divide-y divide-border rounded-xl border border-border bg-card">
         {list.map((f) => (
           <li key={f.id}>
@@ -38,6 +40,7 @@ export default async function Documents({ searchParams }: { searchParams: Promis
                   {f.summary?.periodEnd ? ` · ${day(f.summary.periodStart ?? f.summary.periodEnd)}–${day(f.summary.periodEnd)}` : ""}
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
+                  {f.summary?.ocr ? "Scan · " : ""}
                   {f.summary?.count != null ? `${f.summary.count} bookings · ` : ""}
                   {f.error ?? f.name}
                 </p>

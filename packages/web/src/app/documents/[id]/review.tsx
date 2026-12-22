@@ -25,7 +25,7 @@ export interface ReviewTxn {
  * highlights its source; tapping a highlight selects the booking. Pages are
  * rendered by pdf.js to canvases; boxes are an SVG in PDF points over each.
  */
-export function Review({ fileId, pages, txns, mime }: { fileId: string; pages: { width: number; height: number }[]; txns: ReviewTxn[]; mime: string }) {
+export function Review({ fileId, pages, txns, mime, full }: { fileId: string; pages: { width: number; height: number }[]; txns: ReviewTxn[]; mime: string; /** Show every line in full: a scan is compared word by word. */ full?: boolean }) {
   const pdf = mime === "application/pdf";
   const [sel, setSel] = useState<string>();
   const canvases = useRef<(HTMLCanvasElement | null)[]>([]);
@@ -62,10 +62,38 @@ export function Review({ fileId, pages, txns, mime }: { fileId: string; pages: {
     else document.getElementById(`box-${id}`)?.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
   };
 
+  const highlights = (i: number) => (
+    <svg viewBox={`0 0 ${pages[i]!.width} ${pages[i]!.height}`} className="absolute inset-0 size-full">
+      {txns.flatMap((t) =>
+        t.boxes
+          .filter((b) => b.page === i + 1)
+          .map((b, k) => (
+            <rect
+              key={`${t.id}-${k}`}
+              id={k === 0 ? `box-${t.id}` : undefined}
+              x={b.x0 - 2}
+              y={b.y0 - 2}
+              width={b.x1 - b.x0 + 4}
+              height={b.y1 - b.y0 + 4}
+              rx={2}
+              onClick={() => select(t.id, "doc")}
+              className={`cursor-pointer ${sel === t.id ? "fill-brand/35 stroke-brand-ink" : Number(t.amount) > 0 ? "fill-good/10 stroke-good/60" : "fill-brand/10 stroke-brand/60"}`}
+              strokeWidth={sel === t.id ? 1.5 : 0.6}
+            />
+          )),
+      )}
+    </svg>
+  );
+
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="space-y-3">
-        {mime.startsWith("image/") && <img src={`/api/files/${fileId}/raw`} alt="Uploaded receipt" className="w-full rounded-lg border border-border" />}
+        {mime.startsWith("image/") && (
+          <div className="relative overflow-hidden rounded-lg border border-border">
+            <img src={`/api/files/${fileId}/raw`} alt="Uploaded document" className="w-full" />
+            {pages[0] && highlights(0)}
+          </div>
+        )}
         {!pdf && !mime.startsWith("image/") && (
           <p className="text-sm text-muted-foreground">
             No preview for this file type.{" "}
@@ -75,29 +103,10 @@ export function Review({ fileId, pages, txns, mime }: { fileId: string; pages: {
           </p>
         )}
         {failed && <p className="text-sm text-critical">The PDF could not be displayed.</p>}
-        {pages.map((pg, i) => (
+        {pdf && pages.map((pg, i) => (
           <div key={i} className="relative overflow-hidden rounded-lg border border-border bg-white" style={{ aspectRatio: `${pg.width} / ${pg.height}` }}>
             <canvas ref={(el) => void (canvases.current[i] = el)} className="absolute inset-0 size-full" aria-label={`Page ${i + 1}`} />
-            <svg viewBox={`0 0 ${pg.width} ${pg.height}`} className="absolute inset-0 size-full">
-              {txns.flatMap((t) =>
-                t.boxes
-                  .filter((b) => b.page === i + 1)
-                  .map((b, k) => (
-                    <rect
-                      key={`${t.id}-${k}`}
-                      id={k === 0 ? `box-${t.id}` : undefined}
-                      x={b.x0 - 2}
-                      y={b.y0 - 2}
-                      width={b.x1 - b.x0 + 4}
-                      height={b.y1 - b.y0 + 4}
-                      rx={2}
-                      onClick={() => select(t.id, "doc")}
-                      className={`cursor-pointer ${sel === t.id ? "fill-brand/35 stroke-brand-ink" : Number(t.amount) > 0 ? "fill-good/10 stroke-good/60" : "fill-brand/10 stroke-brand/60"}`}
-                      strokeWidth={sel === t.id ? 1.5 : 0.6}
-                    />
-                  )),
-              )}
-            </svg>
+            {highlights(i)}
           </div>
         ))}
       </div>
@@ -111,8 +120,8 @@ export function Review({ fileId, pages, txns, mime }: { fileId: string; pages: {
               className="flex w-full items-center gap-3 px-4 py-3 text-left aria-pressed:bg-muted"
             >
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{t.counterparty || t.text}</span>
-                <span className="block truncate text-xs text-muted-foreground">
+                <span className={`block font-medium ${full ? "break-words" : "truncate"}`}>{t.counterparty || t.text}</span>
+                <span className={`block text-xs text-muted-foreground ${full ? "break-words" : "truncate"}`}>
                   {day(t.booking_date)} · {t.text}
                   {t.category_hint ? ` · ${t.category_hint}` : ""}
                 </span>

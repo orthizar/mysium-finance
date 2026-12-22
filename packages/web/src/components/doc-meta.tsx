@@ -4,7 +4,7 @@ export interface FileRow {
   kind: string;
   status: "ok" | "review" | "failed" | null;
   job: string | null;
-  summary: { periodStart?: string; periodEnd?: string; count?: number; proof?: boolean } | null;
+  summary: { periodStart?: string; periodEnd?: string; count?: number; proof?: boolean; ocr?: boolean } | null;
   error: string | null;
   /** Additive: only its owner can see it. Missing means shared. */
   private?: boolean;

@@ -1,6 +1,7 @@
 import { db, decodeCsv, orm, parseCsv, schema, validateMapping, versionOf, type Check, type CsvMapping, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull } = orm;
 import { keepingUserData, lockReparse } from "./keep-user-data";
+import { replaceScans, scansUnder } from "./scan";
 import { accountRegistered, coverageOf, foreignAccount, storeStatement } from "./statements";
 import { type Run } from "./scope";
 import { blobs } from "./store";
@@ -67,15 +68,19 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
     const cover = (await foreignAccount(tx, file, r.account))
       ? accountRegistered()
       : await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId, file.privateTo ?? file.uploadedBy);
-    const checks = [...r.checks, cover];
+    // Scans of the period are replaced by this original, or keep it in review (RFC 0009).
+    const scans = cover.ok ? await scansUnder(tx, hid, r.account, r, fileId, file.privateTo ?? file.uploadedBy) : undefined;
+    const checks = [...r.checks, cover, ...(scans && !scans.check.ok ? [scans.check] : [])];
+    const [last] = await tx.select({ summary: parses.summary }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid), eq(parses.current, true)));
+    const listed = (last?.summary as { unmoved?: unknown[] } | undefined)?.unmoved ?? [];
     const summary = { account: r.account, kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
-    if (!cover.ok) return review(checks, null, summary, "csv:" + pick.mapping.name);
+    if (!cover.ok || !scans!.check.ok) return review(checks, null, { ...summary, ...(scans?.partial.length ? { blockedBy: scans.partial } : {}) }, "csv:" + pick.mapping.name);
     await keepingUserData(tx, file, async () => {
       await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
       await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
       await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
-      await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: versionOf("csv"), status: "ok", checks, pages: [], summary });
-      await storeStatement(tx, file, r);
+      const unmoved = [...listed, ...(await replaceScans(tx, hid, scans!.covered, fileId, () => storeStatement(tx, file, r)))];
+      await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: versionOf("csv"), status: "ok", checks, pages: [], summary: { ...summary, ...(unmoved.length ? { unmoved } : {}) } });
     });
   }));
 }

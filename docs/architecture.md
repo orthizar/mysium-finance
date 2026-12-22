@@ -66,11 +66,21 @@ a PDF that has one.
 - **Same output as the PDF extractor.** The engine returns words with boxes; they are scaled
   to PDF points (300 dpi assumed for photos) into the same `PdfText`, so parsers are untouched.
   Words below Tesseract confidence 30 are dropped, which makes totals fail rather than guess.
-- **Never booked automatically.** A parsed OCR document is stored in *Needs review* with its
-  checks, but creates no accounts, statements, bookings, trades or holdings, even when it
-  reconciles. A scan is often a copy of a PDF statement already imported, and one misread
-  character in a booking text changes its dedupe key, so the money would be counted twice.
-  Documents with no parser (receipts, unknown scans) stay in review with the note "read by OCR".
+- **Booked only after a person confirms** (RFC 0009, `packages/server/src/scan.ts`). Only account
+  statements: card bills, proofs, trades, fees and holdings read by OCR never book. All checks must
+  pass (one against a printed total), with a valid IBAN, a period, both balances, every booking
+  dated inside the period, no stored statement or booking in that period, and chaining balances
+  with an adjacent statement. The user compares the lines with the image and presses *Book from
+  scan* (a new account number is confirmed separately). `files.ocr_confirmed` holds a hash of what
+  was confirmed: a reparse books again only for the same reading.
+- **The text original wins.** A PDF, camt.053 or CSV statement whose period covers a scanned one
+  (`statements.via_ocr`) deletes the scan's bookings and books its own, in one transaction; one
+  that only partly overlaps waits in review until the scan's bookings are removed. A hand-set
+  category or payback link moves when date and amount name exactly one booking, else it is listed.
+  De-duplication of scans never compares booking texts. Before rolling back to a version without
+  this, delete the booked scan files or remove their bookings.
+- **Read scans again** (documents page) reads photos and image-only PDFs waiting in review once
+  more, for files stored before OCR existed. It books nothing.
 - **Optional and local.** The engine is the `tesseract` CLI plus poppler's `pdftoppm`
   (and `heif-convert` for HEIC), run as subprocesses; no document content leaves the machine.
   If they are missing, or `FINANCE_OCR=off`, scans get the review note "OCR engine not
