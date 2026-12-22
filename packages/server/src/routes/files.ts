@@ -1,4 +1,4 @@
-import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, versionOf } from "@finance/core";
+import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, UNCATEGORISED, versionOf } from "@finance/core";
 import { Hono } from "hono";
 import { ingest } from "../ingest";
 import { rawHeaders } from "../raw";
@@ -178,6 +178,8 @@ export function fileRoutes() {
       .from(reimbursements)
       .innerJoin(e, eq(e.id, reimbursements.expenseId))
       .innerJoin(i, eq(i.id, reimbursements.incomeId))
+      // Only what is spending can be netted: a payback of a transfer or a saving lowers neither.
+      .innerJoin(categories, and(eq(categories.id, q`coalesce(${e.categoryId}, ${UNCATEGORISED})`), categoriesOf(ctx.householdId), eq(categories.kind, "expense")))
       .where(and(visible(reimbursements, ctx), visible(e, ctx), visible(i, ctx)))
       .groupBy(q`1`);
     const m = new Map(back.map((b) => [b.month, Number(b.amount)]));

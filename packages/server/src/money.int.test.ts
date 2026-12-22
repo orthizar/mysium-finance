@@ -193,6 +193,25 @@ integration("money in and spending", (db) => {
   });
 });
 
+integration("paybacks in the monthly summary", (db) => {
+  test("a payback of a booking that is not spending does not lower money out", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const owner = "back-a";
+    const book = await ledger(sql, owner);
+    await book("2025-03-10", -10000, "food.groceries");
+    const transfer = await book("2025-03-11", -50000, "transfer.own", "MUSTER ANNA");
+    const payback = await book("2025-03-12", 40000, "other.uncategorised", "MUSTER ANNA");
+    await call(owner, "POST", `/transactions/${transfer}/reimbursements`, { incomeId: payback });
+
+    const app = new Hono<Env>();
+    app.use("*", ownerMiddleware(sql));
+    app.route("/v1", fileRoutes());
+    const summary = (await (await app.request("/v1/summary/monthly", { headers: { "x-owner": owner } })).json()) as { months: unknown[] };
+    expect(summary.months).toEqual([{ month: "2025-03", income: null, spending: "10000", saved: null }]);
+  });
+});
+
 integration("csv mapping routes", (db) => {
   const mapping = (name: string) => ({
     name,
