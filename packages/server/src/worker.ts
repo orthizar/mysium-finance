@@ -1,4 +1,5 @@
 import { jobs } from "@finance/core";
+import { removeIfUnreferenced } from "./blob-gc";
 import { categoriseHousehold, enqueueCategorise, householdOfJob, type CategorisePayload } from "./categorise-job";
 import { openDatabase } from "./database";
 import { parseFile } from "./parse-job";
@@ -21,6 +22,10 @@ const handlers: Record<string, (run: Run, job: jobs.Job<any>) => Promise<void>> 
       const [f] = await tx`select household_id from files where id = ${job.payload.fileId}`;
       if (f) await enqueueCategorise(tx, f.household_id as string);
     });
+  },
+  // The original of a deleted file. Queued with the deletion, so it only runs once that has committed.
+  "blob-delete": async (_run, job) => {
+    if ((await removeIfUnreferenced(sql, job.payload.sha256)) === "busy") throw new Error("an upload of the same bytes is in flight");
   },
   categorise: async (run, job) => {
     const r = await categoriseHousehold(run, householdOfJob({ householdId: job.householdId, payload: job.payload as CategorisePayload }));

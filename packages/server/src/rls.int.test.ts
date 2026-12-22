@@ -92,6 +92,9 @@ function insertInto(q: Scoped, t: string, h: string, p: string | null, ids: Hous
 /** The household management functions of migration 010 (security definer, callable by finance_app only). */
 export const HOUSEHOLD_FUNCTIONS = ["list_household_members", "add_household_member", "remove_household_member", "set_household_member_role", "files_private_to_only"];
 
+/** The functions of migration 013 the app may call (security definer, not PUBLIC). */
+const DELETION_FUNCTIONS = ["file_has_foreign_private_rows", "blob_referenced"];
+
 /** The tables schema.ts declares with a household_id column (a table added without a policy fails the coverage test). */
 const declaredWithHousehold = () =>
   Object.values(schema)
@@ -234,10 +237,10 @@ async function violations(db: Db, A: Household, B: Household): Promise<string[]>
   const fns = await sql`
     select p.proname, has_function_privilege('finance_app', p.oid, 'execute') app, has_function_privilege('public', p.oid, 'execute') pub
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'`;
-  const callable = new Set(["resolve_identity", "find_ingest_token", "app_household", "app_user", ...HOUSEHOLD_FUNCTIONS]);
+  const callable = new Set(["resolve_identity", "find_ingest_token", "app_household", "app_user", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS]);
   for (const f of fns) if ((f.app || f.pub) && !callable.has(f.proname as string)) out.push(`function ${f.proname} is executable by ${f.pub ? "PUBLIC" : "finance_app"}`);
   for (const n of callable) if (!fns.some((f) => f.proname === n && f.app)) out.push(`function ${n} is not executable by finance_app`);
-  for (const n of ["resolve_identity", "find_ingest_token", ...HOUSEHOLD_FUNCTIONS]) if (fns.some((f) => f.proname === n && f.pub)) out.push(`function ${n} is executable by PUBLIC`);
+  for (const n of ["resolve_identity", "find_ingest_token", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS]) if (fns.some((f) => f.proname === n && f.pub)) out.push(`function ${n} is executable by PUBLIC`);
   return out;
 }
 
@@ -479,11 +482,11 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     expect(await find("' or true --")).toEqual([]);
   });
 
-  test("the identity and household functions are the only security definer functions, owned by finance_owner with a pinned search_path", async () => {
+  test("the identity, household and deletion functions are the only security definer functions, owned by finance_owner with a pinned search_path", async () => {
     const fns = await db().sql`
       select p.proname, pg_get_userbyid(p.proowner) owner, p.proconfig, has_function_privilege('public', p.oid, 'execute') public_exec, has_function_privilege('finance_app', p.oid, 'execute') app_exec
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prosecdef order by 1`;
-    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "files_private_to_only", "find_ingest_token", "list_household_members", "remove_household_member", "resolve_identity", "set_household_member_role"]);
+    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "blob_referenced", "file_has_foreign_private_rows", "files_private_to_only", "find_ingest_token", "list_household_members", "remove_household_member", "resolve_identity", "set_household_member_role"]);
     for (const f of fns) {
       expect(f.owner).toBe("finance_owner");
       expect(f.proconfig).toEqual(["search_path=pg_catalog, public, pg_temp"]);

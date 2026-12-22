@@ -5,6 +5,7 @@ import { backend } from "@/lib/api";
 import { money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
 import { PrivateBadge } from "@/components/private-badge";
+import { DeleteDocument } from "./delete";
 import { Review, type ReviewTxn } from "./review";
 
 interface Detail {
@@ -52,6 +53,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
         </ul>
       )}
       <Review fileId={d.file.id} pages={p?.pages ?? []} txns={d.transactions} mime={d.file.mime} />
+      <DeleteDocument id={d.file.id} name={d.file.name} />
     </div>
   );
 }

@@ -54,6 +54,18 @@ docker compose run --rm worker storage:copy --from local --to s3   # uploads mad
 It exits non-zero if any blob failed, and names it. Back up the bucket (or the volume) together
 with the database.
 
+**Deleting a file.** `DELETE /v1/files/:id` (the button on a document) removes the `files` row and, by
+cascade, its parses, statements, bookings, trades, holdings, fees and payback links. Any member who
+sees the file may delete it, except when it holds rows private to another member (a cascade ignores
+row-level security, so the request is refused with 409 `others_private`). Accounts stay. A booking
+that another document also shows was stored once; it returns when that document is re-parsed.
+The same transaction queues a `blob-delete` job, so the original goes only after the deletion has
+committed, and only if no household has a `files` row with its hash (`blob_referenced`, a definer
+function of migration 013 that only the worker may call, and that raises rather than answer when it
+cannot see every row). An upload holds a shared advisory lock on the hash until its row commits; the
+deleter needs that lock exclusively. Every code path that stores an upload must go through `putBlob`
+(`packages/server/src/blob-gc.ts`).
+
 ## Scans and photos (OCR)
 
 Photos (JPEG, PNG, HEIC, WebP) and image-only PDFs go through an optional OCR step in the
@@ -410,7 +422,7 @@ returns one live token's id, user and household. The tables themselves are unrea
 - *Connection reuse*: transaction-local settings only; a test alternates contexts on a pool of one connection.
 - *The worker flag*: it widens only a context with no user and still names one household; a request never sets it.
 - *Default privileges and sequences*: none are set, so a new table is closed to `finance_app` until a migration grants it and a policy covers it; a coverage test fails for any table with a household that lacks forced RLS and a policy, and for any table `finance_app` can write that is neither under RLS nor `jobs`.
-- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above and the household management functions (stage 4).
+- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above, the household management functions (stage 4) and the two of file deletion (migration 013).
 - *COPY and TRUNCATE*: `finance_app` has neither TRUNCATE nor REFERENCES nor TRIGGER; COPY follows insert and the policies.
 - *The users table*: unreadable beyond oneself; sign-in goes through the definer function.
 - *Error messages*: a denied write reports `new row violates row-level security policy` with the table name and no data; handlers answer their existing errors.

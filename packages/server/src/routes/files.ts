@@ -2,8 +2,9 @@ import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, versionOf } fro
 import { Hono } from "hono";
 import { ingest } from "../ingest";
 import { rawHeaders } from "../raw";
-import { categoriesOf, ctxOf, dbOf, txOf, visible, visibleIncomeIds } from "../scope";
+import { categoriesOf, ctxOf, dbOf, lockPrivacy, txOf, visible, visibleIncomeIds } from "../scope";
 import { MAX_UPLOAD } from "../request";
+import { fail } from "./errors";
 import { blobs } from "../store";
 
 export { MAX_UPLOAD };
@@ -14,9 +15,10 @@ const { accounts, categories, files, jobs: jobsTable, parses, reimbursements, tr
 
 /** Postgres `date` columns are read as strings; the API has always sent them as ISO timestamps (midnight UTC). */
 const asDate = (d: string | null) => (d === null ? null : new Date(d));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const month = (col: typeof transactions.bookingDate) => q<string>`to_char(date_trunc('month', ${col}), 'YYYY-MM')`;
 
-/** Files (upload, list, detail, raw, reparse), the transaction list and the monthly summary. Mounted under /v1, household and user already set. */
+/** Files (upload, list, detail, raw, reparse, delete), the transaction list and the monthly summary. Mounted under /v1, household and user already set. */
 export function fileRoutes() {
   const app = new Hono<Env>();
 
@@ -111,6 +113,26 @@ export function fileRoutes() {
     if (!file) return c.json({ error: "not found" }, 404);
     await jobs.enqueue(txOf(c), "parse", { fileId: file.id }, "cpu", c.get("householdId"));
     return c.json({ queued: true });
+  });
+
+  /**
+   * Delete a file: its row and, by cascade, its parses, statements, bookings, trades, holdings and fees.
+   * The worker removes the original after this commits, if no household has a file with the same bytes.
+   */
+  app.delete("/files/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!UUID.test(id)) return fail(c, "not_found");
+    const ctx = ctxOf(c);
+    const sql = txOf(c);
+    await lockPrivacy(sql, ctx.householdId); // no account turns private between the check and the delete
+    // The row lock holds off a parse that is writing this file's bookings.
+    const [file] = await dbOf(c).select({ sha256: files.sha256 }).from(files).where(and(eq(files.id, id), visible(files, ctx))).for("update");
+    if (!file) return fail(c, "not_found");
+    const [others] = await sql`select file_has_foreign_private_rows(${id}) as found`;
+    if (others?.found !== false) return fail(c, "others_private");
+    await dbOf(c).delete(files).where(and(eq(files.id, id), visible(files, ctx)));
+    await jobs.enqueue(sql, "blob-delete", { sha256: file.sha256 }, "cpu", ctx.householdId);
+    return c.json({ deleted: true });
   });
 
   app.get("/transactions", async (c) => {
