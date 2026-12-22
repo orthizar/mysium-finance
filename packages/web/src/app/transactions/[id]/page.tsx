@@ -34,7 +34,7 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
   const back = linked.reduce((a, l) => a + Number(l.amount), 0);
   return (
     <div className="space-y-5">
-      <Link href="/transactions" className="text-sm text-brand-ink">← Transactions</Link>
+      <Link href="/transactions" className="inline-flex min-h-11 items-center text-sm text-brand-ink">← Transactions</Link>
       <div>
         <p className="text-sm text-muted-foreground">{day(t.booking_date)} · {t.account_kind === "card" ? "Card" : "Account"}</p>
         <div className="flex flex-wrap items-center gap-2">
@@ -60,7 +60,7 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
         <p>{t.text}</p>
         {(t.details as string[]).map((d, i) => <p key={i} className="text-muted-foreground">{d}</p>)}
         {t.category_hint && <p className="mt-2 text-muted-foreground">Card category: {t.category_hint}</p>}
-        <Link href={`/documents/${t.file_id}`} className="mt-3 inline-block text-brand-ink">Show in the document</Link>
+        <Link href={`/documents/${t.file_id}`} className="mt-1 inline-flex min-h-11 items-center text-brand-ink">Show in the document</Link>
       </section>
     </div>
   );

@@ -20,7 +20,7 @@ export function Nav() {
     <>
       <header className="sticky top-0 z-20 border-b border-border bg-background/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-5xl items-center gap-6 px-4">
-          <Link href="/" className="flex items-center gap-2 font-semibold">
+          <Link href="/" className="flex min-h-11 items-center gap-2 font-semibold">
             <span aria-hidden className="size-7 bg-brand [mask:url(/brand/mysium-mask.png)_center/contain_no-repeat]" />
             Finance
           </Link>
@@ -30,7 +30,7 @@ export function Nav() {
                 key={i.href}
                 href={i.href}
                 aria-current={active(i.href) ? "page" : undefined}
-                className="rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
+                className="inline-flex min-h-11 items-center rounded-md px-3 text-sm text-muted-foreground hover:bg-muted aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
               >
                 {i.label}
               </Link>

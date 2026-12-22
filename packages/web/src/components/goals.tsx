@@ -40,10 +40,10 @@ export function Goals({ goals, monthlySaving }: { goals: Goal[]; monthlySaving: 
                 <span>{left <= 0 ? "Reached" : months ? `About ${months} month${months === 1 ? "" : "s"} at your current rate` : "Not reachable at your current rate"}</span>
                 <form className="flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); const v = Number(new FormData(e.currentTarget).get("saved")); send(`/api/v1/goals/${g.id}`, "PATCH", { saved: v * 100 }); }}>
                   <label className="sr-only" htmlFor={`g-${g.id}`}>Saved so far in CHF</label>
-                  <input id={`g-${g.id}`} name="saved" type="number" inputMode="numeric" min={0} defaultValue={Number(g.saved) / 100} className="min-h-9 w-24 rounded-md border border-input bg-card px-2 text-base" />
-                  <button disabled={pending} className="min-h-9 px-2 text-brand-ink">Update</button>
+                  <input id={`g-${g.id}`} name="saved" type="number" inputMode="numeric" min={0} defaultValue={Number(g.saved) / 100} className="min-h-11 w-24 rounded-md border border-input bg-card px-2 text-base" />
+                  <button disabled={pending} className="min-h-11 px-2 text-brand-ink">Update</button>
                 </form>
-                <button disabled={pending} onClick={() => send(`/api/v1/goals/${g.id}`, "DELETE")} className="min-h-9 px-2 text-brand-ink">Remove</button>
+                <button disabled={pending} onClick={() => send(`/api/v1/goals/${g.id}`, "DELETE")} className="min-h-11 px-2 text-brand-ink">Remove</button>
               </div>
             </li>
           );

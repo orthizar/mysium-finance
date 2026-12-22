@@ -21,10 +21,10 @@ export default async function Documents({ searchParams }: { searchParams: Promis
         </Link>
       </div>
       <div className="flex gap-2 text-sm">
-        <Link href="/documents" aria-current={show !== "review" ? "page" : undefined} className="rounded-full border border-border px-3 py-1.5 aria-[current=page]:bg-muted">
+        <Link href="/documents" aria-current={show !== "review" ? "page" : undefined} className="inline-flex min-h-11 items-center rounded-full border border-border px-4 aria-[current=page]:bg-muted">
           All {files.length}
         </Link>
-        <Link href="/documents?show=review" aria-current={show === "review" ? "page" : undefined} className="rounded-full border border-border px-3 py-1.5 aria-[current=page]:bg-muted">
+        <Link href="/documents?show=review" aria-current={show === "review" ? "page" : undefined} className="inline-flex min-h-11 items-center rounded-full border border-border px-4 aria-[current=page]:bg-muted">
           Needs review {review.length}
         </Link>
       </div>
