@@ -80,6 +80,11 @@ function contract(name: string, make: () => BlobStore, big = 3 * 1024 * 1024) {
       store = make();
     });
 
+    test("check passes and leaves nothing to list", async () => {
+      await store.check();
+      expect(await listed(store)).toEqual([]);
+    });
+
     test("put, has, get, stream, list, delete", async () => {
       expect(await listed(store)).toEqual([]);
       const a = await store.put(bytesOf("Pizzeria Roma"));
@@ -203,8 +208,36 @@ describe("local layout and partial writes", () => {
   });
 });
 
+describe("startup check", () => {
+  test("local: a root that is a file, or not writable, is refused by name", async () => {
+    const file = join(dir(), "files");
+    writeFileSync(file, "x");
+    await expect(new LocalStore(file).check()).rejects.toThrow(`FINANCE_FILES_DIR "${file}"`);
+    if (process.getuid?.() === 0) return; // root writes anywhere
+    const readonly = dir();
+    chmodSync(readonly, 0o500);
+    try {
+      await expect(new LocalStore(readonly).check()).rejects.toThrow("EACCES");
+    } finally {
+      chmodSync(readonly, 0o700);
+    }
+  });
+
+  test("s3: a missing bucket or refused credentials are named, without the secret", async () => {
+    await expect(storeFromEnv({ ...s3Env(""), FINANCE_S3_BUCKET: "typo" }).check()).rejects.toThrow('bucket "typo"');
+    fake.state.deny = true;
+    try {
+      const message = await storeFromEnv(s3Env("")).check().then(() => "", (e: Error) => e.message);
+      expect(message).toContain("AccessDenied");
+      expect(message).not.toContain("test-secret");
+    } finally {
+      fake.state.deny = false;
+    }
+  });
+});
+
 describe("s3 failures", () => {
-  test("a short stored object is deleted and the put fails", async () => {
+  test("a short stored object fails the put, and the next put replaces it", async () => {
     const store = storeFromEnv(s3Env("short"));
     fake.state.truncate = true;
     try {
@@ -212,7 +245,8 @@ describe("s3 failures", () => {
     } finally {
       fake.state.truncate = false;
     }
-    expect(await store.has({ sha256: sha256Of(bytesOf("cut off")) })).toBe(false);
+    const { sha256 } = await store.put(bytesOf("cut off"));
+    expect(new TextDecoder().decode(await store.get({ sha256 }))).toBe("cut off");
   });
 
   test("an object of the wrong size is written again; a whole one is not", async () => {

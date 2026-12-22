@@ -5,6 +5,8 @@ export interface BlobRef {
 
 /** The originals behind `files` rows (RFC 0003). Blobs are global and content-addressed. */
 export interface BlobStore {
+  /** For startup: throws, saying what to fix, when the bucket or directory cannot be used. */
+  check(): Promise<void>;
   /** Hashes, writes if absent, returns the hash. Idempotent; concurrent puts of one key are safe. */
   put(bytes: Uint8Array): Promise<{ sha256: string; size: number }>;
   /** Throws `BlobNotFoundError` when there is no such blob. */

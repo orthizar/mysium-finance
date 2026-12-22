@@ -1,6 +1,6 @@
 import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, schema, type Scoped } from "@finance/core";
 import { unzipSync } from "fflate";
-import { putBlob } from "./blob-gc";
+import { prestoreBlob, putBlob } from "./blob-gc";
 import { matchOnUpload } from "./csv-job";
 import type { Ctx } from "./scope";
 
@@ -14,19 +14,40 @@ export interface Ingested {
   skipped?: string;
 }
 
+const isZip = (name: string, bytes: Uint8Array) => /\.zip$/i.test(name) || (bytes[0] === 0x50 && bytes[1] === 0x4b);
+const extension = (name: string) => name.split(".").pop()!.toLowerCase();
+const unzipped = (bytes: Uint8Array) =>
+  Object.entries(unzipSync(bytes, { filter: (f) => ACCEPT.test(f.name) && !f.name.startsWith("__MACOSX") })).map(([n, b]) => [n.replace(/^.*\//, ""), b] as const);
+
+/** Why a file is not taken, judged by its name and bytes alone. */
+function refused(name: string, bytes: Uint8Array): string | undefined {
+  if (!ACCEPT.test(name)) return "not a PDF, camt.053 XML, CSV, image or ZIP";
+  // XML is accepted only as ISO 20022 camt.053 (the namespace sits in the root element).
+  if (extension(name) !== "xml") return undefined;
+  if (bytes.length > MAX_XML_BYTES) return "XML larger than 20 MB";
+  if (!isCamt053(bytes)) return "XML, but not camt.053";
+}
+
+/**
+ * Before the upload's transaction: put into the store what `ingest` is going to store. CSVs are left
+ * out, because whether one is kept depends on the household's mappings, which only the transaction reads.
+ */
+export async function prestore(name: string, bytes: Uint8Array): Promise<void> {
+  if (isZip(name, bytes)) {
+    for (const [n, b] of unzipped(bytes)) await prestore(n, b);
+  } else if (!refused(name, bytes) && extension(name) !== "csv") await prestoreBlob(bytes);
+}
+
 /** Store an upload (a ZIP is expanded) and queue a parse for each new file. */
 export async function ingest(sql: Scoped, who: Ctx, name: string, bytes: Uint8Array): Promise<Ingested[]> {
-  if (/\.zip$/i.test(name) || (bytes[0] === 0x50 && bytes[1] === 0x4b)) {
-    const entries = unzipSync(bytes, { filter: (f) => ACCEPT.test(f.name) && !f.name.startsWith("__MACOSX") });
+  if (isZip(name, bytes)) {
     const out: Ingested[] = [];
-    for (const [n, b] of Object.entries(entries)) out.push(...(await ingest(sql, who, n.replace(/^.*\//, ""), b)));
+    for (const [n, b] of unzipped(bytes)) out.push(...(await ingest(sql, who, n, b)));
     return out;
   }
-  if (!ACCEPT.test(name)) return [{ name, skipped: "not a PDF, camt.053 XML, CSV, image or ZIP" }];
-  const ext = name.split(".").pop()!.toLowerCase();
-  // XML is accepted only as ISO 20022 camt.053 (the namespace sits in the root element).
-  if (ext === "xml" && bytes.length > MAX_XML_BYTES) return [{ name, skipped: "XML larger than 20 MB" }];
-  if (ext === "xml" && !isCamt053(bytes)) return [{ name, skipped: "XML, but not camt.053" }];
+  const skipped = refused(name, bytes);
+  if (skipped) return [{ name, skipped }];
+  const ext = extension(name);
   // A CSV is stored only when one of the household's mappings reconciles it; otherwise it is refused, never guessed.
   if (ext === "csv") {
     const why = await matchOnUpload(sql, who.householdId, bytes);

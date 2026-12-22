@@ -11,6 +11,19 @@ export class LocalStore implements BlobStore {
     return `${this.root}/${keyOf(sha256)}`;
   }
 
+  /** Creates the directory when it is missing, as `put` would, and writes and removes a file in it. */
+  async check() {
+    const probe = `${this.root}/.check-${crypto.randomUUID()}`;
+    try {
+      await mkdir(this.root, { recursive: true });
+      await (await open(probe, "wx")).close();
+      await unlink(probe);
+    } catch (e) {
+      const { code, message } = e as NodeJS.ErrnoException;
+      throw new Error(`cannot store originals in FINANCE_FILES_DIR "${this.root}" (${code ?? message}): it must be a directory this process (uid ${process.getuid?.() ?? "?"}) can write to`);
+    }
+  }
+
   async put(bytes: Uint8Array) {
     const sha256 = sha256Of(bytes);
     const path = this.path(sha256);

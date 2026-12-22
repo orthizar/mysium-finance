@@ -208,6 +208,33 @@ integration("deleting a file and its original", (db) => {
     expect(await blobs().has({ sha256: gone })).toBe(true);
   });
 
+  test("an upload writes the store before its transaction, and survives a delete in between", async () => {
+    const app = new Hono<Env>();
+    app.use("*", ownerMiddleware(db().sql));
+    app.route("/v1", fileRoutes());
+    const store = blobs();
+    const put = store.put.bind(store);
+    const openTransactions: number[] = [];
+    let sha = "";
+    store.put = async (bytes) => {
+      const [r] = await db().sql`select count(*)::int n from pg_stat_activity where datname = current_database() and usename = 'finance_app' and state <> 'idle'`;
+      openTransactions.push(r!.n as number);
+      const done = await put(bytes);
+      // A deleter runs right after the first, unlocked write: nothing names the blob yet.
+      if (openTransactions.length === 1) expect(await removeIfUnreferenced(db().app, (sha = done.sha256), store)).toBe("deleted");
+      return done;
+    };
+    try {
+      const form = new FormData();
+      form.append("file", new File([pdf("prestored") as BlobPart], "p.pdf"));
+      expect((await app.request("/v1/files", { method: "POST", headers: { "x-owner": "del-jana" }, body: form })).status).toBe(200);
+    } finally {
+      store.put = put;
+    }
+    expect(openTransactions).toEqual([0, 1]);
+    expect(await store.has({ sha256: sha })).toBe(true);
+  });
+
   test("a failed or blind lookup deletes nothing", async () => {
     const sha = (await blobs().put(pdf("fail"))).sha256;
     await db().sql`alter policy owner_read on files rename to owner_read_off`;

@@ -36,8 +36,14 @@ The original documents sit behind the `BlobStore` interface (`packages/core/src/
 | `local` (default) | files under `FINANCE_FILES_DIR` (`/data/files`), written to a temporary name, flushed and renamed | backend and worker must share the directory |
 | `s3` | objects in an S3-compatible bucket, path-style | `FINANCE_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` (or their `_FILE` variants); optional `_REGION` (`us-east-1`) and `_PREFIX` |
 
-The backend and the worker refuse to start on a missing or ambiguous setting. They do not contact
-the bucket at startup, so a wrong key or bucket name shows on the first upload or read.
+The backend and the worker refuse to start on a missing or ambiguous setting, and when the store
+cannot be used: the directory is created if needed and a file written and removed in it (it must be
+writable by uid 99), or one key of the bucket is listed, which proves the endpoint, the credentials
+and the bucket but not the right to write. With S3 they therefore need the server to be up; Compose
+restarts them until it is.
+
+An upload is written to the store before its database transaction opens, so a slow bucket holds no
+connection. Inside the transaction `putBlob` looks again under the hash's lock (see Deleting a file).
 
 **Encryption at rest is the operator's layer.** The application does not encrypt originals: use an
 encrypted volume (LUKS, FileVault, ZFS) locally, or server-side encryption on the bucket (SSE-S3
