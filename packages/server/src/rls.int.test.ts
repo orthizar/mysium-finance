@@ -93,7 +93,7 @@ function insertInto(q: Scoped, t: string, h: string, p: string | null, ids: Hous
 export const HOUSEHOLD_FUNCTIONS = ["list_household_members", "add_household_member", "remove_household_member", "set_household_member_role", "files_private_to_only"];
 
 /** The functions of migration 013 the app may call (security definer, not PUBLIC). */
-const DELETION_FUNCTIONS = ["file_has_foreign_private_rows", "blob_referenced"];
+const DELETION_FUNCTIONS = ["file_has_foreign_private_rows", "blob_referenced", "blob_hashes"];
 
 /** The tables schema.ts declares with a household_id column (a table added without a policy fails the coverage test). */
 const declaredWithHousehold = () =>
@@ -486,7 +486,7 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     const fns = await db().sql`
       select p.proname, pg_get_userbyid(p.proowner) owner, p.proconfig, has_function_privilege('public', p.oid, 'execute') public_exec, has_function_privilege('finance_app', p.oid, 'execute') app_exec
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prosecdef order by 1`;
-    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "blob_referenced", "file_has_foreign_private_rows", "files_private_to_only", "find_ingest_token", "list_household_members", "remove_household_member", "resolve_identity", "set_household_member_role"]);
+    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "blob_hashes", "blob_referenced", "file_has_foreign_private_rows", "files_private_to_only", "find_ingest_token", "list_household_members", "remove_household_member", "resolve_identity", "set_household_member_role"]);
     for (const f of fns) {
       expect(f.owner).toBe("finance_owner");
       expect(f.proconfig).toEqual(["search_path=pg_catalog, public, pg_temp"]);

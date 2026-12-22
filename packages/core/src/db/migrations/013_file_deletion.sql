@@ -57,7 +57,20 @@ begin
   return exists (select 1 from public.files f where f.sha256 = p_sha256);
 end $$;
 
-revoke all on function finance_reads_all(regclass[]), file_has_foreign_private_rows(uuid), blob_referenced(text) from public;
+-- Every hash any household has a file with, for the worker's scrub: hashes only, no household.
+create or replace function blob_hashes() returns setof text
+  language plpgsql volatile security definer
+  set search_path = pg_catalog, public, pg_temp
+  as $$
+begin
+  if public.app_user() is not null or coalesce(current_setting('app.worker', true), '') <> 'on' then
+    raise exception 'worker only' using errcode = '42501';
+  end if;
+  perform public.finance_reads_all(array['public.files']::regclass[]);
+  return query select distinct f.sha256 from public.files f;
+end $$;
+
+revoke all on function finance_reads_all(regclass[]), file_has_foreign_private_rows(uuid), blob_referenced(text), blob_hashes() from public;
 
 do $$
 declare
@@ -67,13 +80,14 @@ begin
     alter function finance_reads_all(regclass[]) owner to finance_owner;
     alter function file_has_foreign_private_rows(uuid) owner to finance_owner;
     alter function blob_referenced(text) owner to finance_owner;
+    alter function blob_hashes() owner to finance_owner;
     for t in select unnest(array['trades', 'holdings', 'fees']) loop
       execute format('drop policy if exists owner_read on %I', t);
       execute format('create policy owner_read on %I for select to finance_owner using (true)', t);
     end loop;
   end if;
   if exists (select from pg_roles where rolname = 'finance_app') then
-    grant execute on function file_has_foreign_private_rows(uuid), blob_referenced(text) to finance_app;
+    grant execute on function file_has_foreign_private_rows(uuid), blob_referenced(text), blob_hashes() to finance_app;
   end if;
 end $$;
 

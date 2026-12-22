@@ -70,9 +70,11 @@ export class S3Store implements BlobStore {
     let continuationToken: string | undefined;
     do {
       const page = await this.client.list({ prefix: this.prefix, continuationToken });
-      for (const { key } of page.contents ?? []) {
+      for (const { key, lastModified } of page.contents ?? []) {
         const sha256 = key.slice(key.lastIndexOf("/") + 1);
-        if (/^[0-9a-f]{64}$/.test(sha256) && key === this.prefix + keyOf(sha256)) yield { sha256 };
+        if (!/^[0-9a-f]{64}$/.test(sha256) || key !== this.prefix + keyOf(sha256)) continue;
+        const modified = lastModified ? new Date(lastModified) : undefined;
+        yield { sha256, modified: modified && !Number.isNaN(modified.getTime()) ? modified : undefined };
       }
       continuationToken = page.isTruncated ? page.nextContinuationToken : undefined;
       if (page.isTruncated && !continuationToken) throw new Error("S3 listing is truncated but gives no continuation token");

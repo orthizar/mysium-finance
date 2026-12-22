@@ -66,6 +66,23 @@ cannot see every row). An upload holds a shared advisory lock on the hash until 
 deleter needs that lock exclusively. Every code path that stores an upload must go through `putBlob`
 (`packages/server/src/blob-gc.ts`).
 
+**Scrub.** Once a week the worker queues a `scrub` job (`packages/server/src/scrub.ts`). It lists the
+store, compares it with the hashes of all households' files and
+
+- deletes blobs no file names that are older than a day, each under the same lock as above. If the
+  database names none of the stored blobs, it deletes nothing (that looks like the wrong database or
+  bucket, not like rubbish);
+- reports files whose blob is missing, and re-hashes a random sample of 50 (plus last run's corrupt
+  ones) and reports mismatches. It never repairs or removes either: restore them from a backup.
+
+`GET /v1/status` returns the last run as `storage` (null before the first): `checkedAt`, `orphans`,
+`orphansDeleted`, `orphansHeld`, `errors`, and `missing` and `corrupt` as ids of the caller's own
+visible files. To run it now, insert the job:
+`insert into jobs (kind, payload) values ('scrub', '{}')`.
+
+A database restored from a backup does not name what was uploaded since: copy the store aside before
+starting the worker on it.
+
 ## Scans and photos (OCR)
 
 Photos (JPEG, PNG, HEIC, WebP) and image-only PDFs go through an optional OCR step in the
@@ -422,7 +439,7 @@ returns one live token's id, user and household. The tables themselves are unrea
 - *Connection reuse*: transaction-local settings only; a test alternates contexts on a pool of one connection.
 - *The worker flag*: it widens only a context with no user and still names one household; a request never sets it.
 - *Default privileges and sequences*: none are set, so a new table is closed to `finance_app` until a migration grants it and a policy covers it; a coverage test fails for any table with a household that lacks forced RLS and a policy, and for any table `finance_app` can write that is neither under RLS nor `jobs`.
-- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above, the household management functions (stage 4) and the two of file deletion (migration 013).
+- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above, the household management functions (stage 4) and the three of file deletion and the scrub (migration 013).
 - *COPY and TRUNCATE*: `finance_app` has neither TRUNCATE nor REFERENCES nor TRIGGER; COPY follows insert and the policies.
 - *The users table*: unreadable beyond oneself; sign-in goes through the definer function.
 - *Error messages*: a denied write reports `new row violates row-level security policy` with the table name and no data; handlers answer their existing errors.

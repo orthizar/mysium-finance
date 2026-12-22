@@ -14,8 +14,8 @@ export interface BlobStore {
   has(ref: BlobRef): Promise<boolean>;
   /** Deleting a blob that is not there is not an error. */
   delete(ref: BlobRef): Promise<void>;
-  /** For the scrubber: every blob. */
-  list(): AsyncIterable<BlobRef>;
+  /** For the scrubber: every blob, with when it was last written where the driver knows. */
+  list(): AsyncIterable<BlobRef & { modified?: Date }>;
 }
 
 export class BlobNotFoundError extends Error {

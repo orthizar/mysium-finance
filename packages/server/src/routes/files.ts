@@ -1,6 +1,7 @@
 import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, versionOf } from "@finance/core";
 import { Hono } from "hono";
 import { ingest } from "../ingest";
+import { storageReport } from "../scrub";
 import { rawHeaders } from "../raw";
 import { categoriesOf, ctxOf, dbOf, lockPrivacy, txOf, visible, visibleIncomeIds } from "../scope";
 import { MAX_UPLOAD } from "../request";
@@ -212,7 +213,7 @@ export function fileRoutes() {
       .from(jobsTable)
       .where(visible(jobsTable, ctxOf(c)))
       .groupBy(jobsTable.requires, jobsTable.status);
-    return c.json({ jobs: counts });
+    return c.json({ jobs: counts, storage: await storageReport(txOf(c), dbOf(c), ctxOf(c)) });
   });
 
   return app;

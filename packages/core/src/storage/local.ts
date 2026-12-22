@@ -73,15 +73,19 @@ export class LocalStore implements BlobStore {
       if (!/^[0-9a-f]{2}$/.test(dir)) continue;
       for (const name of await entries(`${this.root}/${dir}`)) {
         // Temporary files and anything somebody else put there are not blobs.
-        if (/^[0-9a-f]{64}$/.test(name) && name.startsWith(dir)) yield { sha256: name };
+        if (!/^[0-9a-f]{64}$/.test(name) || !name.startsWith(dir)) continue;
+        const modified = (await statOf(`${this.root}/${dir}/${name}`))?.mtime;
+        if (modified) yield { sha256: name, modified }; // else deleted since the directory was read
       }
     }
   }
 }
 
-async function sizeOf(path: string): Promise<number | undefined> {
+const sizeOf = async (path: string) => (await statOf(path))?.size;
+
+async function statOf(path: string) {
   try {
-    return (await stat(path)).size;
+    return await stat(path);
   } catch (e) {
     if (missing(e)) return undefined;
     throw e;
