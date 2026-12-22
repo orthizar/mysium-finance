@@ -55,3 +55,7 @@ test("depotNumber stops at a trailing date, text or number", () => {
   expect(depotNumber(["Depot-Nr. 123-456 789"])).toBe("123-456");
   expect(depotNumber(["Depot-Nr. 123.456."])).toBe("123.456");
 });
+
+test("a custody fee cut off before its totals does not reconcile", () => {
+  expect(parseDep(doc([["Gebührenbelastung"], ["Datum:", "31.03.2025"]])).reconciled).toBe(false);
+});

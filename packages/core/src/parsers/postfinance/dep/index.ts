@@ -131,6 +131,9 @@ function fees(ls: Word[][], date: string, at: At): ParsedEvidence {
     { name: "months + MWST = Depotgebühren inkl. MWST (±½ Rp. per line)", expected: incl, actual: sum(parts), ok: drift <= Math.ceil(parts.length / 2), kind: "total" as const, tolerance: { rappen: Math.ceil(parts.length / 2), reason: FEE_ROUNDING } },
     totalCheck("Total = Depotgebühren inkl. MWST", total, incl),
   ];
+  // Both default to 0, so a document cut off before them would add up as a fee of nothing.
+  const printed = lastAmount(ls[end] ?? []) !== undefined && lastAmount(at(/^Total\b/) ?? []) !== undefined;
+  if (!printed) checks.push({ ...check("fee totals found", 1, 0), kind: "total" });
   return evidence("dep_fee", checks, {
     date,
     trades: [{ kind: "fee", date, gross: incl, commission: 0, tax: 0, total: -total }],
