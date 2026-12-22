@@ -37,6 +37,39 @@ export function feeRows(r: Pick<ParsedEvidence, "reconciled" | "trades" | "accou
   );
 }
 
+/** What a depot number may look like when a member types it: digits joined by single "." or "-", as the parser reads it. */
+export const DEPOT_NUMBER = /^(?=.{1,30}$)\d+(?:[.-]\d+)*$/;
+
+/** Depot numbers compare without punctuation, so "123.456" and "123456" are one depot. */
+const depotId = (a: string) => a.replace(/[.\-\s]/g, "");
+
+/** A fee's key without its depot: the trade, the kind and the sequence number. */
+function depotless(dedupeKey: string): string {
+  const p = dedupeKey.split("|");
+  p[p.length - 3] = "";
+  return p.join("|");
+}
+
+/**
+ * Which rows count. A row without a printed depot whose trade, kind and sequence number also exist
+ * with a printed one is taken to be that same fee (a re-issued document) and is not counted again:
+ * always while unassigned, and when assigned only if assigned to that depot. `countedUnder` names
+ * the depot it is already counted under. Pass only rows the caller may see.
+ */
+export function resolveFees<R extends { account: string | null; assigned: string | null; dedupeKey: string }>(rows: R[]): (R & { countedUnder: string | null })[] {
+  const printed = new Map<string, string[]>();
+  for (const r of rows) {
+    if (r.account === null) continue;
+    const k = depotless(r.dedupeKey);
+    printed.set(k, [...(printed.get(k) ?? []), r.account]);
+  }
+  return rows.map((r) => {
+    const twins = r.account === null ? (printed.get(depotless(r.dedupeKey)) ?? []) : [];
+    const twin = r.assigned === null ? [...twins].sort()[0] : twins.find((a) => depotId(a) === depotId(r.assigned!));
+    return { ...r, countedUnder: twin ?? null };
+  });
+}
+
 export interface FeeTotal {
   year: number;
   kind: ParsedFee["kind"];

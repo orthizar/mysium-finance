@@ -434,6 +434,8 @@ export const fees = pgTable(
     dedupeKey: text("dedupe_key").notNull(),
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"), // the file's (an evidence document of a private account)
+    // 015: the depot a member chose for a fee whose document prints none; `account` stays the document's.
+    assignedAccount: text("assigned_account"),
   },
   (t) => [
     foreignKey({ name: "fees_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),

@@ -1,6 +1,6 @@
 import type { ParsedTrade } from "@finance/core";
 import { expect, test } from "bun:test";
-import { feeRows, totalFees } from "./fee-key";
+import { feeKey, feeRows, resolveFees, totalFees } from "./fee-key";
 
 const buy: ParsedTrade = {
   kind: "buy", date: "2025-01-02", isin: "XX0000000001", units: 5, price: 20, gross: 10000, commission: 150, tax: 0, total: -10150,
@@ -81,6 +81,17 @@ test("totalFees is exact beyond 2^53 Rappen and empty for no fees", () => {
   expect(totalFees([])).toEqual([]);
   const big = "9007199254740993";
   expect(totalFees([{ date: "2025-01-01", kind: "custody", amount: big }, { date: "2025-01-02", kind: "custody", amount: "1" }])[0]!.amount).toBe("9007199254740994");
+});
+
+test("a fee without a depot that also exists with one counts once, unless assigned to another depot", () => {
+  const trade = "buy|2025-03-14|CH0000000001|10|-100150";
+  const row = (account: string | null, assigned: string | null = null) => ({ account, assigned, dedupeKey: feeKey(trade, account ?? undefined, "commission", 0) });
+  const counted = (...rows: ReturnType<typeof row>[]) => resolveFees(rows).map((r) => r.countedUnder);
+  expect(counted(row(null))).toEqual([null]);
+  expect(counted(row("123.456"), row(null))).toEqual([null, "123.456"]);
+  expect(counted(row("123.456"), row(null, "123456"))).toEqual([null, "123.456"]);
+  expect(counted(row("123.456"), row(null, "999"))).toEqual([null, null]);
+  expect(counted(row("1"), row("2"))).toEqual([null, null]);
 });
 
 test("totalFees rejects a fractional amount instead of rounding it", () => {

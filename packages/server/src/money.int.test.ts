@@ -1,6 +1,6 @@
 import type { Extracted, ParsedDoc, ParsedTrade, Sql } from "@finance/core";
 import { expect, test } from "bun:test";
-import { addFile, hid, integration, routes, parseFile } from "./int-support";
+import { addFile, asOwner, hid, integration, routes, parseFile } from "./int-support";
 
 
 // Synthetic data only.
@@ -90,6 +90,67 @@ integration("fee ledger and spending views", (db) => {
     await parseFile(sql, await addFile(sql, "fees-own-b", "dep.pdf", "dep", "application/pdf", "fees-own"), extract, parseWith(doc));
     expect((await call("fees-own-a", "GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "150", n: 1 }]);
     expect((await call("fees-own-b", "GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "150", n: 1 }]);
+  });
+});
+
+integration("fee depot assignment", (db) => {
+  const rows = async (call: Awaited<ReturnType<typeof routes>>, owner: string) => (await call(owner, "GET", "/fees")).json;
+
+  test("an assigned depot survives a re-parse, adds no row, and another household can neither see nor set it", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const doc = evidence([buy("2025-03-14", 150)], { account: undefined });
+    const file = await addFile(sql, "as-a", "dep.pdf", "dep", "application/pdf", "as-a");
+    await parseFile(sql, file, extract, parseWith(doc));
+    const id = (await rows(call, "as-a")).items[0].id;
+    expect((await call("as-b", "PUT", `/fees/${id}/account`, { account: "123.456" })).status).toBe(404);
+    expect((await call("as-a", "PUT", `/fees/${id}/account`, { account: "not a depot" })).status).toBe(400);
+    expect((await call("as-a", "PUT", `/fees/${id}/account`, {})).status).toBe(400);
+    expect((await call("as-a", "PUT", `/fees/${id}/account`, { account: "123.456" })).status).toBe(200);
+    await parseFile(sql, file, extract, parseWith(doc));
+    const after = await rows(call, "as-a");
+    expect(after.items).toHaveLength(1);
+    expect(after.items[0]).toMatchObject({ account: null, assigned: "123.456", countedUnder: null });
+    expect(after.depots).toEqual(["123.456"]);
+    expect((await rows(call, "as-b")).items).toEqual([]);
+    expect((await call("as-a", "PUT", `/fees/${after.items[0].id}/account`, { account: null })).status).toBe(200);
+    expect((await rows(call, "as-a")).items[0].assigned).toBeNull();
+  });
+
+  test("never double counted: an unnumbered twin is not counted, and a numbered document only replaces its own depot's row", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const add = async (name: string, account: string | undefined) => parseFile(sql, await addFile(sql, "as-c", name, "dep", "application/pdf", name), extract, parseWith(evidence([buy("2025-03-14", 150)], { account })));
+    await add("numbered", "111");
+    await add("unnumbered", undefined);
+    let got = await rows(call, "as-c");
+    expect(got.fees).toEqual([{ year: 2025, kind: "commission", amount: "150", n: 1 }]);
+    const open = got.items.find((f: { account: string | null }) => f.account === null);
+    const printed = got.items.find((f: { account: string | null }) => f.account !== null);
+    expect(open.countedUnder).toBe("111");
+    expect((await call("as-c", "PUT", `/fees/${printed.id}/account`, { account: "222" })).status).toBe(409);
+    // The member says it is another depot's fee: it counts, and stays when depot 111's document arrives again.
+    await call("as-c", "PUT", `/fees/${open.id}/account`, { account: "222" });
+    await add("numbered-again", "111");
+    got = await rows(call, "as-c");
+    expect(got.fees).toEqual([{ year: 2025, kind: "commission", amount: "300", n: 2 }]);
+    // Depot 222's own document arrives: it replaces the assigned row.
+    await add("numbered-222", "222");
+    got = await rows(call, "as-c");
+    expect(got.fees).toEqual([{ year: 2025, kind: "commission", amount: "300", n: 2 }]);
+    expect(got.items.map((f: { account: string | null }) => f.account).sort()).toEqual(["111", "222"]);
+  });
+
+  test("a fee private to one person is neither listed for nor assignable by another", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const file = await addFile(sql, "as-p", "dep.pdf", "dep", "application/pdf", "as-p");
+    await parseFile(sql, file, extract, parseWith(evidence([buy("2025-03-14", 150)], { account: undefined })));
+    const id = (await rows(call, "as-p")).items[0].id;
+    const other = await asOwner(sql, "as-p-other");
+    await sql`update fees set private_to = ${other.userId} where id = ${id}`;
+    expect(await rows(call, "as-p")).toEqual({ fees: [], items: [], depots: [] });
+    expect((await call("as-p", "PUT", `/fees/${id}/account`, { account: "1" })).status).toBe(404);
   });
 });
 

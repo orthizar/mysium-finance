@@ -108,6 +108,13 @@ bookings or spending totals; it only says what part of that money was a cost.
 
 `GET /v1/fees` returns totals per year and kind (summed as bigint in `totalFees`). Each `amount` is integer Rappen as a string
 (a bigint sum), like the totals of `/v1/summary/monthly`; convert with `Number()` or `BigInt()`.
+It also returns every fee (`items`) and the depot numbers seen (`depots`); the web page `/fees`
+shows them.
+
+A member can choose the depot of a fee whose document prints none (`PUT /v1/fees/:id/account`,
+stored in `assigned_account`, kept across re-parses). The dedupe key does not change, so this adds
+no row. A fee without a printed depot that also exists with one (same trade, kind and sequence
+number, among the rows the caller can see) is in no total, unless it was assigned to another depot.
 
 ## Categorising
 

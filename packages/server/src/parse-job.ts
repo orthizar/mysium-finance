@@ -1,5 +1,5 @@
 import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedStatement, type Scoped } from "@finance/core";
-const { and, eq, isNull } = orm;
+const { and, eq, isNull, or } = orm;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
@@ -74,6 +74,10 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
     await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
     await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
+    // A member's depot assignments outlive a re-parse: remember them, keyed like the rows themselves.
+    const assigned = new Map(
+      (await tx.select({ key: fees.dedupeKey, account: fees.assignedAccount }).from(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)))).map((f) => [f.key, f.account]),
+    );
     await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
     await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
     const base = { fileId, householdId: file.householdId, parser: parserId(file.kind), parserVersion: versionOf(parserId(file.kind)) };
@@ -126,10 +130,11 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       // Only reconciled documents write fees; the key is the document's, not the file's, so the same document twice adds its fees once.
       for (const f of feeRows(r)) {
         // A row stored without a depot (006 backfill, or an older parse) is the same fee: drop it, or /fees counts it twice.
-        if (f.account) await tx.delete(fees).where(and(visibleTo(fees, hid, viewerOf(file)), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account)));
+        // Unless a member assigned it to another depot: then it is that depot's own fee.
+        if (f.account) await tx.delete(fees).where(and(visibleTo(fees, hid, viewerOf(file)), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account), or(isNull(fees.assignedAccount), eq(fees.assignedAccount, f.account))));
         await tx
           .insert(fees)
-          .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
+          .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey, assignedAccount: f.account ? null : (assigned.get(f.dedupeKey) ?? null) })
           .onConflictDoNothing({ target: [fees.householdId, fees.dedupeKey] });
       }
       for (const h of r.holdings) {
