@@ -31,17 +31,35 @@ const SUB = /(?<![\d.])(2\.[123]|10\.[12])(?![\d.])/g;
 const SINGLE = new Set(["8", "9", "10.1", "10.2", "11", "12"]);
 const DATES = /(\d{2})\.?(\d{2})\.?(20\d{2})/g;
 
+/** The two dates of the period, from the year row on `page`, else from a "… bis …" line. */
+function periodOf(ls: Word[][], page: number): string[] {
+  // Year row "E 01.01.2025 31.12.2025": maybe letter-spaced or missing a dot.
+  let dates: string[] = [];
+  for (const l of ls) {
+    if (l[0]!.page !== page || l[0]!.y1 > 130) continue;
+    const t = text(l).replace(/\s/g, "");
+    const i = t.search(/E\d{2}\.?\d{2}/);
+    if (i >= 0) dates = [...t.slice(i + 1).matchAll(DATES)].slice(0, 2).map((m) => `${m[1]}.${m[2]}.${m[3]}`);
+    if (dates.length === 2) return dates;
+  }
+  const m = /(\d{2}\.\d{2}\.\d{4})\s*(?:bis|-|–)\s*(\d{2}\.\d{2}\.\d{4})/.exec(
+    ls.map(text).find((s) => /\d{2}\.\d{2}\.\d{4}\s*(bis|-|–)/.test(s)) ?? "",
+  );
+  return m ? [m[1]!, m[2]!] : [];
+}
+
 export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   const ls = wordLines(pdf.words);
   const pages = [...new Set(pdf.words.map((w) => w.page))].sort((a, b) => a - b);
   const page = pages[0]!;
   const width = pdf.pages[0]?.width ?? 595;
   type Z = Record<string, { v: number; n: number; l: Word[] }>;
-  const fresh = () => ({ z: {} as Z, head: 0, key: "", negs: new Set<string>(), order: 0 });
+  const fresh = () => ({ z: {} as Z, head: 0, key: "", negs: new Set<string>(), order: 0, pages: [] as number[] });
   let st = fresh();
   const certs: (typeof st)[] = [];
   for (const pg of pages) {
     const { z } = st;
+    st.pages.push(pg);
     for (const l of ls) {
       if (l[0]!.page !== pg) continue;
       const left = l.filter((w) => w.x0 < width * 0.8);
@@ -113,21 +131,10 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
     ...headingChecks,
   ];
 
-  // Year row "E 01.01.2025 31.12.2025": maybe letter-spaced or missing a dot.
-  let dates: string[] = [];
-  for (const l of ls) {
-    if (l[0]!.page !== page || l[0]!.y1 > 130) continue;
-    const t = text(l).replace(/\s/g, "");
-    const i = t.search(/E\d{2}\.?\d{2}/);
-    if (i >= 0) dates = [...t.slice(i + 1).matchAll(DATES)].slice(0, 2).map((m) => `${m[1]}.${m[2]}.${m[3]}`);
-    if (dates.length === 2) break;
-  }
-  if (dates.length < 2) {
-    const m = /(\d{2}\.\d{2}\.\d{4})\s*(?:bis|-|–)\s*(\d{2}\.\d{2}\.\d{4})/.exec(
-      ls.map(text).find((s) => /\d{2}\.\d{2}\.\d{4}\s*(bis|-|–)/.test(s)) ?? "",
-    );
-    dates = m ? [m[1]!, m[2]!] : [];
-  }
+  const dates = periodOf(ls, page);
+  // Equal totals are not enough to be a copy: another year's certificate may repeat them.
+  const others = certs.slice(1).map((c) => periodOf(ls.filter((l) => c.pages.includes(l[0]!.page)), c.pages[0]!));
+  if (others.some((d) => d.length === 2 && d.join() !== dates.join())) checks.push(check("one period per file", 1, 2));
   const start = isoDate(dates[0] ?? "");
   const end = isoDate(dates[1] ?? "");
   checks.push(check("period found", 1, start && end && start <= end && start.slice(0, 4) === end.slice(0, 4) ? 1 : 0));

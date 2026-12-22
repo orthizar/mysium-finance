@@ -279,3 +279,18 @@ test("a certificate that does not reconcile is evidence for review and creates n
   expect(good.reconciled).toBe(true);
   expect(good.txns).toEqual([]);
 });
+
+const onPage = (page: number, y1: number, ws: [number, string][]): Word[] =>
+  ws.map(([x0, t]) => ({ page, text: t, x0, x1: x0 + 20, y0: y1 - 8, y1 }));
+const yearCert = (page: number, year: string): Word[] => [
+  ...onPage(page, 30, [[40, "Zeitraum"], [100, `01.01.${year}`], [160, "bis"], [200, `31.12.${year}`]]),
+  ...onPage(page, 302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]),
+  ...onPage(page, 471, [[67, "8"], [74, "Bruttolohn"], [520, "1'000.00"]]),
+  ...onPage(page, 533, [[64, "11."], [77, "Nettolohn"], [520, "1'000.00"]]),
+];
+const twoPages = [{ width: 595, height: 842 }, { width: 595, height: 842 }];
+
+test("certificates for two periods with equal totals are not reconciled", () => {
+  const r = parseLohnausweis({ pages: twoPages, words: [...yearCert(1, "2024"), ...yearCert(2, "2025")] });
+  expect(r.reconciled).toBe(false);
+});
