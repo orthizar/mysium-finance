@@ -92,6 +92,7 @@ export const files = pgTable(
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
     uploadedBy: uuid("uploaded_by"), // null for files stored before 008
+    csvMapping: text("csv_mapping"), // the mapping the uploader picked for a CSV; null means automatic
   },
   (t) => [
     foreignKey({ name: "files_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),

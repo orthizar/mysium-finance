@@ -14,12 +14,12 @@ export interface Ingested {
   skipped?: string;
 }
 
-/** Store an upload (a ZIP is expanded) and queue a parse for each new file. */
-export async function ingest(sql: Scoped, who: Ctx, name: string, bytes: Uint8Array): Promise<Ingested[]> {
+/** Store an upload (a ZIP is expanded) and queue a parse for each new file. `csvMapping` is the mapping the uploader picked for CSVs, if any. */
+export async function ingest(sql: Scoped, who: Ctx, name: string, bytes: Uint8Array, csvMapping?: string): Promise<Ingested[]> {
   if (/\.zip$/i.test(name) || (bytes[0] === 0x50 && bytes[1] === 0x4b)) {
     const entries = unzipSync(bytes, { filter: (f) => ACCEPT.test(f.name) && !f.name.startsWith("__MACOSX") });
     const out: Ingested[] = [];
-    for (const [n, b] of Object.entries(entries)) out.push(...(await ingest(sql, who, n.replace(/^.*\//, ""), b)));
+    for (const [n, b] of Object.entries(entries)) out.push(...(await ingest(sql, who, n.replace(/^.*\//, ""), b, csvMapping)));
     return out;
   }
   if (!ACCEPT.test(name)) return [{ name, skipped: "not a PDF, camt.053 XML, CSV, image or ZIP" }];
@@ -29,7 +29,7 @@ export async function ingest(sql: Scoped, who: Ctx, name: string, bytes: Uint8Ar
   if (ext === "xml" && !isCamt053(bytes)) return [{ name, skipped: "XML, but not camt.053" }];
   // A CSV is stored only when one of the household's mappings reconciles it; otherwise it is refused, never guessed.
   if (ext === "csv") {
-    const why = await matchOnUpload(sql, who.householdId, bytes);
+    const why = await matchOnUpload(sql, who.householdId, bytes, csvMapping);
     if (why) return [{ name, skipped: why }];
   }
   const { sha256: sha } = await blobs().put(bytes);
@@ -42,6 +42,7 @@ export async function ingest(sql: Scoped, who: Ctx, name: string, bytes: Uint8Ar
       name,
       mime: MIME[ext] ?? "application/octet-stream",
       size: bytes.length,
+      csvMapping: ext === "csv" ? csvMapping : undefined,
       kind: ext === "pdf" ? kindFromName(name) : ext === "xml" ? "camt053" : ext === "csv" ? "csv" : "receipt",
     })
     .onConflictDoNothing({ target: [schema.files.householdId, schema.files.sha256] })

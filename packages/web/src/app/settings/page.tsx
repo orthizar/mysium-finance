@@ -26,6 +26,14 @@ export default async function Settings() {
         </div>
       </section>
 
+      <section className="space-y-2 rounded-xl border border-border bg-card p-4">
+        <h2 className="font-medium">CSV imports</h2>
+        <p className="text-sm text-muted-foreground">Describe your bank’s CSV export once, so that uploads of it can be read and checked.</p>
+        <Link href="/settings/csv" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4 text-sm">
+          CSV mappings
+        </Link>
+      </section>
+
       <section className="space-y-3 rounded-xl border border-border bg-card p-4">
         <h2 className="font-medium">Share from iPhone</h2>
         <p className="text-sm text-muted-foreground">

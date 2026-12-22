@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { CsvMapping } from "@finance/core";
 import { checkStorable, pickMapping } from "./csv-job";
-import { withMapping } from "./routes/csv";
+import { testMapping, withMapping } from "./routes/csv";
 
 // Synthetic data only.
 const mapping: CsvMapping = {
@@ -63,4 +63,31 @@ test("registering a mapping of the same name replaces it", () => {
   const list = withMapping([mapping, { ...mapping, name: "Other" }], { ...mapping, account: "X" });
   expect(list.map((m) => m.name)).toEqual(["Other", "Example Bank"]);
   expect(list[1]!.account).toBe("X");
+});
+
+test("a picked mapping decides an ambiguity, but must still reconcile", () => {
+  const two = [mapping, { ...mapping, name: "Copy" }];
+  const p = pickMapping(file(), two, "Copy");
+  expect(p.ok && p.mapping.name).toBe("Copy");
+  expect(pickMapping(file(undefined, "900.00"), two, "Copy").ok).toBe(false);
+  expect(pickMapping(file(), two, "Nope")).toMatchObject({ ok: false, reason: "no CSV mapping named Nope" });
+});
+
+test("testing a mapping: preview rows, parse result, problems", () => {
+  const bytes = new TextEncoder().encode(file());
+  const preview = testMapping(bytes, ";");
+  expect(preview.total).toBe(4);
+  expect(preview.rows[0]).toEqual({ line: 0, cells: ["Opening", "1'000.00", mapping.account] });
+  expect(preview).not.toHaveProperty("result");
+  expect(testMapping(bytes, ";", mapping).result).toMatchObject({ reconciled: true, count: 1, txns: [{ date: "2025-03-02", amount: -4450, text: "Pizzeria Roma" }] });
+  // An export without a balance column stays rejected.
+  expect(testMapping(bytes, ";", { ...mapping, columns: { ...mapping.columns, balance: undefined } }).result?.reconciled).toBe(false);
+  expect(testMapping(new TextEncoder().encode('a;"cut'), ";").error).toMatch(/unterminated/);
+});
+
+test("the preview keeps both ends of a long file", () => {
+  const bytes = new TextEncoder().encode(Array.from({ length: 100 }, (_, i) => `r${i}`).join("\n"));
+  const lines = testMapping(bytes, ";").rows.map((r) => r.line);
+  expect(lines).toHaveLength(23);
+  expect(lines.at(-1)).toBe(99);
 });

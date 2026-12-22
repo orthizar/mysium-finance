@@ -4,7 +4,7 @@ import { accountRegistered, coverageOf, foreignAccount, storeStatement } from ".
 import { type Run } from "./scope";
 import { blobs } from "./store";
 
-const { parses, settings, transactions, statements } = schema;
+const { files, parses, settings, transactions, statements } = schema;
 
 /** A CSV may only be a few MB of text; anything larger is not a bank export. */
 export const MAX_CSV_BYTES = 5 * 1024 * 1024;
@@ -34,7 +34,10 @@ export type Pick = { ok: true; mapping: CsvMapping; statement: ParsedStatement }
  * includes the account anchor and both statement balances. Exactly one match is used; none or
  * several is a refusal. Nothing is guessed.
  */
-export function pickMapping(text: string, mappings: CsvMapping[]): Pick {
+export function pickMapping(text: string, all: CsvMapping[], only?: string): Pick {
+  // A mapping the uploader picked narrows the choice; it still has to reconcile.
+  const mappings = only === undefined ? all : all.filter((m) => m.name === only);
+  if (only !== undefined && !mappings.length) return { ok: false, reason: `no CSV mapping named ${only}`, checks: [] };
   if (!mappings.length) return { ok: false, reason: "no CSV mapping is registered for this account owner", checks: [] };
   const tried = mappings.filter((m) => !checkStorable(m)).map((m) => ({ m, s: parseCsv(text, m) }));
   const hits = tried.filter((t) => t.s.reconciled);
@@ -50,8 +53,12 @@ const rawText = async (sha256: string) => decodeCsv(await blobs().get({ sha256 }
 export async function parseCsvFile(run: Run, file: { id: string; householdId: string; privateTo: string | null; uploadedBy: string | null; sha256: string }) {
   const fileId = file.id;
   // A short read, then the file is read and matched with no connection held, then one short write transaction.
-  const mappings = await run((sql) => loadMappings(sql, file.householdId));
-  const pick = pickMapping(await rawText(file.sha256), mappings);
+  const { mappings, chosen } = await run(async (sql) => {
+    const [row] = await db(sql).select({ csvMapping: files.csvMapping }).from(files).where(and(eq(files.id, fileId), eq(files.householdId, file.householdId)));
+    return { mappings: await loadMappings(sql, file.householdId), chosen: row?.csvMapping };
+  });
+  // A picked mapping that was deleted since falls back to the automatic choice, which is gated the same way.
+  const pick = pickMapping(await rawText(file.sha256), mappings, mappings.find((m) => m.name === chosen)?.name);
   await run((sql) => db(sql).transaction(async (tx) => {
     // Existing bookings are replaced only by a parse that reconciles and is not already covered:
     // a deleted or edited mapping must not wipe good data, so otherwise they stay and only a review parse is recorded.
@@ -77,9 +84,9 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
 }
 
 /** For the upload: whether a stored mapping matches, with a message when not. */
-export async function matchOnUpload(sql: Scoped, householdId: string, bytes: Uint8Array): Promise<string | undefined> {
+export async function matchOnUpload(sql: Scoped, householdId: string, bytes: Uint8Array, only?: string): Promise<string | undefined> {
   if (bytes.length > MAX_CSV_BYTES) return "CSV larger than 5 MB";
-  const p = pickMapping(decodeCsv(bytes), await loadMappings(sql, householdId));
+  const p = pickMapping(decodeCsv(bytes), await loadMappings(sql, householdId), only);
   if (p.ok) return undefined;
   const failed = p.checks.filter((c) => !c.ok).map((c) => c.name);
   return `CSV skipped: ${p.reason}${failed.length ? ` (failed: ${failed.join("; ")})` : ""}`;

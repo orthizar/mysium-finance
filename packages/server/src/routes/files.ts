@@ -25,8 +25,9 @@ export function fileRoutes() {
     const uploads = ([] as unknown[]).concat(body.file ?? []).filter((f): f is File => f instanceof File);
     if (!uploads.length) return c.json({ error: "no file" }, 400);
     if (uploads.reduce((a, f) => a + f.size, 0) > MAX_UPLOAD) return c.json({ error: "too large" }, 413);
+    const picked = typeof body.mapping === "string" && body.mapping ? body.mapping : undefined;
     const results = [];
-    for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), f.name, new Uint8Array(await f.arrayBuffer()))));
+    for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), f.name, new Uint8Array(await f.arrayBuffer()), picked)));
     return c.json({ results });
   });
 

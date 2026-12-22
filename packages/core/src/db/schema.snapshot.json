@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "3fb926a9-f69f-4490-97a8-7fd6bfbea1e4",
+  "id": "9317e158-1921-4da1-9c59-16cabde6d094",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -2186,6 +2186,19 @@
       "table": "files",
       "name": "uploaded_by",
       "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "csv_mapping",
+      "type": "text",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
