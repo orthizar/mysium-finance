@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { check, evidence, total, type Check, type ParsedStatement } from "./common";
+import type { CsvMapping } from "./csv";
 import { enforce } from "./host";
+import { kindFromName, parse, parseCamt053, parseCsv } from "./index";
 
 const statement = (checks: Check[], over: Partial<ParsedStatement> = {}): ParsedStatement => ({
   kind: "account",
@@ -39,4 +41,14 @@ test("a difference is accepted only within a tolerance that states its reason", 
   expect(enforce(statement([off()])).reconciled).toBe(false);
   expect(enforce(statement([off({ rappen: 1, reason: " " })])).reconciled).toBe(false);
   expect(enforce(statement([off({ rappen: 1, reason: "rounding" })])).reconciled).toBe(true);
+});
+
+test("text parsers are gated by the host and stay out of PDF routing", () => {
+  const camt = "<Document><BkToCstmrStmt><Stmt><Acct><Id><IBAN>CH9300762011623852957</IBAN></Id></Acct></Stmt></BkToCstmrStmt></Document>";
+  for (const s of [...parseCamt053(camt), parseCsv("", {} as CsvMapping)]) {
+    expect(s.reconciled).toBe(false);
+    expect(s.checks.at(-1)).toMatchObject({ name: "a check against a printed total", ok: false });
+  }
+  expect(kindFromName("export.csv")).toBe("unknown");
+  expect(parse("csv", { pages: [], words: [] })).toBeUndefined();
 });
