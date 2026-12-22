@@ -33,24 +33,31 @@ const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
 export function parseDep(pdf: PdfText): ParsedEvidence {
   const lt = wordLines(pdf.words).map(text);
   let r = parseLayout(pdf);
-  const count = documents(lt);
+  const count = documents(r.doc, lt);
   if (count > 1) r = { ...r, checks: [...r.checks, check("one document per file", 1, count)], reconciled: false };
   const account = depotNumber(lt);
   return account ? { ...r, account } : r;
 }
 
+const DATE_LINE = /^Datum:\s*(\d{2}\.\d{2}\.\d{4})/;
+const ISIN_LINE = /^ISIN\s+([A-Z]{2}[A-Z0-9]{9}\d)/;
+
+/** Per layout, the lines it reads one of. The e-tax statement reads none. */
+const READ_ONCE: Record<string, RegExp[]> = {
+  dep_buy: [DATE_LINE, ISIN_LINE, /^Kurswert\b(.*\d\.\d{2})/],
+  dep_reinvest: [DATE_LINE, ISIN_LINE, /^Kurswert\b(.*\d\.\d{2})/],
+  dep_distribution: [DATE_LINE, ISIN_LINE],
+  dep_fee: [DATE_LINE],
+  dep_holdings: [/^Depotauszug\b.*per (\d{2}\.\d{2}\.\d{4})/],
+};
+
 /**
- * Each layout reads the first position or list only. A second date, security, market value or
- * statement date means a second document follows, which would be dropped unseen.
+ * Each layout reads the first position or list only. A second value of a line it reads means a
+ * second document follows, which would be dropped unseen.
  */
-function documents(lt: string[]): number {
+function documents(layout: string, lt: string[]): number {
   const distinct = (re: RegExp) => new Set(lt.flatMap((l) => re.exec(l)?.[1] ?? [])).size;
-  return Math.max(
-    distinct(/^Datum:\s*(\d{2}\.\d{2}\.\d{4})/),
-    distinct(/^ISIN\s+([A-Z]{2}[A-Z0-9]{9}\d)/),
-    distinct(/^Kurswert\b(.*\d\.\d{2})/),
-    distinct(/^Depotauszug\b.*per (\d{2}\.\d{2}\.\d{4})/),
-  );
+  return Math.max(0, ...(READ_ONCE[layout] ?? []).map(distinct));
 }
 
 /**

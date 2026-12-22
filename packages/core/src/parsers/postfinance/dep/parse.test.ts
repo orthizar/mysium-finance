@@ -15,18 +15,18 @@ function doc(lines: string[][]): PdfText {
   return { pages: [{ width: 595, height: 842 }], words };
 }
 
-const feeDoc = (total: string, depot: string[] = ["Depot-Nr.:", "123.456.789"]) =>
-  doc([
-    ["Gebührenbelastung"],
-    ["Datum:", "31.03.2025"],
-    depot,
-    ["Depotgebühren"],
-    ["Januar", "1.56"],
-    ["Februar", "1.56"],
-    ["März", "1.56"],
-    ["Depotgebühren", "inkl.", "MWST", "4.68"],
-    ["Total", total],
-  ]);
+const feeLines = (total = "4.68", depot: string[] = ["Depot-Nr.:", "123.456.789"]) => [
+  ["Gebührenbelastung"],
+  ["Datum:", "31.03.2025"],
+  depot,
+  ["Depotgebühren"],
+  ["Januar", "1.56"],
+  ["Februar", "1.56"],
+  ["März", "1.56"],
+  ["Depotgebühren", "inkl.", "MWST", "4.68"],
+  ["Total", total],
+];
+const feeDoc = (total: string, depot?: string[]) => doc(feeLines(total, depot));
 
 test("a custody fee document reconciles and carries its depot number", () => {
   const r = parseDep(feeDoc("4.68"));
@@ -82,4 +82,15 @@ test("two holdings statements in one file do not reconcile", () => {
   const list = (date: string) => [["Depotauszug", "per", date], ["Positionsliste"], ["Total", "0.00"]];
   expect(parseDep(doc(list("31.12.2024"))).reconciled).toBe(true);
   expect(parseDep(doc([...list("31.12.2024"), ...list("31.12.2025")])).reconciled).toBe(false);
+});
+
+test("a layout is not rejected over lines it does not read", () => {
+  const isins = [["ISIN", "CH0000000001"], ["ISIN", "CH0000000002"]];
+  const dates = [["Datum:", "14.01.2026"], ["Datum:", "15.01.2026"]];
+  const kurswerte = [["Kurswert", "1.00"], ["Kurswert", "2.00"]];
+  const tax = [["E-Steuerauszug", "2025"], ...dates, ...isins, ...kurswerte];
+  expect(parseDep(doc(tax)).reconciled).toBe(true);
+  const holdings = [["Depotauszug", "per", "31.12.2025"], ["Positionsliste"], ["Total", "0.00"], ...isins, ...dates];
+  expect(parseDep(doc(holdings)).reconciled).toBe(true);
+  expect(parseDep(doc([...feeLines(), ...isins])).reconciled).toBe(true);
 });
