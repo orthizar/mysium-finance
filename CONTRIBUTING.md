@@ -32,8 +32,10 @@ Run the commands in `packages/core`.
 - [ ] The parser is imported in `parsers/registry.ts`, with a unique `kind`. `detect` claims files
       named `<kind>…`. Do not edit any version: it is derived from your sources.
 - [ ] `README.md` starts with the `boilerplate` list: headings and labels printed on every such
-      document. Never a name, place or number of a person; `^` limits an entry to the start of a
-      line.
+      document. Never a name, place or number of a person. A phrase of two or more words counts
+      anywhere. A single word may also be a surname, so list it only as a whole line, `^ … $`, with
+      `{d}` for a date, `{n}` a figure, `{i}` a token with a digit, `{b}` an IBAN, `{y}` a year and
+      `{*}` anything.
 - [ ] `src/anonymise/amounts.ts` has a rule for your `id` that recomputes the figures your checks
       derive (an empty rule if none are).
 - [ ] At least one reconciling fixture and one that must not reconcile (`<case>.broken`), made with
@@ -119,9 +121,9 @@ import { parser as musterbank } from "./musterbank/statement";
 ---
 boilerplate:
   - "Musterbank account statement"
-  - "IBAN"
-  - "Old balance"
-  - "New balance"
+  - "^ IBAN {b} $"
+  - "^ Old balance {n} $"
+  - "^ New balance {n} $"
 ---
 # musterbank.statement
 
@@ -174,18 +176,22 @@ await Bun.write(f + ".expected.json", JSON.stringify(parse("musterbank_statement
 
 `bun scripts/anonymise.ts <file.pdf> --parser <id> [--pdf]` runs offline on your machine.
 
-- Every word is replaced unless it is punctuation, a currency code or on the parser's
-  `boilerplate` list. Amounts and other figures are random, totals are recomputed, and dates move
-  by weeks (older dates, such as birth dates, become 01.01.1970). IBANs come from the synthetic
-  allow-list.
+- Every word is replaced unless it is plain punctuation, a currency code or matches the parser's
+  `boilerplate` list. Placeholders have their own shape, not the original's. Amounts and other
+  figures are random, totals are recomputed, and dates move by weeks (older dates, such as birth
+  dates, become 01.01.1970). IBANs come from the synthetic allow-list. Documents with private-use
+  characters are refused.
 - It writes only if the original reconciles, the result reconciles, and no replaced value or
   original amount is found in the result.
 - It keeps the **layout**: page sizes, word positions, the number of bookings, the number of digits
-  of each figure and the order of everything. `--pdf` also draws the result, for you to look at.
-- A boilerplate entry is kept wherever it appears, including inside a booking text. The check is not
-  proof: **read every line before committing**, and report anything personal that survived.
+  of each figure and the order of everything. Neighbouring replaced words become one, but where a
+  figure or label follows a name in the same column, or words stand far apart, their positions can
+  still hint at how long it was. `--pdf` also draws the result, for you to look at.
+- A phrase on the boilerplate list is kept wherever it appears, including inside a booking text.
+  The check is not proof: **read every line before committing**, and report anything personal that
+  survived.
 
-A salary certificate is moved by whole years instead of weeks. Scans without a text layer are not
+A salary certificate is moved by whole years, and every date on it gets a random day. Scans without a text layer are not
 supported.
 
 ### Without a real document

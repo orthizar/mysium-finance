@@ -188,7 +188,10 @@ Anonymiser and generator:
   word splits, so that no fragment of a name can slip through.
 - **Amounts are re-derived by a rule per parser** (`src/anonymise/amounts.ts`), outside the parser
   directories so that it does not change parser versions.
-- **Salary certificates move by whole years**, not weeks: their period is a calendar year. Dates
+- **Boilerplate is a list of line templates**, not of words: a single word is kept only in its
+  exact line, because headings are surnames too.
+- **Salary certificates move by whole years**, not weeks, and each date gets a random day: their
+  dates are personal to the day. Dates
   older than the year before the document's own become 01.01.1970.
 - **IBANs** are the three on the CI allow-list, so different accounts can share one.
 - **The generator** covers the six PostFinance parsers and describes their layouts itself

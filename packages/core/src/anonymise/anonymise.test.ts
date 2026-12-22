@@ -138,7 +138,7 @@ test("identifiers that look like a date or a year are replaced, not shifted", ()
   for (let seed = 0; seed < 10; seed++) {
     const line = anonymise(pdf, "postfinance.rep", seed).fixture.words.find((x) => x.y1 === 270)!.text;
     expect(line).not.toMatch(/90\.45|2025|2024|2023|Boudry|Konto/);
-    expect(line).toMatch(/ 00\.00\.0\d - 000\d /);
+    expect(line).toMatch(/000\.000\.\d{3} - ID\d{4} /);
   }
 });
 
@@ -207,7 +207,7 @@ test("a document the parser would no longer recognise is refused", () => {
 });
 
 test("the final scan catches what the replacement might miss", () => {
-  const phrases = [["Total"]];
+  const phrases = [["^", "Total"]];
   const sensitive = { words: new Set(["zurbriggen"]), digits: new Set([IBAN.toLowerCase()]) };
   const used = new Set(["29917:2"]);
   const run = (words: Word[], expected: unknown = {}) => () => scan(words, expected, phrases, used, sensitive);
@@ -244,12 +244,19 @@ test("generated documents of every layout can be anonymised, as words and as ext
   }
 });
 
-test("boilerplate lists hold words, never numbers that could be anyone's", () => {
+test("boilerplate lists hold single words only inside a whole line", () => {
   for (const p of registry) {
     const list = boilerplate(readFileSync(new URL(`../parsers/${p.id.replace(".", "/")}/README.md`, import.meta.url), "utf8"));
     expect(list.length).toBeGreaterThan(0);
-    // Digits only in anchored headings ("^12.") and the form's "10.1"-style numbers.
-    for (const entry of list) expect(/\d/.test(entry) && !/^\^[\d.]+$/.test(entry)).toBe(false);
+    for (const entry of list) {
+      const literals = entry.split(" ").filter((t) => !/^(\^|\$|-|–|%|\{.*\})$/.test(t));
+      // Digits only as the salary certificate's form numbers, at the start of a line.
+      expect([entry, literals.some((t, i) => /\d/.test(t) && !(i === 0 && entry.startsWith("^ ") && /^[\d.]+$/.test(t)))]).toEqual([entry, false]);
+      if (literals.filter((t) => /\p{L}/u.test(t)).length < 2) {
+        // "^ Lohnausweis {*}" is a title followed by the holder's name.
+        expect([entry, entry.startsWith("^ ") && (entry.endsWith(" $") || entry === "^ Lohnausweis {*}")]).toEqual([entry, true]);
+      }
+    }
   }
 });
 

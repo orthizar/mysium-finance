@@ -85,23 +85,54 @@ function tokenise(words: { text: string }[]): Token[] {
   );
 }
 
+/** Punctuation that cannot spell anything. Every other symbol is replaced like a word. */
+const PUNCTUATION = /^[-–—\/\\|:.,;!?()[\]<>+=*%&'"’‘“”«»·•°#¹²³]+$/;
+
+/** What a template's placeholder stands for. None of them is kept by matching. */
+const SLOTS: Partial<Record<string, (t: Token) => boolean>> = {
+  "{d}": (t) => t.type === "date",
+  "{n}": (t) => t.type === "num" || /^-?\d[\d'’]*$/.test(t.text),
+  "{i}": (t) => /\d/.test(t.text),
+  "{b}": (t) => t.type === "iban",
+  "{y}": (t) => /^(19|20)\d\d$/.test(t.text),
+};
+
+/** The indices of the literal words if `pattern` matches from `i`, else undefined. */
+function match(tokens: Token[], i: number, pattern: string[], toEnd: boolean): number[] | undefined {
+  const [head, ...rest] = pattern;
+  if (head === undefined) return !toEnd || i === tokens.length ? [] : undefined;
+  if (head === "{*}" || head === "{i+}") {
+    const least = head === "{*}" ? 0 : 1;
+    for (let j = i + least; j <= tokens.length; j++) {
+      if (head === "{i+}" && !SLOTS["{i}"]!(tokens[j - 1]!)) return undefined;
+      const found = match(tokens, j, rest, toEnd);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  const t = tokens[i];
+  if (!t) return undefined;
+  const slot = SLOTS[head];
+  if (slot ? !slot(t) : t.text !== head && t.text !== `${head}:`) return undefined;
+  const found = match(tokens, i + 1, rest, toEnd);
+  return found && (slot ? found : [i, ...found]);
+}
+
 /**
- * Mark punctuation, currencies and boilerplate phrases (whole tokens, case-sensitive). A phrase
- * written "^…" counts only at the start of a line: headings like "12." or "Mai" are also days,
- * house numbers and surnames.
+ * Mark punctuation, currencies and boilerplate (case-sensitive). A plain phrase counts anywhere; a
+ * template starting "^" only from the start of the line, and one ending "$" only up to its end.
+ * Single words are surnames too (Preis, Kurs, Mai), so READMEs may list them only as "^ … $".
  */
 function markKept(tokens: Token[], phrases: string[][]) {
-  const same = (t: string, p: string) => t === p || t === `${p}:`;
-  tokens.forEach((t, i) => {
-    if (!/[\p{L}\p{N}]/u.test(t.text) || CURRENCIES.has(t.text)) t.keep = true;
-    for (let p of phrases) {
-      if (p[0]!.startsWith("^")) {
-        if (i > 0) continue;
-        p = [p[0]!.slice(1), ...p.slice(1)];
-      }
-      if (p.every((part, j) => tokens[i + j] && same(tokens[i + j]!.text, part))) for (let j = 0; j < p.length; j++) tokens[i + j]!.keep = true;
+  for (const t of tokens) if (PUNCTUATION.test(t.text) || CURRENCIES.has(t.text)) t.keep = true;
+  for (const phrase of phrases) {
+    const fromStart = phrase[0] === "^";
+    const toEnd = phrase.at(-1) === "$";
+    const pattern = phrase.slice(fromStart ? 1 : 0, toEnd ? -1 : undefined);
+    for (let i = 0; i < (fromStart ? 1 : tokens.length); i++) {
+      for (const k of match(tokens, i, pattern, toEnd) ?? []) tokens[k]!.keep = true;
     }
-  });
+  }
 }
 
 /** Letters and digits only, case and accents folded: how the leak scan compares. */
@@ -164,14 +195,49 @@ function fresh(value: number, dp: number, used: Set<string>, r: Random): number 
   return Math.sign(value) * v;
 }
 
-function shiftDate(date: string, weeks: number, years: number, oldest: number): string {
+function shiftDate(date: string, weeks: number, oldest: number): string {
   const m = /^(\d{2})(\.\s?)(\d{2})\.\s?(\d{2}|\d{4})$/.exec(date)!;
   const year = fullYear(m[4]!);
   // Anything older than the statement's own period is likely a birth date: not even shifted.
-  const d = year < oldest ? new Date(Date.UTC(1970, 0, 1)) : new Date(Date.UTC(year - years, Number(m[3]) - 1, Number(m[1]) - weeks * 7));
+  const d = year < oldest ? new Date(Date.UTC(1970, 0, 1)) : new Date(Date.UTC(year, Number(m[3]) - 1, Number(m[1]) - weeks * 7));
   const two = (n: number) => String(n).padStart(2, "0");
   const y = m[4]!.length === 2 ? two(d.getUTCFullYear() % 100) : String(d.getUTCFullYear());
   return [two(d.getUTCDate()), two(d.getUTCMonth() + 1), y].join(m[2]!);
+}
+
+/**
+ * A salary certificate's dates are personal to the day (entry, exit, a child's birthday). Each gets
+ * a random day of its moved year, in the original order, never a day and month the original prints.
+ */
+function salaryDates(dates: string[], years: number, oldest: number, r: Random): (date: string) => string {
+  const parts = (date: string) => {
+    const [d, m, y] = date.split(".").map((p) => p.trim()) as [string, string, string];
+    return { d: Number(d), m: Number(m), y: fullYear(y), short: y.length === 2, gap: /\.(\s?)/.exec(date)![1]! };
+  };
+  const two = (n: number) => String(n).padStart(2, "0");
+  const iso = (date: string) => {
+    const p = parts(date);
+    return `${p.y}-${two(p.m)}-${two(p.d)}`;
+  };
+  const printed = new Set(dates.map((date) => iso(date).slice(5)));
+  const to = new Map<string, Date>();
+  const all = [...new Set(dates.map(iso))].sort();
+  for (const year of new Set(all.map((d) => Number(d.slice(0, 4))))) {
+    const own = all.filter((d) => d.startsWith(`${year}-`));
+    const picked = new Set<number>();
+    while (picked.size < Math.min(own.length, 300)) {
+      const day = new Date(Date.UTC(year - years, 0, r.int(1, 365)));
+      if (!printed.has(day.toISOString().slice(5, 10))) picked.add(day.getTime());
+    }
+    [...picked].sort((a, b) => a - b).forEach((t, i) => to.set(own[i]!, new Date(t)));
+  }
+  return (date) => {
+    const p = parts(date);
+    // Older than the document's own period: likely a birth date.
+    const d = p.y < oldest ? new Date(Date.UTC(1970, 0, 1)) : (to.get(iso(date)) ?? new Date(Date.UTC(1970, 0, 1)));
+    const y = p.short ? two(d.getUTCFullYear() % 100) : String(d.getUTCFullYear());
+    return [two(d.getUTCDate()), two(d.getUTCMonth() + 1), y].join(`.${p.gap}`);
+  };
 }
 
 const letters = (i: number): string => (i < 26 ? String.fromCharCode(65 + i) : letters(Math.floor(i / 26) - 1) + letters(i % 26));
@@ -193,28 +259,23 @@ function placeholders(sensitive: Sensitive) {
     taken.add(out);
     return out;
   };
-  function* names(person: boolean) {
-    yield* person ? PERSONS : MERCHANTS;
-    for (const stem of ["Platzhalter", "Qx", "Zq"]) for (let i = 0; i < 2000; i++) yield `${person ? stem.toUpperCase() : stem} ${letters(i)}`;
+  function* names() {
+    yield* [...MERCHANTS, ...PERSONS];
+    for (const stem of ["Platzhalter", "Qx", "Zq"]) for (let i = 0; i < 2000; i++) yield `${stem} ${letters(i)}`;
+  }
+  /** One of three shapes, chosen by what a parser needs to read; never the original's. */
+  function* identifiers(original: string) {
+    const account = /^[\d ]+$/.test(original) && original.replace(/ /g, "").length >= 12;
+    const dotted = /^\d+([.-]\d+)+$/.test(original);
+    for (let i = 1; i < 500; i++) {
+      const n = String(i).padStart(4, "0");
+      yield account ? `0000 0000 ${n}` : dotted ? `000.000.${n.slice(1)}` : `ID${n}`;
+    }
   }
   let ibans = 0;
   return {
-    text(original: string) {
-      const caps = original === original.toUpperCase() && /\p{Lu}/u.test(original);
-      const out = claim(`t:${original}`, names(caps && original.includes(" ")));
-      return caps ? out.toUpperCase() : out;
-    },
-    /** Same punctuation and length: digits become 0…0n, letters X. */
-    identifier(original: string) {
-      const n = (original.match(/\d/g) ?? []).length;
-      function* shaped() {
-        for (let i = 1; i < 500; i++) {
-          const digits = [...String(i).padStart(n, "0").slice(-n)];
-          yield original.replace(/\p{L}/gu, i < 100 ? "X" : "Q").replace(/\d/g, () => digits.shift()!);
-        }
-      }
-      return claim(`i:${original}`, shaped());
-    },
+    text: (original: string) => claim(`t:${original}`, names()),
+    identifier: (original: string) => claim(`i:${original}`, identifiers(original)),
     iban(original: string) {
       const compact = original.replace(/ /g, "");
       // Few allow-listed IBANs exist, so different accounts may share one.
@@ -222,7 +283,7 @@ function placeholders(sensitive: Sensitive) {
       let out = made.get(`b:${compact}`);
       if (!out) made.set(`b:${compact}`, (out = free[ibans++ % free.length]));
       if (!out) fail("no synthetic IBAN is free");
-      return original.includes(" ") ? spacedIban(out) : out;
+      return spacedIban(out);
     },
     isin(original: string) {
       return claim(`n:${original}`, Array.from({ length: 999 }, (_, i) => `CH${String(i + 1).padStart(10, "0")}`));
@@ -269,12 +330,38 @@ function rows(pdf: PdfText, parserId: string, phrases: string[][]): Row[] {
         words = [...words.filter((w) => !right.includes(w)), one].sort((a, b) => a.x0 - b.x0);
       }
     }
-    const tokens = tokenise(words);
-    markKept(tokens, phrases);
-    // Whole francs in the salary certificate's figure column are amounts too.
-    if (salary) for (const t of tokens) if (!t.keep && words[t.word]!.x0 >= edge && /^-?\d[\d'’]*$/.test(t.text)) t.type = "num";
-    return { page: words[0]!.page, text: words.map((w) => w.text).join(" "), words, tokens, cells: [] };
+    const read = (ws: Word[]) => {
+      const tokens = tokenise(ws);
+      markKept(tokens, phrases);
+      // Whole francs in the salary certificate's figure column are amounts too.
+      if (salary) for (const t of tokens) if (!t.keep && ws[t.word]!.x0 >= edge && /^-?\d[\d'’]*$/.test(t.text)) t.type = "num";
+      return tokens;
+    };
+    words = mergeReplaced(words, read(words));
+    return { page: words[0]!.page, text: words.map((w) => w.text).join(" "), words, tokens: read(words), cells: [] };
   });
+}
+
+/**
+ * Neighbouring words that are replaced as a whole become one: otherwise the start of the second
+ * would still tell how long the first was. Only across a word gap, so columns stay apart.
+ */
+function mergeReplaced(words: Word[], tokens: Token[]): Word[] {
+  const kind = (i: number) => {
+    const own = tokens.filter((t) => t.word === i);
+    if (!own.length || own.some((t) => t.keep || t.type !== "other")) return undefined;
+    return own.every((t) => /\d/.test(t.text)) ? "identifier" : own.some((t) => /\d/.test(t.text)) ? undefined : "text";
+  };
+  const out: Word[] = [];
+  let open: string | undefined;
+  words.forEach((w, i) => {
+    const last = out.at(-1);
+    const k = kind(i);
+    if (last && k && k === open && w.x0 - last.x1 < 8) out[out.length - 1] = { ...last, text: `${last.text} ${w.text}`, x1: w.x1 };
+    else out.push(w);
+    open = k;
+  });
+  return out;
 }
 
 /** One attempt with one set of random values. */
@@ -300,6 +387,8 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
   const printed = all.filter((t) => t.type === "date").map((t) => fullYear(/\d+$/.exec(t.text)![0]));
   const maxYear = Math.max(0, ...printed.filter((y) => y <= thisYear + 1));
   const make = placeholders(sensitive);
+  const printedDates = all.filter((t) => !t.keep && t.type === "date").map((t) => t.text);
+  const moved = years ? salaryDates(printedDates, years, maxYear - 1, r) : (date: string) => shiftDate(date, weeks, maxYear - 1);
 
   // Figures first: new values everywhere, then the parser's rule derives the totals.
   const figures = new Map<Token, Cell & { trailing: boolean; separator: string; whole: boolean }>();
@@ -326,21 +415,23 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
       let out = "";
       let at = 0;
       let changed = false;
+      let placeheld = false;
       for (let k = 0; k < own.length; k++) {
         const t = own[k]!;
         let end = t.end;
         let value = t.text;
         if (t.keep) kept++;
-        else if (t.type === "date") value = shiftDate(t.text, weeks, years, maxYear - 1);
+        else if (t.type === "date") value = moved(t.text);
         else {
           replaced++;
           const f = figures.get(t);
+          placeheld ||= !f;
           if (f) value = f.whole ? format(Math.round(f.value / 100), 0, f.trailing, f.separator) : format(f.value, f.dp, f.trailing, f.separator);
           else if (t.type === "iban") value = make.iban(t.text);
           // A title's year ("Zinsabschluss 2025"); an older one could be a year of birth.
           else if (/^20\d\d$/.test(t.text) && Number(t.text) >= maxYear - 1 && /^(Zinsabschluss|E-Steuerauszug)$/.test(l.tokens[l.tokens.indexOf(t) - 1]?.text ?? "")) value = String(Number(t.text) - Math.max(years, 1));
           else if (/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(t.text)) value = make.isin(t.text);
-          else if (/^\d+(,\d+)?%$/.test(t.text)) value = t.text.replace(/\d/g, () => String(r.int(1, 9)));
+          else if (/^\d+(,\d+)?%$/.test(t.text)) value = `${r.int(1, 9)},${r.int(1, 9)}%`;
           else {
             // A run of words (or of numbers) is one value: "Pizzeria Roma", "0000 0000 0000".
             const digit = /\d/.test(t.text);
@@ -359,7 +450,8 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
       out += w.text.slice(at);
       let { x0, x1 } = w;
       if (changed) {
-        const width = ((w.x1 - w.x0) / Math.max(w.text.length, 1)) * out.length;
+        // A placeholder's width comes from the font size, not from how wide the original was.
+        const width = (placeheld ? (w.y1 - w.y0) * 0.5 : (w.x1 - w.x0) / Math.max(w.text.length, 1)) * out.length;
         // A figure is right-aligned to its column; text keeps its left edge and stays clear of the next word.
         if (own.length === 1 && own[0]!.type === "num") x0 = x1 - width;
         else {
@@ -412,6 +504,8 @@ const counts = (r: ParsedDoc) => (r.kind === "evidence" ? `${r.trades.length}/${
 export function anonymise(pdf: PdfText, parserId: string, seed = crypto.getRandomValues(new Uint32Array(1))[0]!): Anonymised {
   const parser = registry.find((p) => p.id === parserId);
   if (!parser || !RULES[parserId]) fail(`unknown parser; use one of: ${Object.keys(RULES).join(", ")}`);
+  // A font may draw letters at private or unassigned code points: they cannot be judged.
+  if (pdf.words.some((w) => /[\p{Co}\p{Cn}]/u.test(w.text))) fail("the document uses private-use or unassigned characters, which cannot be checked");
   const run = (input: PdfText): ParsedDoc | undefined => {
     try {
       return parse(parser.kind, input);

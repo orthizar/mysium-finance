@@ -1,22 +1,19 @@
 ---
-# Words the anonymiser keeps (whole words or phrases). Never a person's name, place or number.
+# Text the anonymiser keeps. A phrase of two or more words counts anywhere. A single word counts
+# only in a whole line written "^ … $": {d} date, {n} figure, {i} token with a digit ({i+} several),
+# {b} IBAN, {y} year, {*} anything (which is not kept). Never a person's name, place or number.
 boilerplate:
-  - "PostFinance"
-  - "Kontoauszug"
-  - "Buchungsnachweis"
-  - "IBAN"
-  - "Datum"
-  - "Text"
-  - "Gutschrift"
-  - "Lastschrift"
-  - "Valuta"
-  - "Saldo"
-  - "Kontostand"
-  - "Total"
-  - "Übertrag"
+  - "^ Kontoauszug {d} - {d} $"
+  - "^ Buchungsnachweis $"
+  - "^ IBAN {b} $"
+  - "^ Datum Text Gutschrift Lastschrift Valuta Saldo $"
+  - "^ Kontostand {n} $"
+  - "^ {d} Kontostand {n} $"
+  - "^ Total {n} {n} $"
+  - "^ {d} Total {n} {n} $"
+  - "^ Übertrag {n} $"
   - "Bitte überprüfen"
   - "Freundliche Grüsse"
-  - "Seite"
 ---
 # postfinance.rep
 

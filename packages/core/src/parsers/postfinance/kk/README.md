@@ -1,10 +1,11 @@
 ---
-# Words the anonymiser keeps (whole words or phrases). Never a person's name, place or number.
+# Text the anonymiser keeps. A phrase of two or more words counts anywhere. A single word counts
+# only in a whole line written "^ … $": {d} date, {n} figure, {i} token with a digit ({i+} several),
+# {b} IBAN, {y} year, {*} anything (which is not kept). Never a person's name, place or number.
 boilerplate:
-  - "PostFinance"
-  - "Kartenkonto"
-  - "Rechnungsperiode"
-  - "Übersichtsperiode"
+  - "^ Kartenkonto {i+} $"
+  - "^ Rechnungsperiode {d} – {d} $"
+  - "^ Übersichtsperiode {d} – {d} $"
   - "Saldo letzte Rechnung"
   - "Saldo letzte Übersicht"
   - "Total Zahlungen"
@@ -12,19 +13,15 @@ boilerplate:
   - "Saldo neue Rechnung"
   - "Saldo neue Übersicht"
   - "Total Kartenkonto"
-  - "Total"
   - "Ihre Zahlungen"
-  - "Transaktionen"
-  - "Buchung"
-  - "Einkauf"
+  - "^ Transaktionen $"
+  - "^ Buchung Einkauf Betrag in CHF $"
   - "Betrag in CHF"
-  - "Zahlung"
-  - "Kurs"
-  - "vom"
-  - "Bearbeitungszuschlag"
-  - "Übertrag"
-  - "Seite"
-  - "Visa"
+  - "^ {d} Zahlung {n} $"
+  - "^ Kurs {n} vom {d} $"
+  - "^ Bearbeitungszuschlag CHF {n} $"
+  - "^ Bearbeitungszuschlag {n} % CHF {n} $"
+  - "^ Übertrag {n} $"
 ---
 # postfinance.kk
 
