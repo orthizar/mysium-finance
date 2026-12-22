@@ -35,6 +35,8 @@ export function parseDep(pdf: PdfText): ParsedEvidence {
   let r = parseLayout(pdf);
   const count = documents(r.doc, lt);
   if (count > 1) r = { ...r, checks: [...r.checks, check("one document per file", 1, count)], reconciled: false };
+  const depots = new Set(depotNumbers(lt).map((n) => n.replace(/\D/g, "")));
+  if (depots.size > 1) r = { ...r, checks: [...r.checks, check("one depot per file", 1, depots.size)], reconciled: false };
   const account = depotNumber(lt);
   return account ? { ...r, account } : r;
 }
@@ -65,11 +67,12 @@ function documents(layout: string, lt: string[]): number {
  * a token of digits joined by single "." or "-", so a date or number after it is never part of it. "Depotauszug" and "Depotgebühren" never match: a number must follow.
  */
 export function depotNumber(lines: string[]): string | undefined {
-  for (const l of lines) {
-    const m = /\bDepot[-\s]?(?:Nr\.?|nummer)\s*:?\s*(\d+(?:[.-]\d+)*)(?![\d.-]*\d)/i.exec(l);
-    if (m) return m[1];
-  }
-  return undefined;
+  return depotNumbers(lines)[0];
+}
+
+function depotNumbers(lines: string[]): string[] {
+  const re = /\bDepot[-\s]?(?:Nr\.?|nummer)\s*:?\s*(\d+(?:[.-]\d+)*)(?![\d.-]*\d)/gi;
+  return lines.flatMap((l) => [...l.matchAll(re)].map((m) => m[1]!));
 }
 
 function parseLayout(pdf: PdfText): ParsedEvidence {

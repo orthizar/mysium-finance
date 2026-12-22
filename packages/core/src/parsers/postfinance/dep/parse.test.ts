@@ -94,3 +94,9 @@ test("a layout is not rejected over lines it does not read", () => {
   expect(parseDep(doc(holdings)).reconciled).toBe(true);
   expect(parseDep(doc([...feeLines(), ...isins])).reconciled).toBe(true);
 });
+
+test("two depot numbers in one file do not reconcile", () => {
+  const with_ = (second: string) => doc([...feeLines(), ["Depot-Nr.:", second]]);
+  expect(parseDep(with_("987.654.321")).reconciled).toBe(false);
+  expect(parseDep(with_("123-456-789")).reconciled).toBe(true);
+});
