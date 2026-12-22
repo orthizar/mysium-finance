@@ -34,6 +34,27 @@ test("salary needs four months over CHF 500", () => {
   expect(salarySources(rows.slice(0, 3)).size).toBe(0);
 });
 
+test("salary from a school or hospital is income, not the seed's expense category", () => {
+  for (const counterparty of ["Schule Musterdorf", "Spital Muster AG"]) {
+    const rows = ["01", "02", "03", "04"].map((m) => ({ amount: 400000, counterparty, month: `2025-${m}` }));
+    const pay = salarySources(rows);
+    expect(ruleLabel(t({ counterparty, amount: 400000 }), [], [], [], pay)?.category).toBe("income.salary");
+  }
+});
+
+test("salary detection leaves refunds, payments, cash, savings and user rules alone", () => {
+  const pay = new Set(["SPITAL MUSTER", "COOP", "BARGELD EINZAHLUNG", "REVOLUT"]);
+  const label = (counterparty: string, amount: number, rules: Parameters<typeof ruleLabel>[1] = []) =>
+    ruleLabel(t({ counterparty, amount }), rules, [], [], pay)?.category;
+  expect(label("Spital Muster AG", 4000)).toBe("health.medical"); // small refund from the employer
+  expect(label("Spital Muster AG", -400000)).toBe("health.medical");
+  expect(label("Coop Bern", 2000)).toBe("food.groceries");
+  expect(label("Dental Muster", 90000)).toBe("health.dental"); // large refund, not a salary source
+  expect(label("Bargeld Einzahlung", 90000)).toBe("other.cash");
+  expect(label("Revolut", 90000)).toBe("savings.external");
+  expect(label("Spital Muster AG", 400000, [{ field: "merchant", pattern: "SPITAL", category_id: "income.other" }])).toBe("income.other");
+});
+
 test("classifier generalises from merchant tokens", () => {
   const c = new Classifier();
   for (let i = 0; i < 5; i++) {
