@@ -52,3 +52,9 @@ test("text parsers are gated by the host and stay out of PDF routing", () => {
   expect(kindFromName("export.csv")).toBe("unknown");
   expect(parse("csv", { pages: [], words: [] })).toBeUndefined();
 });
+
+test("a result that already fails is not also blamed on the missing total", () => {
+  const r = enforce({ kind: "account", account: "", opening: 0, closing: 0, txns: [], checks: [{ name: "header found", expected: 1, actual: 0, ok: false }], reconciled: true });
+  expect(r.checks.length).toBe(1);
+  expect(r.reconciled).toBe(false);
+});
