@@ -20,6 +20,8 @@ COPY packages/core packages/core
 COPY packages/server packages/server
 # A new named volume takes its owner from the image: without this it belongs to root and nothing can be stored.
 RUN mkdir -p /data/files && chown 99:100 /data/files
+# Start is refused when this directory has no volume or bind mount.
+ENV FINANCE_VOLUME_DIR=/data/files
 USER 99:100
 EXPOSE 8080
 ENTRYPOINT ["bun", "run", "--cwd", "packages/server"]

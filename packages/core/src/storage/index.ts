@@ -17,7 +17,7 @@ type Env = Record<string, string | undefined>;
  */
 export function storeFromEnv(env: Env = process.env): BlobStore {
   const driver = env.FINANCE_STORAGE || "local";
-  if (driver === "local") return new LocalStore(env.FINANCE_FILES_DIR || "/data/files");
+  if (driver === "local") return new LocalStore(env.FINANCE_FILES_DIR || "/data/files", { volumeDir: env.FINANCE_VOLUME_DIR });
   if (driver !== "s3") throw new Error(`FINANCE_STORAGE must be "local" or "s3", not "${driver}"`);
   const need = (name: string) => {
     const value = env[name];

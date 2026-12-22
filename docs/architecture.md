@@ -42,8 +42,12 @@ writable by uid 99), or one key of the bucket is listed, which proves the endpoi
 and the bucket but not the right to write. With S3 they therefore need the server to be up; Compose
 restarts them until it is.
 
+The server image also refuses to start when `/data/files` has no volume or bind mount (originals
+would live in the container and be lost with it), and warns for another `FINANCE_FILES_DIR` outside
+a mount. This is the image's `FINANCE_VOLUME_DIR`; outside the image it is unset and nothing is asked.
+
 An upload is written to the store before its database transaction opens, so a slow bucket holds no
-connection. Inside the transaction `putBlob` looks again under the hash's lock (see Deleting a file).
+connection; a failure there is only logged. Inside the transaction `putBlob` looks again under the hash's lock (see Deleting a file).
 
 **Encryption at rest is the operator's layer.** The application does not encrypt originals: use an
 encrypted volume (LUKS, FileVault, ZFS) locally, or server-side encryption on the bucket (SSE-S3

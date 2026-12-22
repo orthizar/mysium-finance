@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { S3Client } from "bun";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BlobNotFoundError, copyBlobs, LocalStore, S3Store, sha256Of, storeFromEnv, type BlobRef, type BlobStore } from ".";
@@ -221,6 +221,27 @@ describe("startup check", () => {
     } finally {
       chmodSync(readonly, 0o700);
     }
+  });
+
+  test("local, in a container: the image's data directory must be on a mount, another one is warned about", async () => {
+    const root = realpathSync(dir());
+    const table = join(dir(), "mountinfo");
+    const mounts = (...points: string[]) => writeFileSync(table, ["/", ...points].map((p, i) => `${i} 1 0:${i} / ${p} rw - ext4 x rw`).join("\n"));
+    const check = (volumeDir?: string) => new LocalStore(root, { volumeDir, mountinfo: table }).check();
+
+    mounts("/elsewhere", `${root}-other`);
+    await expect(check(root)).rejects.toThrow("not on a mounted volume");
+    await check(); // outside an image nothing is asked
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    await check("/data/files");
+    expect(warn.mock.calls.join()).toContain("not on a mounted volume");
+    warn.mockClear();
+    for (const point of [root, join(root, "..")]) {
+      mounts(realpathSync(point).replaceAll(" ", "\\040"));
+      await check(root);
+    }
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   test("s3: a missing bucket or refused credentials are named, without the secret", async () => {

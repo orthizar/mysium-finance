@@ -31,11 +31,16 @@ function refused(name: string, bytes: Uint8Array): string | undefined {
 /**
  * Before the upload's transaction: put into the store what `ingest` is going to store. CSVs are left
  * out, because whether one is kept depends on the household's mappings, which only the transaction reads.
+ * Best effort: a failure is logged, and `putBlob` in the transaction still has to succeed.
  */
 export async function prestore(name: string, bytes: Uint8Array): Promise<void> {
-  if (isZip(name, bytes)) {
-    for (const [n, b] of unzipped(bytes)) await prestore(n, b);
-  } else if (!refused(name, bytes) && extension(name) !== "csv") await prestoreBlob(bytes);
+  try {
+    if (isZip(name, bytes)) {
+      for (const [n, b] of unzipped(bytes)) await prestore(n, b);
+    } else if (!refused(name, bytes) && extension(name) !== "csv") await prestoreBlob(bytes);
+  } catch (e) {
+    console.warn(`[upload] could not write to the store ahead of the transaction: ${e instanceof Error ? e.message : e}`);
+  }
 }
 
 /** Store an upload (a ZIP is expanded) and queue a parse for each new file. */
