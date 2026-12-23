@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "ca13f473-12f0-46f9-8cf8-c560e4bad08d",
+  "id": "4bb332a4-2a3e-4eb4-992c-b1c4063ab86b",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -2853,6 +2853,19 @@
       "notNull": true,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "memberships",
+      "name": "llm_enabled",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
       "generated": null,
       "identity": null,
       "entityType": "columns"

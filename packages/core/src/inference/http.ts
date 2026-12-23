@@ -3,6 +3,9 @@ import { BadAnswer, Unavailable } from "./contract";
 /** Below the 10-minute job lease (jobs.ts), so a slow call ends before the job is handed out again. */
 export const CALL_TIMEOUT_MS = 5 * 60_000;
 
+/** Far above any answer or model list; a server that sends more is not read further. */
+export const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
 /** What an adapter is built from (`inferenceFromEnv`). */
 export interface ProviderConfig {
   /** No trailing slash, and without the path the adapter adds. */
@@ -21,7 +24,7 @@ type Obj = Record<string, any>;
  */
 export async function call(url: string, init: { headers?: Record<string, string>; body?: unknown; signal: AbortSignal; timeoutMs?: number }): Promise<Obj> {
   let res: Response;
-  let text: string;
+  let text: string | null = "";
   try {
     res = await fetch(url, {
       method: init.body === undefined ? "GET" : "POST",
@@ -30,7 +33,8 @@ export async function call(url: string, init: { headers?: Record<string, string>
       redirect: "error",
       signal: AbortSignal.any([init.signal, AbortSignal.timeout(init.timeoutMs ?? CALL_TIMEOUT_MS)]),
     });
-    text = await res.text();
+    if (res.ok) text = await read(res);
+    else await res.body?.cancel();
   } catch (e) {
     throw new Unavailable(`the inference provider could not be reached (${(e as Error).name})`);
   }
@@ -39,6 +43,7 @@ export async function call(url: string, init: { headers?: Record<string, string>
     if ([401, 403, 404, 408, 429].includes(res.status) || res.status >= 500) throw new Unavailable(msg);
     throw new BadAnswer(msg);
   }
+  if (text === null) throw new BadAnswer("the inference provider's response is too large");
   try {
     const body: unknown = JSON.parse(text);
     if (typeof body === "object" && body !== null) return body as Obj;
@@ -46,6 +51,18 @@ export async function call(url: string, init: { headers?: Record<string, string>
     // below
   }
   throw new BadAnswer("the inference provider did not answer with a JSON object");
+}
+
+/** The body as text, or null (and the connection dropped) once it passes the cap. Counted after decompression. */
+async function read(res: Response): Promise<string | null> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of res.body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_RESPONSE_BYTES) return null; // leaving the loop cancels the stream
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /** `probe` succeeded and said yes. */

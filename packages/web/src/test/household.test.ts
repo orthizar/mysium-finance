@@ -19,7 +19,7 @@ import {
 } from "../lib/household";
 
 const member = (o: Record<string, unknown> = {}) => ({ userId: "u1", username: "anna", displayName: null, role: "admin", isMe: true, ...o });
-const off = { enabled: false, provider: null };
+const off = { enabled: false, mine: false, provider: null };
 const account = (o: Record<string, unknown> = {}) => ({
   id: "a1",
   number: "CH9300762011623852957",
@@ -42,8 +42,8 @@ describe("response validation", () => {
   test("the inference opt-in and provider", () => {
     const base = { id: "h", name: "n", role: "admin", members: [member()] };
     const provider = { name: "ollama", destination: "ollama:11434", model: "m", visionModel: null };
-    expect(parseHousehold({ ...base, inference: { enabled: true, provider } }).inference).toEqual({ enabled: true, provider });
-    for (const inference of [undefined, {}, { enabled: "yes", provider: null }, { enabled: true }, { enabled: true, provider: { name: "ollama" } }]) {
+    expect(parseHousehold({ ...base, inference: { enabled: true, mine: false, provider } }).inference).toEqual({ enabled: true, mine: false, provider });
+    for (const inference of [undefined, {}, { enabled: "yes", provider: null }, { enabled: true, mine: true }, { enabled: true, provider: null }, { enabled: true, mine: true, provider: { name: "ollama" } }]) {
       expect(() => parseHousehold({ ...base, inference })).toThrow(ContractError);
     }
   });

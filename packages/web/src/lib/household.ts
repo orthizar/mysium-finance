@@ -18,8 +18,8 @@ export interface Household {
   name: string;
   role: Role;
   members: Member[];
-  /** Model inference: the household's opt-in, and the provider the operator configured (null: none). */
-  inference: { enabled: boolean; provider: Provider | null };
+  /** Model inference: the household's opt-in, my own (for my private documents), and the provider the operator configured (null: none). */
+  inference: { enabled: boolean; mine: boolean; provider: Provider | null };
 }
 
 export interface Provider {
@@ -79,11 +79,12 @@ export function parseMember(v: unknown): Member {
 
 function parseInference(v: unknown): Household["inference"] {
   const o = obj(v, "inference");
-  if (o.provider === null) return { enabled: bool(o, "enabled"), provider: null };
+  const flags = { enabled: bool(o, "enabled"), mine: bool(o, "mine") };
+  if (o.provider === null) return { ...flags, provider: null };
   const p = obj(o.provider, "provider");
   const vm = p.visionModel;
   if (vm !== null && typeof vm !== "string") throw new ContractError("visionModel: expected a string or null");
-  return { enabled: bool(o, "enabled"), provider: { name: str(p, "name"), destination: str(p, "destination"), model: str(p, "model"), visionModel: vm } };
+  return { ...flags, provider: { name: str(p, "name"), destination: str(p, "destination"), model: str(p, "model"), visionModel: vm } };
 }
 
 export function parseHousehold(v: unknown): Household {

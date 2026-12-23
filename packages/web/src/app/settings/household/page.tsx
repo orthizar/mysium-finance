@@ -51,7 +51,7 @@ export default async function HouseholdPage() {
             page.
           </p>
           <Members household={res.household} />
-          {(res.household.inference.provider || res.household.inference.enabled) && <Inference household={res.household} />}
+          {(res.household.inference.provider || res.household.inference.enabled || res.household.inference.mine) && <Inference household={res.household} />}
         </>
       )}
     </div>

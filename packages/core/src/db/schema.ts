@@ -70,6 +70,8 @@ export const memberships = pgTable(
     householdId: uuid("household_id").notNull(),
     userId: uuid("user_id").notNull(),
     role: text().notNull(),
+    /** 020: the member's own opt-in, for their private documents; written by set_member_llm only. */
+    llmEnabled: boolean("llm_enabled").notNull().default(false),
   },
   (t) => [
     primaryKey({ name: "memberships_pkey", columns: [t.householdId, t.userId] }),

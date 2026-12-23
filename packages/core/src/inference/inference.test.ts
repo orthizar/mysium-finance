@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { anthropic, BadAnswer, checkShape, Gate, inferenceConfigFromEnv, inferenceFromEnv, ollama, openai, Unavailable, type Inference, type JsonSchema, type ProviderConfig, type Request } from "./index";
+import { anthropic, BadAnswer, checkShape, Gate, inferenceConfigFromEnv, inferenceTargetFromEnv, MAX_RESPONSE_BYTES, inferenceFromEnv, ollama, openai, Unavailable, type Inference, type JsonSchema, type ProviderConfig, type Request } from "./index";
 
 // Every provider here is an in-process fake: no real one is ever called. Synthetic data only.
 
@@ -94,6 +94,13 @@ for (const p of [OPENAI, ANTHROPIC, OLLAMA]) {
         expect(e.message).toBe(`the inference provider answered ${status}`);
         expect(await inf.available(live())).toBe(false);
       }
+    });
+
+    test("a response over the size cap is dropped as BadAnswer", async () => {
+      respond = () => new Response(JSON.stringify({ ...p.reply(GOOD), padding: "x".repeat(MAX_RESPONSE_BYTES) }));
+      const e = await inf.complete(req()).catch((x) => x);
+      expect(e).toBeInstanceOf(BadAnswer);
+      expect(e.message).toContain("too large");
     });
 
     test("a redirect is not followed, so nothing goes to another address", async () => {
@@ -192,6 +199,23 @@ describe("configuration", () => {
     expect(() => inferenceFromEnv({ ...set, FINANCE_LLM_API_KEY_FILE: "/does/not/exist" })).toThrow("cannot read");
   });
 
+  test("a key put into _FILE by mistake is not printed", () => {
+    let message = "";
+    try {
+      inferenceFromEnv({ ...set, FINANCE_LLM_API_KEY_FILE: "sk-test-not-a-path" });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain("cannot read FINANCE_LLM_API_KEY_FILE");
+    expect(message).not.toContain("sk-test");
+  });
+
+  test("the target (what the backend reads) needs no key and never reads one", () => {
+    const env = { FINANCE_LLM_PROVIDER: "anthropic", FINANCE_LLM_MODEL: "m", FINANCE_LLM_API_KEY_FILE: "/does/not/exist" };
+    expect(inferenceTargetFromEnv(env)).toEqual({ provider: "anthropic", baseUrl: "https://api.anthropic.com", model: "m", visionModel: undefined });
+    expect(inferenceTargetFromEnv({})).toBeNull();
+  });
+
   test("addresses and keys", () => {
     expect(inferenceConfigFromEnv(set)).toMatchObject({ provider: "ollama", baseUrl: "http://ollama:11434", model: "m", visionModel: undefined, apiKey: undefined });
     const file = join(mkdtempSync(join(tmpdir(), "llm-")), "key");
@@ -220,12 +244,13 @@ test("the gate caches the answer, closes on trip and treats a failing check as c
   up = true;
   now = 60_000;
   expect(await gate.open()).toBe(true);
-  gate.trip();
+  up = false; // recheck asks now, whatever is cached
+  expect(await gate.recheck()).toBe(false);
   expect(await gate.open()).toBe(false);
   now = 90_000;
   up = new Error("boom");
   expect(await gate.open()).toBe(false);
-  expect(checks).toBe(4);
+  expect(checks).toBe(5);
 });
 
 test("the schema check", () => {

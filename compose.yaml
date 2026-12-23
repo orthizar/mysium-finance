@@ -22,8 +22,6 @@ x-server-env: &server-env
   FINANCE_LLM_BASE_URL: ${FINANCE_LLM_BASE_URL:-}
   FINANCE_LLM_MODEL: ${FINANCE_LLM_MODEL:-}
   FINANCE_LLM_VISION_MODEL: ${FINANCE_LLM_VISION_MODEL:-}
-  FINANCE_LLM_API_KEY: ${FINANCE_LLM_API_KEY:-}
-  FINANCE_LLM_API_KEY_FILE: ${FINANCE_LLM_API_KEY_FILE:-}
 
 services:
   web:
@@ -58,7 +56,13 @@ services:
     image: ghcr.io/orthizar/mysium-finance-server:0.4.0 # x-release-please-version
     command: ["worker"]
     restart: unless-stopped
-    environment: *server-env
+    environment:
+      <<: *server-env
+      # The inference key: only the worker calls the provider, so only it gets the key. A value, or a file.
+      FINANCE_LLM_API_KEY: ${FINANCE_LLM_API_KEY:-}
+      FINANCE_LLM_API_KEY_FILE: ${FINANCE_LLM_API_KEY_FILE:-}
+    # For a key file: add `llm_api_key` to this list, uncomment it under `secrets:` below, and set
+    # FINANCE_LLM_API_KEY_FILE=/run/secrets/llm_api_key in .env.
     secrets: [internal_token, finance_app_password]
     volumes: [files:/data/files]
     depends_on:
@@ -104,6 +108,8 @@ secrets:
     environment: FINANCE_OWNER_PASSWORD
   finance_app_password:
     environment: FINANCE_APP_PASSWORD
+  # llm_api_key:
+  #   file: ./llm_api_key # keep it out of version control; the container's user must be able to read it
 
 volumes:
   files:

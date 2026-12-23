@@ -2,8 +2,8 @@ import { Gate, jobs, ollama, withCtx, type JsonSchema, type Sql } from "@finance
 import { afterAll, expect, test } from "bun:test";
 import { Hono } from "hono";
 import type { Env } from "./identity";
-import { appOf, asOwner, integration, ownerMiddleware } from "./int-support";
-import { consented, NotOptedIn, optedIn, providerInfo, runLlmJob, type LlmHandler } from "./llm";
+import { addFile, appOf, asOwner, integration, ownerMiddleware } from "./int-support";
+import { consented, mayProcess, NotOptedIn, providerInfo, runLlmJob, type LlmHandler } from "./llm";
 import { householdRoutes } from "./routes/household";
 
 // RFC 0006: no document reaches a provider unless the operator configured one AND the household
@@ -39,13 +39,17 @@ const app = (sql: Sql, configured: boolean) => {
   hono.route("/v1", householdRoutes(configured ? providerInfo(env) : null));
   return async (who: string, method: string, path: string, body?: unknown) => {
     const res = await hono.request(`/v1${path}`, { method, headers: { "x-owner": who, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-    return { status: res.status, json: (await res.json()) as any };
+    const text = await res.text(); // a removal answers 204, no body
+    return { status: res.status, json: (text ? JSON.parse(text) : null) as any };
   };
 };
 
 const job = async (sql: Sql, id: number) => (await sql`select status, attempts, error from jobs where id = ${id}`)[0]!;
-const add = async (sql: Sql, householdId: string | null, text: string) => {
-  await jobs.enqueue(appOf(sql), "probe", { text }, "llm", householdId);
+let files = 0;
+/** A shared file of `owner`'s household. */
+const file = (sql: Sql, owner: string) => addFile(sql, owner, "beleg.pdf", "statement", "application/pdf", `synthetic ${files++}`);
+const add = async (sql: Sql, householdId: string | null, text: string, fileId?: string) => {
+  await jobs.enqueue(appOf(sql), "probe", { text, fileId }, "llm", householdId);
   return (await sql`select max(id)::int as id from jobs`)[0]!.id as number;
 };
 const due = (sql: Sql) => sql`update jobs set run_after = now() where status = 'queued'`;
@@ -59,23 +63,26 @@ integration("model inference: the household opt-in and the llm queue (migration 
     await asOwner(sql, "bea");
     expect((await on("anna", "POST", "/household/members", { username: "bea" })).status).toBe(201);
 
-    expect((await on("anna", "GET", "/household")).json.inference).toEqual({ enabled: false, provider: { name: "ollama", destination: `127.0.0.1:${server.port}`, model: "m", visionModel: null } });
-    expect((await off("anna", "GET", "/household")).json.inference).toEqual({ enabled: false, provider: null });
+    expect((await on("anna", "GET", "/household")).json.inference).toEqual({ enabled: false, mine: false, provider: { name: "ollama", destination: `127.0.0.1:${server.port}`, model: "m", visionModel: null } });
+    expect((await off("anna", "GET", "/household")).json.inference).toEqual({ enabled: false, mine: false, provider: null });
 
     expect(await off("anna", "PUT", "/household/inference", { enabled: true })).toMatchObject({ status: 409, json: { code: "not_configured" } });
     expect(await on("bea", "PUT", "/household/inference", { enabled: true })).toMatchObject({ status: 403, json: { code: "not_admin" } });
     expect(await on("anna", "PUT", "/household/inference", { enabled: "yes" })).toMatchObject({ status: 400 });
-    expect(await optedIn(pool, admin.householdId)).toBe(false);
+    const f = await file(sql, "anna");
+    expect(await mayProcess(pool, admin.householdId, f)).toBe(false);
 
     expect((await on("anna", "PUT", "/household/inference", { enabled: true })).status).toBe(200);
-    expect(await optedIn(pool, admin.householdId)).toBe(true);
+    expect(await mayProcess(pool, admin.householdId, f)).toBe(true);
     expect((await on("bea", "GET", "/household")).json.inference.enabled).toBe(true);
     // Another household is not affected, and finance_app cannot write the column itself.
-    expect(await optedIn(pool, (await asOwner(sql, "carl")).householdId)).toBe(false);
+    const carl = (await asOwner(sql, "carl")).householdId;
+    expect(await mayProcess(pool, carl, await file(sql, "carl"))).toBe(false);
+    expect(await mayProcess(pool, carl, f)).toBe(false); // not a file of that household
     await expect((async () => withCtx(pool, { householdId: admin.householdId, userId: admin.userId }, (tx) => tx`update households set llm_enabled = true`))()).rejects.toThrow("permission denied");
     // Turning it off works without a provider.
     expect((await off("anna", "PUT", "/household/inference", { enabled: false })).status).toBe(200);
-    expect(await optedIn(pool, admin.householdId)).toBe(false);
+    expect(await mayProcess(pool, admin.householdId, f)).toBe(false);
   });
 
   test("a job of a household that did not opt in is never claimed and nothing is sent", async () => {
@@ -84,14 +91,15 @@ integration("model inference: the household opt-in and the llm queue (migration 
     const no = await asOwner(sql, "dora");
     const yes = await asOwner(sql, "emil");
     await call("emil", "PUT", "/household/inference", { enabled: true });
-    const blocked = await add(sql, no.householdId, "MUSTER DORA");
+    const blocked = await add(sql, no.householdId, "MUSTER DORA", await file(sql, "dora"));
     const nobody = await add(sql, null, "MUSTER NIEMAND");
-    const allowed = await add(sql, yes.householdId, "MUSTER EMIL");
+    const nofile = await add(sql, yes.householdId, "MUSTER OHNE");
+    const allowed = await add(sql, yes.householdId, "MUSTER EMIL", await file(sql, "emil"));
 
     expect(await runLlmJob(pool, inference, gate(), handlers)).toBe(true);
     expect(await runLlmJob(pool, inference, gate(), handlers)).toBe(false);
     expect(await job(sql, allowed)).toMatchObject({ status: "done" });
-    for (const id of [blocked, nobody]) expect(await job(sql, id)).toMatchObject({ status: "queued", attempts: 0 });
+    for (const id of [blocked, nobody, nofile]) expect(await job(sql, id)).toMatchObject({ status: "queued", attempts: 0 });
     expect(sent.length).toBe(1);
     expect(sent[0]).toContain("MUSTER EMIL");
     // The cpu loop does not take llm jobs.
@@ -106,7 +114,7 @@ integration("model inference: the household opt-in and the llm queue (migration 
     await call("fritz", "PUT", "/household/inference", { enabled: true });
     sent.length = 0;
 
-    const revoked = await add(sql, h, "MUSTER FRITZ");
+    const revoked = await add(sql, h, "MUSTER FRITZ", await file(sql, "fritz"));
     const revoking: Record<string, LlmHandler> = {
       probe: async (run, j, inf) => {
         await call("fritz", "PUT", "/household/inference", { enabled: false });
@@ -122,12 +130,20 @@ integration("model inference: the household opt-in and the llm queue (migration 
     up = false; // the gate is closed: not even claimed
     expect(await runLlmJob(pool, inference, gate(), handlers)).toBe(false);
     up = true;
-    chat = 503; // available, then failing: free, and the gate trips
+    // Gone during the call: the job costs nothing and the gate closes.
+    chat = 503;
     const closing = new Gate((s) => inference.available(s));
-    expect(await runLlmJob(pool, inference, closing, handlers)).toBe(true);
+    const dying: Record<string, LlmHandler> = {
+      probe: async (run, j, inf) => {
+        up = false;
+        await handlers.probe!(run, j, inf);
+      },
+    };
+    expect(await runLlmJob(pool, inference, closing, dying)).toBe(true);
     expect(await job(sql, revoked)).toMatchObject({ status: "queued", attempts: 0 });
+    up = true;
     await due(sql);
-    expect(await runLlmJob(pool, inference, closing, handlers)).toBe(false);
+    expect(await runLlmJob(pool, inference, closing, handlers)).toBe(false); // until the next check is due
     chat = 400; // the provider rejects the request: an attempt is spent
     expect(await runLlmJob(pool, inference, gate(), handlers)).toBe(true);
     expect(await job(sql, revoked)).toMatchObject({ status: "queued", attempts: 1 });
@@ -137,6 +153,95 @@ integration("model inference: the household opt-in and the llm queue (migration 
     expect(await runLlmJob(pool, inference, gate(), {})).toBe(false);
     expect(await runLlmJob(pool, inference, gate(), handlers)).toBe(true);
     expect(await job(sql, revoked)).toMatchObject({ status: "done" });
+  });
+});
+
+integration("model inference: a private document needs its owner's opt-in too", (db) => {
+  test("private files and files feeding a private account wait for the owner; each member switches only themself", async () => {
+    const { sql, app: pool } = db();
+    const call = app(sql, true);
+    const admin = await asOwner(sql, "gina");
+    await asOwner(sql, "hans");
+    await call("gina", "POST", "/household/members", { username: "hans" });
+    const hans = await asOwner(sql, "hans");
+    const h = admin.householdId;
+    await call("gina", "PUT", "/household/inference", { enabled: true });
+
+    const own = await file(sql, "gina");
+    await sql`update files set private_to = ${hans.userId} where id = ${own}`;
+    // A shared file that feeds hans's private account.
+    const mixed = await file(sql, "gina");
+    const [account] = await sql`insert into accounts (household_id, kind, number, private_to) values (${h}, 'account', 'CH00MUSTER', ${hans.userId}) returning id`;
+    await sql`insert into statements (household_id, account_id, file_id, opening, closing, reconciled) values (${h}, ${account!.id}, ${mixed}, 0, 0, true)`;
+
+    sent.length = 0;
+    const a = await add(sql, h, "MUSTER PRIVAT", own);
+    const b = await add(sql, h, "MUSTER GEMISCHT", mixed);
+    expect(await runLlmJob(pool, inference, gate(), handlers)).toBe(false);
+    for (const f of [own, mixed]) expect(await mayProcess(pool, h, f)).toBe(false);
+    expect(sent.length).toBe(0);
+
+    // The admin's own switch does nothing for hans's documents.
+    expect((await call("gina", "PUT", "/household/inference/me", { enabled: true })).status).toBe(200);
+    expect(await mayProcess(pool, h, own)).toBe(false);
+    expect((await call("gina", "GET", "/household")).json.inference).toMatchObject({ enabled: true, mine: true });
+    expect((await call("hans", "GET", "/household")).json.inference).toMatchObject({ enabled: true, mine: false });
+    expect(await app(sql, false)("hans", "PUT", "/household/inference/me", { enabled: true })).toMatchObject({ status: 409, json: { code: "not_configured" } });
+    expect(await call("hans", "PUT", "/household/inference/me", { enabled: 1 })).toMatchObject({ status: 400 });
+
+    expect((await call("hans", "PUT", "/household/inference/me", { enabled: true })).status).toBe(200);
+    for (const f of [own, mixed]) expect(await mayProcess(pool, h, f)).toBe(true);
+    // Opting out after the claim stops the call.
+    const revoking: Record<string, LlmHandler> = {
+      probe: async (run, j, inf) => {
+        await call("hans", "PUT", "/household/inference/me", { enabled: false });
+        await handlers.probe!(run, j, inf);
+      },
+    };
+    expect(await runLlmJob(pool, inference, gate(), revoking)).toBe(true);
+    expect(sent.length).toBe(0);
+    expect(await job(sql, a)).toMatchObject({ status: "queued", attempts: 0 });
+    await call("hans", "PUT", "/household/inference/me", { enabled: true });
+    await due(sql);
+    while (await runLlmJob(pool, inference, gate(), handlers));
+    for (const id of [a, b]) expect(await job(sql, id)).toMatchObject({ status: "done" });
+    expect(sent.length).toBe(2);
+
+    // Removed and added again: consent starts over.
+    await call("gina", "DELETE", `/household/members/${hans.userId}`);
+    expect(await mayProcess(pool, h, own)).toBe(false);
+    await call("gina", "POST", "/household/members", { username: "hans" });
+    expect(await mayProcess(pool, h, own)).toBe(false);
+  });
+
+  test("a job that keeps failing while the provider answers spends its attempts and does not hold up the queue", async () => {
+    const { sql, app: pool } = db();
+    await sql`delete from jobs`;
+    const call = app(sql, true);
+    const h = (await asOwner(sql, "ida")).householdId;
+    await call("ida", "PUT", "/household/inference", { enabled: true });
+    const poison = await add(sql, h, "poison", await file(sql, "ida"));
+    const fine = await add(sql, h, "fine", await file(sql, "ida"));
+    const failing: Record<string, LlmHandler> = {
+      probe: async (run, j, inf) => {
+        chat = j.payload.text === "poison" ? 500 : 200;
+        await handlers.probe!(run, j, inf);
+      },
+    };
+    const one = gate();
+    expect(await runLlmJob(pool, inference, one, failing)).toBe(true);
+    expect(await job(sql, poison)).toMatchObject({ status: "queued", attempts: 1 });
+    // Due again, but behind the job that has been waiting longer.
+    await sql`update jobs set run_after = now() - interval '1 second' where id = ${fine}`;
+    await sql`update jobs set run_after = now() where id = ${poison}`;
+    expect(await runLlmJob(pool, inference, one, failing)).toBe(true);
+    expect(await job(sql, fine)).toMatchObject({ status: "done" });
+    for (let i = 0; i < 4; i++) { // max_attempts is 5
+      await due(sql);
+      expect(await runLlmJob(pool, inference, one, failing)).toBe(true);
+    }
+    expect(await job(sql, poison)).toMatchObject({ status: "failed", attempts: 5 });
+    chat = 200;
   });
 });
 

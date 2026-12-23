@@ -8,15 +8,15 @@ import { openai } from "./openai";
 export * from "./contract";
 export { Gate } from "./gate";
 export { checkShape } from "./validate";
-export { CALL_TIMEOUT_MS, type ProviderConfig } from "./http";
+export { CALL_TIMEOUT_MS, MAX_RESPONSE_BYTES, type ProviderConfig } from "./http";
 export { anthropic, ollama, openai };
 
 type Env = Record<string, string | undefined>;
 
 const ADAPTERS: Record<ProviderId, (cfg: ProviderConfig) => Inference> = { openai, anthropic, ollama };
 
-/** The configuration the environment names, or null when inference is off (the default). */
-export function inferenceConfigFromEnv(env: Env = process.env): (ProviderConfig & { provider: ProviderId }) | null {
+/** Where the environment sends documents: everything but the key, so a process that makes no call needs none. */
+export function inferenceTargetFromEnv(env: Env = process.env): { provider: ProviderId; baseUrl: string; model: string; visionModel?: string } | null {
   const provider = env.FINANCE_LLM_PROVIDER || "none"; // compose passes empty strings
   if (provider === "none") return null;
   if (provider !== "openai" && provider !== "anthropic" && provider !== "ollama")
@@ -37,9 +37,16 @@ export function inferenceConfigFromEnv(env: Env = process.env): (ProviderConfig 
     throw new Error("FINANCE_LLM_BASE_URL must be a plain http(s) URL (no credentials, query or fragment)");
   let baseUrl = url.href.replace(/\/+$/, "");
   if (provider !== "ollama") baseUrl = baseUrl.replace(/\/v1$/, ""); // the adapter adds it
+  return { provider, baseUrl, model: need("FINANCE_LLM_MODEL"), visionModel: env.FINANCE_LLM_VISION_MODEL || undefined };
+}
+
+/** The configuration with the key, or null when inference is off (the default). */
+export function inferenceConfigFromEnv(env: Env = process.env): (ProviderConfig & { provider: ProviderId }) | null {
+  const target = inferenceTargetFromEnv(env);
+  if (!target) return null;
   const apiKey = secret(env, "FINANCE_LLM_API_KEY");
-  if (provider === "anthropic") need("FINANCE_LLM_API_KEY", apiKey);
-  return { provider, baseUrl, apiKey, model: need("FINANCE_LLM_MODEL"), visionModel: env.FINANCE_LLM_VISION_MODEL || undefined };
+  if (target.provider === "anthropic" && !apiKey) throw new Error("FINANCE_LLM_API_KEY is not set (required with FINANCE_LLM_PROVIDER=anthropic)");
+  return { ...target, apiKey };
 }
 
 /** The adapter the environment names, or null. Throws on a half-set configuration, so a process fails at startup. */
@@ -58,7 +65,8 @@ function secret(env: Env, name: string): string | undefined {
   try {
     read = readFileSync(file, "utf8").trim();
   } catch (e) {
-    throw new Error(`cannot read ${name}_FILE: ${(e as Error).message}`);
+    // The code only: the message quotes the path, which is the key itself if it was put in the wrong variable.
+    throw new Error(`cannot read ${name}_FILE (${(e as NodeJS.ErrnoException).code ?? "error"})`);
   }
   if (!read) throw new Error(`${name}_FILE names an empty file`);
   return read;

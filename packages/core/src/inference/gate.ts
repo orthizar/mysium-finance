@@ -25,9 +25,9 @@ export class Gate {
     return up;
   }
 
-  /** A call found the provider unavailable: stay closed until the next check is due. */
-  trip(): void {
-    this.up = false;
-    this.until = this.now() + this.ttlMs;
+  /** Ask now, whatever is cached: after a failed call, to tell a provider that is down from a job that fails. */
+  recheck(): Promise<boolean> {
+    this.until = -Infinity;
+    return this.open();
   }
 }
