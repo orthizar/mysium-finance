@@ -67,6 +67,10 @@ jq -f "$here/gate.jq" "$tmp/facts.json" >"$tmp/decision.json"
 if ! jq -e '.merge == true' "$tmp/decision.json" >/dev/null; then
   echo "PR #$n: not merging"
   jq -r '.reasons[] | "  - " + .' "$tmp/decision.json"
+  if jq -e '.stuck == true' "$tmp/decision.json" >/dev/null; then
+    echo "::error::PR #$n is stuck: a commit on main has a releasable-looking line in its body only (such as '- fix: ...'). If release-please does not add it to the PR, merge the PR by hand."
+    exit 1
+  fi
   exit 0
 fi
 

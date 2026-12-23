@@ -11,7 +11,7 @@
 #      the draft, attest them, then publish.
 #      With "immutable releases" on, the release, its assets and its tag are frozen from here.
 #   5. verify: from the published release's images.txt, verify signature and attestations of
-#      each digest. report-failure opens an issue if any job after release-please fails.
+#      each digest. report-failure opens an issue if a job fails, times out or is cancelled.
 # release-auto-merge.yml merges the release PR, so a releasable merge releases by itself.
 name: release
 on:
@@ -295,7 +295,13 @@ jobs:
           [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ] \
             || { echo "::error::release $TAG is not a draft; refusing to modify it"; exit 1; }
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*.spdx.json dist/images.txt dist/checksums.txt
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          # A late re-run of an older release must not take "latest" back from a newer one.
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --exclude-drafts --exclude-pre-releases --json tagName)
+          latest=$(jq -r --arg tag "$TAG" '
+            def v: capture("^v(?<a>[0-9]+)\\.(?<b>[0-9]+)\\.(?<c>[0-9]+)$") | [.a, .b, .c] | map(tonumber);
+            ($tag | v) as $new
+            | [.[].tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | select(v > $new)] | length == 0' <<< "$releases")
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"
 
   # Post-release check: trust nothing the build jobs said, re-verify what a user would pull.
   # Read-only: it cannot touch the release or the images.
@@ -357,11 +363,15 @@ jobs:
           done
 
   # Only this job may write issues. It never checks out code and never touches the release. With
-  # releases merged automatically, nobody watches the run: every failure after the tag is reported.
+  # releases merged automatically, nobody watches the run: failed, timed-out and cancelled jobs are
+  # reported, including release-please itself. always(): a cancelled run must report too.
   report-failure:
     name: report failed release
     needs: [release-please, image, startup, publish, verify]
-    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' && contains(needs.*.result, 'failure') }}
+    if: >-
+      ${{ always() && (needs.release-please.result != 'success' ||
+      (needs.release-please.outputs.release_created == 'true' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')))) }}
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -369,17 +379,21 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.release-please.outputs.version }}
       PUBLISHED: ${{ needs.publish.result == 'success' }}
+      PLEASE: ${{ needs.release-please.result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Open or update the issue
         run: |
           set -eu
-          if [ "$PUBLISHED" = true ]; then
+          if [ "$PLEASE" != success ]; then
+            title="release-please did not finish"
+            body="The release-please job ended with '${PLEASE}', so the release PR or a new tag and draft may be missing or incomplete. Run: ${RUN_URL}"
+          elif [ "$PUBLISHED" = true ]; then
             title="Release ${VERSION} failed verification"
-            body="The post-release check of ${VERSION} failed: signature or attestations of the published images. The release is immutable and was not changed. Run: ${RUN_URL}"
+            body="The post-release check of ${VERSION} failed: signature or attestations of the published images, or the check did not finish. The release is immutable and was not changed. Run: ${RUN_URL}"
           else
             title="Release ${VERSION} was not published"
-            body="The release run of ${VERSION} failed before publishing (docs/releasing.md, 'If a release run fails'). Run: ${RUN_URL}"
+            body="The release run of ${VERSION} failed, timed out or was cancelled before publishing (docs/releasing.md, 'If a release run fails'). Run: ${RUN_URL}"
           fi
           n=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" \
                 --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")

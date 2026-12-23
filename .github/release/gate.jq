@@ -1,5 +1,6 @@
 # Decides whether the release PR may be merged without a human. Input: the facts auto-merge.sh
-# gathered. Output: {merge, reasons}. Every rule states what must be TRUE, so a missing or
+# gathered. Output: {merge, reasons, stuck}; `stuck` means waiting will not help and the run must
+# fail so that someone looks. Every rule states what must be TRUE, so a missing or
 # malformed fact is a reason not to merge. Text from the PR and the commits is only ever data here.
 
 def version: capture("^v?(?<a>[0-9]+)\\.(?<b>[0-9]+)\\.(?<c>[0-9]+)$") | [.a, .b, .c] | map(tonumber);
@@ -13,6 +14,14 @@ def releasable:
   breaking
   or test("(^|\n)[ \t*-]*(feat|fix|perf|revert|deps|security)(\\([^)\n]*\\))?:"; "i")
   or test("(^|\n)[ \t]*Release-As:"; "i");
+
+def release_as: test("(^|\n)[ \t*-]*Release-As[ \t]*:"; "i");
+
+def subject: split("\n")[0] // "";
+
+# The same types pr-checks accepts in a PR title.
+def conventional:
+  subject | test("^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert|deps|security)(\\([^)]*\\))?!?: .");
 
 # A commit list is usable only when it is complete (the compare API can truncate).
 def complete:
@@ -48,6 +57,11 @@ def rule(ok; reason): if ((try [ok] catch []) == [true]) then empty else reason 
     # Since the last PUBLISHED release, so a breaking release that failed to publish still counts.
     rule($f.since_release | complete; "the commits since the published release could not be listed"),
     rule(all($f.since_release.messages[]; breaking | not); "a commit since the published release is breaking"),
+    rule(all($f.since_release.messages[]; release_as | not);
+         "a commit since the published release forces the version (Release-As)"),
+    # release-please and the breaking rule above can only judge commits that say what they are.
+    rule(all($f.since_release.messages[]; conventional);
+         "a commit since the published release has no Conventional Commit subject"),
     rule($f.unlisted | complete; "the commits newer than the PR could not be listed"),
     rule(all($f.unlisted.messages[]; releasable | not); "main has changes the release PR does not list yet"),
     # The ruleset enforces these too; checked here so that loosening it does not ship untested code.
@@ -57,4 +71,6 @@ def rule(ok; reason): if ((try [ok] catch []) == [true]) then empty else reason 
             "check '\($name)' has not passed")),
     rule($f.pr.mergeable_state == "clean"; "GitHub does not report the PR as clean (\($f.pr.mergeable_state))")
   ]
-| {merge: (length == 0), reasons: .}
+# Only a commit body looks releasable: release-please may never list it, so the PR would wait for ever.
+| {merge: (length == 0), reasons: .,
+   stuck: ([$f.unlisted.messages[]? | strings | select(releasable and (subject | releasable | not))] | length > 0)}

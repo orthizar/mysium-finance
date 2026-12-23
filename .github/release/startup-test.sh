@@ -72,7 +72,7 @@ has_migrate() {
 
 stop_app() { docker rm -f "$be" "$wk" >/dev/null 2>&1 || true; }
 
-code() { curl -s -o /dev/null -w '%{http_code}' "$@" || true; }
+code() { curl --max-time 10 -s -o /dev/null -w '%{http_code}' "$@" || true; }
 
 # start_app IMAGE USER:PASSWORD: backend and worker, with no DATABASE_MIGRATE_* at all; then check them.
 start_app() {
@@ -85,7 +85,7 @@ start_app() {
   docker run -d --name "$wk" -e "DATABASE_URL=$url" -e FINANCE_FILES_DIR=/tmp/files "$1" worker >/dev/null
   addr=$(docker port "$be" 8080/tcp | head -1)
   for _ in $(seq 1 60); do
-    if [[ "$(curl -fsS "http://$addr/health" 2>/dev/null || true)" == *'"ok":true'* ]] &&
+    if [[ "$(curl --max-time 10 -fsS "http://$addr/health" 2>/dev/null || true)" == *'"ok":true'* ]] &&
       docker logs "$wk" 2>&1 | grep '^\[worker\] started' >/dev/null; then
       ok=1
       break
@@ -100,7 +100,7 @@ start_app() {
   { [ "$expected" -gt 0 ] && [ "$applied" = "$expected" ]; } || die "migrations not fully applied"
   # The API refuses unauthenticated calls and answers authenticated ones.
   [ "$(code "http://$addr/v1/status")" = 401 ] || die "/v1/status answered without a token"
-  curl -fsS -H 'Authorization: Bearer startup-test-token' -H 'X-Finance-User: verify' \
+  curl --max-time 10 -fsS -H 'Authorization: Bearer startup-test-token' -H 'X-Finance-User: verify' \
     "http://$addr/v1/status" >/dev/null || die "/v1/status failed with the token"
   sleep 3 # a worker that dies on its first poll must not pass
   [ "$(docker inspect -f '{{.State.Running}}' "$wk")" = true ] || die "worker exited"

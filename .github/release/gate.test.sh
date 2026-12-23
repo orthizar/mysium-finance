@@ -74,4 +74,27 @@ t "one of two runs failed" false '.checks += [.checks[1] | .conclusion = "failur
 t "blocked" false '.pr.mergeable_state = "blocked"'
 t "state unknown" false '.pr.mergeable_state = null'
 t "empty input" false '{}'
+
+t "Release-As since the release" false "$(commit $'chore: x\n\nRelease-As: 0.9.0')"
+t "Release-As as a bullet" false "$(commit $'docs: x\n\n* release-as: 0.9.0')"
+t "advisory merge commit" false "$(commit 'Merge commit from fork')"
+t "GitHub revert subject" false "$(commit 'Revert "feat: x"')"
+t "non-conventional among good ones" false '.since_release = {total: 2, messages: ["feat: a", "update stuff"]}'
+t "empty subject" false "$(commit '')"
+
+# s NAME true|false JQ-EDIT: whether the refusal is one that waiting will not cure.
+s() {
+  got=$(jq "$3" <<<"$ok" | jq -c -f "$here/gate.jq")
+  if [ "$(jq .stuck <<<"$got")" = "$2" ]; then
+    echo "ok   $1"
+  else
+    echo "FAIL $1: $got"
+    fail=1
+  fi
+}
+s "plain release is not stuck" false .
+s "unlisted feature only waits" false '.unlisted = {total: 1, messages: ["feat: late"]}'
+s "fix bullet in a docs body is stuck" true '.unlisted = {total: 1, messages: ["docs: x\n\n- fix: y"]}'
+s "feat line in a ci body is stuck" true '.unlisted = {total: 1, messages: ["ci: x\n\nfeat: y"]}'
+t "stuck is never merged" false '.unlisted = {total: 1, messages: ["docs: x\n\n- fix: y"]}'
 exit "$fail"

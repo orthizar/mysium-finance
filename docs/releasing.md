@@ -47,7 +47,8 @@ Releases are automated, immutable and verifiable. Nobody tags by hand.
    points at another digest, so a re-run cannot move a version), writes `IMAGE:VERSION@DIGEST`
    to the run summary (a downstream deploy reads this line). It uploads to the draft
    release: one SBOM per image, `images.txt` (the image references with digests) and
-   `checksums.txt` (SHA-256 of the other assets). It attests the assets, then publishes the release and marks it latest. From that moment the
+   `checksums.txt` (SHA-256 of the other assets). It attests the assets, then publishes the release and marks it latest, unless a newer release is
+   already published (a late re-run of an older one). From that moment the
    release, its assets and its tag can no longer change.
 
 Everything after the merge runs in one workflow run. Only the release-please step uses a GitHub App
@@ -116,7 +117,13 @@ and the run's log lists the reasons. It merges only if all of this holds:
   optional check blocks it too);
 - **nothing is breaking:** no commit since the last *published* release has a `!` or a
   `BREAKING CHANGE:` footer, the changelog has no breaking section, and the major version is the same;
-- the changelog is complete: `main` holds no releasable commit newer than the PR.
+- every commit since the last published release has a Conventional Commit subject and none has a
+  `Release-As:` line. A security advisory merged from its private fork lands as `Merge commit from
+  fork`, which says nothing about what it changes, so **the release that contains it is merged by
+  hand**;
+- the changelog is complete: `main` holds no releasable commit newer than the PR. If only the
+  body of such a commit looks releasable (a `- fix:` bullet under a `docs` or `ci` subject),
+  release-please may never add it; the run then **fails** so that someone merges by hand.
 
 To stop a release, add `hold` to the release PR (remove it to let it go), or disable the workflow.
 To release something breaking, merge the release PR by hand after reading it. The gate only sees
@@ -147,9 +154,9 @@ cannot change the (immutable) release or the images. It:
 Starting the images is not repeated here: `startup` ran those same digests before they were
 published.
 
-If any job after `release-please` fails, the separate `report-failure` job (the only one with
-`issues: write`) opens an issue, or comments on the open one: "Release X.Y.Z was not published"
-or, after publishing, "Release X.Y.Z failed verification". A published release cannot be edited
+If a job fails, times out or is cancelled (`release-please` included), the separate `report-failure` job (the only one with
+`issues: write`) opens an issue, or comments on the open one: "release-please did not finish",
+"Release X.Y.Z was not published" or, after publishing, "Release X.Y.Z failed verification". A published release cannot be edited
 or deleted: fix forward with a new release, and if the image itself is bad, say so in the issue
 and do not deploy that digest. To re-check without a new release, re-run the failed jobs of the
 release workflow run (within 30 days).
