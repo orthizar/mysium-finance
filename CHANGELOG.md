@@ -1,5 +1,57 @@
 # Changelog
 
+## [0.5.0](https://github.com/orthizar/mysium-finance/compare/v0.4.0...v0.5.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* upgrading from 0.4.0 or earlier is not automatic. Back up, then follow docs/upgrading.md: create the database roles and run migrate once before starting the new version.
+
+### Features
+
+* book scanned statements after confirmation ([#138](https://github.com/orthizar/mysium-finance/issues/138)) ([053d884](https://github.com/orthizar/mysium-finance/commit/053d884a7a0f6a3e3786f0aeec286cfbc8c9e673)), refs [#63](https://github.com/orthizar/mysium-finance/issues/63)
+* **core:** parser plug-in contract, registry and synthetic fixtures ([#104](https://github.com/orthizar/mysium-finance/issues/104)) ([e7dc52b](https://github.com/orthizar/mysium-finance/commit/e7dc52bc790ac35591799e04150a36a0f4df7679))
+* **core:** PDF anonymiser, synthetic generator and contributor guide ([#120](https://github.com/orthizar/mysium-finance/issues/120)) ([b446e89](https://github.com/orthizar/mysium-finance/commit/b446e891b438e84064cce84dcfc0e98db5f9b773))
+* **core:** pluggable storage for original documents (local or S3) ([#103](https://github.com/orthizar/mysium-finance/issues/103)) ([aeaecef](https://github.com/orthizar/mysium-finance/commit/aeaecefa1df02a872a80d0219b4a18af97c989a5))
+* delete uploaded files and report on stored originals ([#113](https://github.com/orthizar/mysium-finance/issues/113)) ([9819983](https://github.com/orthizar/mysium-finance/commit/9819983a736d4e4298998c3293e87a5a4d2ebdd2))
+* household management and private accounts UI (RFC 0001 stage 4) ([#96](https://github.com/orthizar/mysium-finance/issues/96)) ([84f87bf](https://github.com/orthizar/mysium-finance/commit/84f87bf292d10834e4d09967405e1391e2774e76))
+* import the eCH-0196 e-tax statement ([#133](https://github.com/orthizar/mysium-finance/issues/133)) ([6f6bef4](https://github.com/orthizar/mysium-finance/commit/6f6bef4ad20377ae419c74b96cbe20b67c50a723)), refs [#18](https://github.com/orthizar/mysium-finance/issues/18)
+* inference provider adapters with household and owner opt-in ([#139](https://github.com/orthizar/mysium-finance/issues/139)) ([cbc18a6](https://github.com/orthizar/mysium-finance/commit/cbc18a67ac7415d28fe023490ecfa87b8b6af4a7)), refs [#22](https://github.com/orthizar/mysium-finance/issues/22)
+* one ingest path for every document ([#114](https://github.com/orthizar/mysium-finance/issues/114)) ([970e30d](https://github.com/orthizar/mysium-finance/commit/970e30d4ab95318717cb056a18e8bc61805879b2))
+* price ledger with opt-in Kraken crypto prices ([#137](https://github.com/orthizar/mysium-finance/issues/137)) ([a94140f](https://github.com/orthizar/mysium-finance/commit/a94140fba5b637b1a5abd17e1e00e9b63fd1513d)), refs [#15](https://github.com/orthizar/mysium-finance/issues/15)
+* read receipts, match them to bookings and split spending ([#143](https://github.com/orthizar/mysium-finance/issues/143)) ([ac3728e](https://github.com/orthizar/mysium-finance/commit/ac3728e4d01b238e5227c18ba014052f0d623be0)), refs [#23](https://github.com/orthizar/mysium-finance/issues/23)
+* review inbox actions for held documents ([#128](https://github.com/orthizar/mysium-finance/issues/128)) ([8652020](https://github.com/orthizar/mysium-finance/commit/86520204662b7ee0c35eecbfff7d3114b6e05629)), refs [#127](https://github.com/orthizar/mysium-finance/issues/127)
+* row-level security and the finance_app role (RFC 0001 stage 3) ([#95](https://github.com/orthizar/mysium-finance/issues/95)) ([28c16ae](https://github.com/orthizar/mysium-finance/commit/28c16ae5610c5102193e9dc76abe8610a6f67f7b))
+* scope all data by household and private_to (RFC 0001 stage 2) ([#94](https://github.com/orthizar/mysium-finance/issues/94)) ([d61162c](https://github.com/orthizar/mysium-finance/commit/d61162c16ea60456b7cff19f72a048ebde68ee1a))
+* storage report in Settings and a startup storage check ([#126](https://github.com/orthizar/mysium-finance/issues/126)) ([ffe5e85](https://github.com/orthizar/mysium-finance/commit/ffe5e85b328a60539997d80a4d105936e075028e)), refs [#125](https://github.com/orthizar/mysium-finance/issues/125)
+* upgrading from 0.4.0 needs new database roles and a one-off migrate step (docs/upgrading.md) ([00ca6b5](https://github.com/orthizar/mysium-finance/commit/00ca6b52c73bebacecf12435af58db88ecaff769))
+* **web:** create, test and choose CSV mappings ([#115](https://github.com/orthizar/mysium-finance/issues/115)) ([be93adb](https://github.com/orthizar/mysium-finance/commit/be93adbc07cd0f5fa2438860e46d5870d9b3548f)), refs [#60](https://github.com/orthizar/mysium-finance/issues/60)
+* **web:** fee ledger view and depot assignment ([#117](https://github.com/orthizar/mysium-finance/issues/117)) ([648e388](https://github.com/orthizar/mysium-finance/commit/648e3886f8cb902f24100f6aded32a3eec18127e)), refs [#61](https://github.com/orthizar/mysium-finance/issues/61)
+
+
+### Bug Fixes
+
+* **core:** a statement without a closing balance does not reconcile ([#102](https://github.com/orthizar/mysium-finance/issues/102)) ([ff25def](https://github.com/orthizar/mysium-finance/commit/ff25def06160d7d2093d5788dd631318a2da4289))
+* **core:** db:generate writes a full snapshot ([#140](https://github.com/orthizar/mysium-finance/issues/140)) ([3f7bfc3](https://github.com/orthizar/mysium-finance/commit/3f7bfc3c3d27811528a79159d1a0a939b0414e8d)), refs [#134](https://github.com/orthizar/mysium-finance/issues/134)
+* **core:** do not print the value of a _FILE variable ([#142](https://github.com/orthizar/mysium-finance/issues/142)) ([24eb649](https://github.com/orthizar/mysium-finance/commit/24eb6493c1a9446613adedae00723073471037e8)), refs [#141](https://github.com/orthizar/mysium-finance/issues/141)
+* **core:** salary beats seed expense rules ([#136](https://github.com/orthizar/mysium-finance/issues/136)) ([8f9a5af](https://github.com/orthizar/mysium-finance/commit/8f9a5af11bca361a2f2f0ccafbd55b2ccf9c2623)), refs [#135](https://github.com/orthizar/mysium-finance/issues/135)
+* **core:** send incomplete or concatenated documents to review ([#109](https://github.com/orthizar/mysium-finance/issues/109)) ([1be13a5](https://github.com/orthizar/mysium-finance/commit/1be13a54147178850d6be387d70eb20637ed15ef))
+* keep identical holdings, trades and fees of different depots ([#124](https://github.com/orthizar/mysium-finance/issues/124)) ([e454bdc](https://github.com/orthizar/mysium-finance/commit/e454bdc372151cca81c587250adc9ece96ae75d1)), refs [#123](https://github.com/orthizar/mysium-finance/issues/123)
+* **server:** keep categories and payback links across a re-parse ([#112](https://github.com/orthizar/mysium-finance/issues/112)) ([2afbfd5](https://github.com/orthizar/mysium-finance/commit/2afbfd5ccb67b2bf53b53f71d24bea4c39a53ced))
+* **server:** net only refunds and paybacks of spending in Money out ([#132](https://github.com/orthizar/mysium-finance/issues/132)) ([4204e27](https://github.com/orthizar/mysium-finance/commit/4204e276763ed38a64cead0a68a604562f716d16)), refs [#131](https://github.com/orthizar/mysium-finance/issues/131)
+* upgrade and new-install failures, and an upgrade guide ([#119](https://github.com/orthizar/mysium-finance/issues/119)) ([5f3ad6e](https://github.com/orthizar/mysium-finance/commit/5f3ad6ef84861ed86ae81b6ea9c40544eebc40e4)), refs [#118](https://github.com/orthizar/mysium-finance/issues/118)
+* **web:** accessibility and silent failures, classifier abstains with one category ([#130](https://github.com/orthizar/mysium-finance/issues/130)) ([fd1e6d4](https://github.com/orthizar/mysium-finance/commit/fd1e6d4680fdbe4a4a5227f153112c2f7b970401)), refs [#129](https://github.com/orthizar/mysium-finance/issues/129)
+
+
+### Dependencies
+
+* **deps:** bump hono from 5.0.2 to 5.0.3 in the bun-minor-patch group ([#97](https://github.com/orthizar/mysium-finance/issues/97)) ([9ae2f47](https://github.com/orthizar/mysium-finance/commit/9ae2f4711efec6361ca9724b14b4ea859001eafc))
+
+
+### Security
+
+* stored XSS via uploaded XML, session revocation and archive limits (GHSA-5v34-55q3-wmg2) ([00ca6b5](https://github.com/orthizar/mysium-finance/commit/00ca6b52c73bebacecf12435af58db88ecaff769))
+
 ## [0.4.0](https://github.com/orthizar/mysium-finance/compare/v0.3.0...v0.4.0) (2026-12-18)
 
 
