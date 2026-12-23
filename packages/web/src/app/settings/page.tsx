@@ -27,6 +27,9 @@ export default async function Settings() {
           <Link href="/accounts" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4">
             Accounts
           </Link>
+          <Link href="/investments" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4">
+            Investments and prices
+          </Link>
         </div>
       </section>
 

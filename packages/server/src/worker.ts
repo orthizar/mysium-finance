@@ -1,13 +1,15 @@
-import { jobs } from "@finance/core";
+import { cryptoSetting, jobs, krakenSource } from "@finance/core";
 import { removeIfUnreferenced } from "./blob-gc";
 import { categoriseHousehold, enqueueCategorise, householdOfJob, type CategorisePayload } from "./categorise-job";
 import { openDatabase } from "./database";
 import { parseFile } from "./parse-job";
+import { refreshCryptoPrices } from "./prices-job";
 import { enqueueScrubIfDue, runScrubJob } from "./scrub";
 import { workerRun, type Run } from "./scope";
 import { blobs } from "./store";
 
 await blobs().check(); // a misconfigured or unusable store stops the start, not the first job
+const crypto = cryptoSetting(); // so does a misspelled price source
 const sql = await openDatabase();
 
 /**
@@ -39,6 +41,17 @@ process.on("SIGTERM", () => (stopping = true));
 console.log("[worker] started");
 
 let scrubChecked = 0;
+
+// Beside the job loop, so a long OCR job does not delay prices. Off unless the operator opts in.
+if (crypto === "kraken") {
+  const source = krakenSource();
+  const tick = async () => {
+    await refreshCryptoPrices(sql, source).catch((e) => console.error(`[prices] ${e instanceof Error ? e.message : String(e)}`));
+    if (!stopping) setTimeout(tick, 60_000).unref();
+  };
+  void tick();
+}
+
 while (!stopping) {
   if (Date.now() - scrubChecked > 3_600_000) {
     scrubChecked = Date.now();

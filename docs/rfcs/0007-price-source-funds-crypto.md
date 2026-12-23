@@ -1,10 +1,32 @@
 # RFC 0007: Price source for funds and crypto
 
-- Status: Draft
+- Status: Accepted (2026-12-22)
 - Author: AI-drafted (Claude Code), for maintainer review
 - Date: 2026-12-22
 - Roadmap issue: #15
 - Milestone: 0.5
+
+## Decision
+
+Accepted by the maintainer on 2026-12-22. Where the proposal below differs, this section holds.
+
+- **Funds:** prices come only from holdings statements, manual entry and CSV import. No fund price
+  API and no EODHD adapter; `FINANCE_PRICES_FUNDS` and `FINANCE_EODHD_API_KEY` do not exist. #15's
+  "funds update daily" is therefore not met by a feed: a fund price is as new as what was entered,
+  and is marked stale after 8 days.
+- **Crypto:** Kraken's public ticker, opt-in with `FINANCE_PRICES_CRYPTO=kraken` (default `off`),
+  every 15 minutes. `AssetPairs` and `Ticker` are requested without a `pair` parameter, so Kraken
+  learns the server's address and not the coins. Kraken's terms (see below) remain the operator's
+  to check. The ticker carries no trade time: a price counts only for a pair that is `online` with
+  at least 24 trades in the last 24 hours, so a rarely traded coin does not look fresh.
+- **Unit prices** are exact decimals (`numeric(28,10)`, because some coins cost fractions of a
+  Rappen) in CHF only, so no currency conversion is needed. Values are integer Rappen. A statement
+  price in another currency is valued with the statement's own CHF value.
+- **History:** one price per instrument, day and source. Manual beats CSV beats Kraken on a day.
+- **Until the Revolut crypto work,** there are no crypto positions: a household follows coins and
+  sees their prices, without a value.
+- **Scheduling:** a tick in the worker finds due households with `price_households_due` and fetches
+  once for all of them. No `jobs` rows: they would add 96 a day per household and never be pruned.
 
 ## Summary
 
@@ -93,15 +115,7 @@ source off keeps stored prices, shown as stale.
 
 ## Open questions
 
-Decisions for the maintainer:
-
-1. **Sources:** accept Kraken for crypto and bring-your-own-key EODHD for funds, or ship 0.5
-   with statement, manual and CSV prices only?
-2. **EODHD's no-group-access clause** in a household of several people: acceptable as the
-   operator's responsibility, or a reason to limit it to one-person households or drop it?
-3. **Unit prices as `numeric(18,6)`**, with only values in Rappen. #15 says "values stored as
-   integer Rappen"; confirm unit prices are not meant.
-4. **Price history** (daily, proposed) or latest price only?
+None; see Decision.
 
 ## Provider research (checked 2026-12-22, not legal advice)
 

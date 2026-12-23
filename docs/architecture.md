@@ -221,6 +221,17 @@ offers only depot numbers the household can already see.
 The order of parsing does not matter: a numbered and an unnumbered row of one fee are both kept, and
 the unnumbered one counts, with the hint, until a member assigns it to the numbered one's depot.
 
+## Prices
+
+Holdings are valued with the newest price known (RFC 0007). Fund prices come only from holdings
+statements, manual entry and CSV import; nothing fetches them. Crypto prices can come from Kraken's
+public ticker: `FINANCE_PRICES_CRYPTO=kraken` (default `off`). The worker then asks every 15 minutes
+for all pairs (never for particular ones) and stores the CHF price of the coins each household
+follows. `price_households_due`, a `security definer` function returning household ids only, is how
+it finds them. A failed fetch keeps the last price and is shown per coin; old prices are marked stale.
+Unit prices are exact decimals in CHF; a value is `round(units × price × 100)` in SQL, integer Rappen.
+Prices never create bookings.
+
 ## Categorising
 
 | Layer | Source | Confidence |
@@ -430,7 +441,7 @@ What fails closed at each wrong step (the process exits, nothing is half-applied
 |---|---|
 | `DATABASE_URL` is still the old superuser (or any BYPASSRLS role) | backend and worker, before anything else: `refusing to start: database role "finance" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Row-level security).` |
 | The backend or worker starts on a database that was not migrated (migration skipped) | `refusing to start: cannot read schema_migrations (permission denied for table schema_migrations); the database is not migrated for this version. Run the migrate service first (docs/architecture.md, Row-level security).` On a partly migrated database: `refusing to start: the database is not fully migrated (missing 009_households_rls.sql). Run the migrate service first (...)`. Compose never starts them without a completed `migrate`. |
-| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '018_reparse_keeps_user_data.sql');` as the superuser and migrate once more with the superuser (both are idempotent; 009 revokes every grant, so 018 must run again after it). |
+| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '010_household_management.sql', '018_reparse_keeps_user_data.sql', '023_prices.sql');` as the superuser and migrate once more with the superuser (all are idempotent; 009 revokes every grant, so the later migrations that grant must run again after it). |
 | Migrating as `finance_owner` before the tables were handed over (the default `migrate` service on an old volume) | `[migrate] failed: permission denied for table schema_migrations`, exit code 1; nothing is applied and `docker compose up` stops with `service "migrate" didn't complete successfully`. |
 | `DATABASE_MIGRATE_URL` unset in the migrate service | `[migrate] DATABASE_MIGRATE_URL is not set: it names the schema owner (finance_owner), docs/architecture.md, Row-level security`, exit code 1. |
 | `docker compose up` on an old volume before the roles exist | `[migrate] failed: password authentication failed for user "finance_owner"`, exit code 1. |
@@ -496,7 +507,7 @@ returns one live token's id, user and household. The tables themselves are unrea
 - *Connection reuse*: transaction-local settings only; a test alternates contexts on a pool of one connection.
 - *The worker flag*: it widens only a context with no user and still names one household; a request never sets it.
 - *Default privileges and sequences*: none are set, so a new table is closed to `finance_app` until a migration grants it and a policy covers it; a coverage test fails for any table with a household that lacks forced RLS and a policy, and for any table `finance_app` can write that is neither under RLS nor `jobs`.
-- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above, the household management functions (stage 4) and those of file deletion and the scrub (migration 013).
+- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above, the household management functions (stage 4), those of file deletion and the scrub (migration 013) and `price_households_due` (RFC 0007).
 - *COPY and TRUNCATE*: `finance_app` has neither TRUNCATE nor REFERENCES nor TRIGGER; COPY follows insert and the policies.
 - *The users table*: unreadable beyond oneself; sign-in goes through the definer function.
 - *Error messages*: a denied write reports `new row violates row-level security policy` with the table name and no data; handlers answer their existing errors.

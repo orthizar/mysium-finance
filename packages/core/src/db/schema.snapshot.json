@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "5dbc11d6-52d0-435e-bb5d-c580e3883f48",
+  "id": "88709c0c-ca96-44a5-a195-8c815a59fb5e",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -234,6 +234,44 @@
         "n|rel|public.parses",
         "n|type|public.parses",
         "n|rel|public.parses_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "price_status"
+      ],
+      "writes": [
+        "s|tbl|public.price_status",
+        "n|tbl|public.price_status",
+        "e|tbl|public.price_status",
+        "n|rel|public.price_status",
+        "n|type|public.price_status",
+        "n|rel|public.price_status_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "prices"
+      ],
+      "writes": [
+        "s|tbl|public.prices",
+        "n|tbl|public.prices",
+        "e|tbl|public.prices",
+        "n|rel|public.prices",
+        "n|type|public.prices",
+        "n|rel|public.prices_pkey"
       ],
       "reads": [
         "n|sch|public"
@@ -1287,6 +1325,52 @@
       "statementTarget": [
         "table",
         "public",
+        "price_status"
+      ],
+      "writes": [
+        "s|fk|public.price_status.price_status_household_id_fkey",
+        "n|fk|public.price_status.price_status_household_id_fkey",
+        "e|fk|public.price_status.price_status_household_id_fkey",
+        "n|con|public.price_status.price_status_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.price_status",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.price_status.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "prices"
+      ],
+      "writes": [
+        "s|fk|public.prices.prices_household_id_fkey",
+        "n|fk|public.prices.prices_household_id_fkey",
+        "e|fk|public.prices.prices_household_id_fkey",
+        "n|con|public.prices.prices_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.prices",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.prices.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
         "reimbursements"
       ],
       "writes": [
@@ -1859,6 +1943,18 @@
     {
       "schema": "public",
       "name": "parses",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "price_status",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "prices",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
@@ -3368,6 +3464,149 @@
       "notNull": true,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "price_status",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "price_status",
+      "name": "instrument",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "price_status",
+      "name": "checked_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "price_status",
+      "name": "last_success_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "price_status",
+      "name": "last_error",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "prices",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "prices",
+      "name": "instrument",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "prices",
+      "name": "as_of",
+      "type": "date",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "prices",
+      "name": "price",
+      "type": "numeric(28,10)",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "prices",
+      "name": "source",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "prices",
+      "name": "fetched_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -5317,6 +5556,40 @@
     },
     {
       "schema": "public",
+      "table": "price_status",
+      "name": "price_status_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "prices",
+      "name": "prices_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
       "table": "reimbursements",
       "name": "reimbursements_household_id_fkey",
       "nameExplicit": true,
@@ -5713,6 +5986,30 @@
     },
     {
       "schema": "public",
+      "table": "price_status",
+      "name": "price_status_pkey",
+      "columns": [
+        "household_id",
+        "instrument"
+      ],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "prices",
+      "name": "prices_pkey",
+      "columns": [
+        "household_id",
+        "instrument",
+        "as_of",
+        "source"
+      ],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
       "table": "accounts",
       "name": "accounts_pkey",
       "columns": [
@@ -6074,6 +6371,20 @@
       "table": "parses",
       "name": "parses_status_check",
       "value": "\"status\" in ('ok', 'review', 'failed')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "prices",
+      "name": "prices_price_check",
+      "value": "\"price\" > 0",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "prices",
+      "name": "prices_source_check",
+      "value": "\"source\" in ('manual', 'csv', 'kraken')",
       "entityType": "checks"
     },
     {
