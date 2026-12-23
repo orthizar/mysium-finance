@@ -11,33 +11,203 @@ A parser is a directory `packages/core/src/parsers/<institution>/<doc>/`
 | File | Content |
 |---|---|
 | `index.ts` | exports `parser: Parser` (`contract.ts`): `id` = `<institution>.<doc>`, `kind`, `detect`, `parse` |
-| `README.md` | what the document is, which printed totals are checked, every tolerance |
+| `README.md` | what the document is, which printed totals are checked, every tolerance, and (PDF parsers) the `boilerplate` list for the anonymiser |
 | `fixtures/<case>.words.json` | `{ "synthetic": true, "generator": "hand", "parser": "<id>", "name": "<file name>", "pages", "words" }` |
 | `fixtures/<case>.expected.json` | the result, amounts in Rappen |
 
-1. Run `bun scripts/dump.ts statement.pdf` in `packages/core` to see the layout as positioned
-   words.
-2. Write `index.ts`. Checks come from the document's own totals (opening + bookings = closing,
-   section totals) and use `total()`; other checks use `check()`. The host (`host.ts`), not your
-   parser, decides whether it reconciles: all checks pass, and anything that carries bookings,
-   trades or holdings has at least one `total`. A tolerance is only the issuer's documented
-   rounding: set `tolerance: { rappen, reason }` and repeat the reason in the README.
-3. Import it in `parsers/registry.ts`. The parser version is derived from your module, what it
-   imports and the host rules; do not edit it.
-4. Add at least one reconciling fixture and one that must not reconcile (`<case>.broken`).
-   `parsers/fixtures.test.ts` picks them up. Write them by hand with invented values
-   (`MUSTER ANNA`, `Pizzeria Roma`, IBAN `CH93 0076 2011 6238 5295 7`); never copy from a real
-   document. **Submitting a fixture dedicates it to the public domain under
-   [CC0-1.0](https://creativecommons.org/publicdomain/zero/1.0/)**; the code stays AGPL-3.0-only.
-5. Run `bun scripts/check.ts <dir>` over as many real statements as you have, locally. All must
-   reconcile. Report the counts in your PR (for example, "47/47 statements reconcile").
+**Your statements never leave your machine.** Never attach a real document to an issue or a pull
+request, not even a redacted one, and never commit one.
+
+### Checklist
+
+Run the commands in `packages/core`.
+
+- [ ] The document prints a total the parsed items can be checked against. Without one the parser
+      cannot book anything.
+- [ ] `bun scripts/dump.ts statement.pdf` shows the layout as positioned words.
+- [ ] `index.ts`: checks come from the document's own totals (opening + bookings = closing, section
+      totals) and use `total()`; other checks use `check()`. The host (`host.ts`), not your parser,
+      decides whether it reconciles. A tolerance is only the issuer's documented rounding: set
+      `tolerance: { rappen, reason }` and repeat the reason in the README.
+- [ ] The parser is imported in `parsers/registry.ts`, with a unique `kind`. `detect` claims files
+      named `<kind>…`. Do not edit any version: it is derived from your sources.
+- [ ] PDF parsers: `README.md` starts with the `boilerplate` list: headings and labels printed on every such
+      document. Never a name, place or number of a person. A phrase of two or more words counts
+      anywhere. A single word may also be a surname, so list it only as a whole line, `^ … $`, with
+      `{d}` for a date, `{n}` a figure, `{i}` a token with a digit, `{b}` an IBAN, `{y}` a year and
+      `{*}` anything.
+- [ ] PDF parsers: `src/anonymise/amounts.ts` has a rule for your `id` that recomputes the figures your checks
+      derive (an empty rule if none are).
+- [ ] At least one reconciling fixture and one that must not reconcile (`<case>.broken`), made with
+      the anonymiser or by hand with invented values (`MUSTER ANNA`, `Pizzeria Roma`, IBAN
+      `CH93 0076 2011 6238 5295 7`). You read every line of them.
+- [ ] `bun run test` and `bun run typecheck` pass (from the repository root).
+- [ ] `bun scripts/check.ts <dir>` over as many of your statements as you have: all reconcile. It
+      only reads files whose names `detect` claims. Report the counts in the PR ("47/47").
 
 camt.053 and CSV are plug-ins too, for text documents (`input: "text"`): the modules are
 `parsers/camt053.ts` and `parsers/csv.ts`, and their fixtures are `<case>.input.json` with the
-content as `data` (CSV: also `mapping`), expecting a list of statements.
+content as `data` (CSV: also `mapping`), expecting a list of statements. The anonymiser does not
+cover them: write their fixtures by hand with invented values.
 
-**Never attach real statements** to issues or PRs, and never commit them. If a layout needs
-discussing, share a `dump.ts` excerpt with every name, number and amount replaced by hand.
+### Worked example: Musterbank
+
+A made-up bank whose statement prints:
+
+```text
+Musterbank account statement
+IBAN CH93 0076 2011 6238 5295 7
+MUSTER ANNA
+              Old balance                   1'000.00
+05.01.2026    Pizzeria Roma                   -45.50
+25.01.2026    Muster AG                     5'200.00
+              New balance                   6'154.50
+```
+
+**1. The parser**, `parsers/musterbank/statement/index.ts`:
+
+```ts
+import { wordLines, type PdfText } from "../../../pdf";
+import { amounts, box, check, isoDate, sum, text, total, type ParsedStatement, type ParsedTxn } from "../../common";
+import { detector, type Parser } from "../../contract";
+
+export function parseStatement(pdf: PdfText): ParsedStatement {
+  let account = "";
+  let opening: number | undefined;
+  let closing: number | undefined;
+  const txns: ParsedTxn[] = [];
+  for (const line of wordLines(pdf.words)) {
+    const t = text(line);
+    const iban = /^IBAN (CH[\d ]+)$/.exec(t);
+    if (iban) account = iban[1]!.replace(/\s/g, "");
+    const amount = amounts(line).at(-1);
+    if (!amount) continue;
+    const date = isoDate(line[0]!.text);
+    if (t.startsWith("Old balance")) opening = amount.r;
+    else if (t.startsWith("New balance")) closing = amount.r;
+    else if (date) {
+      const label = text(line.slice(1).filter((w) => w.x1 < amount.w.x0));
+      txns.push({ date, amount: amount.r, currency: "CHF", text: label, details: [], boxes: [box(line)] });
+    }
+  }
+  const checks = [
+    check("both balances found", 1, opening !== undefined && closing !== undefined ? 1 : 0),
+    total("old balance + bookings = new balance", closing ?? 0, (opening ?? 0) + sum(txns.map((t) => t.amount))),
+  ];
+  return { kind: "account", account, opening: opening ?? 0, closing: closing ?? 0, txns, checks, reconciled: checks.every((c) => c.ok) };
+}
+
+export const parser: Parser = {
+  id: "musterbank.statement",
+  kind: "musterbank_statement",
+  institution: "Musterbank",
+  country: "CH",
+  docType: "statement",
+  detect: detector(
+    (name) => name.startsWith("musterbank_statement"),
+    (page1) => page1.some((l) => /^Musterbank account statement/.test(l)),
+  ),
+  parse: (doc) => parseStatement(doc.pdf!),
+};
+```
+
+**2. Register it** in `parsers/registry.ts`:
+
+```ts
+import { parser as musterbank } from "./musterbank/statement";
+// ... and add `musterbank` to the list that is registered.
+```
+
+**3. The README**, `parsers/musterbank/statement/README.md`:
+
+```markdown
+---
+boilerplate:
+  - "Musterbank account statement"
+  - "^ IBAN {b} $"
+  - "^ Old balance {n} $"
+  - "^ New balance {n} $"
+---
+# musterbank.statement
+
+Musterbank account statement.
+
+Printed total checked: old balance + bookings = new balance.
+
+## Tolerances
+
+None.
+
+Fixtures in `fixtures/` are synthetic and dedicated to the public domain under CC0-1.0.
+```
+
+**4. The anonymiser rule**, in `RULES` in `src/anonymise/amounts.ts`. Every figure gets a new random
+value; the rule derives the ones the document computes:
+
+```ts
+"musterbank.statement": (lines) => {
+  const figure = (re: RegExp) => lines.find((l) => re.test(l.text))?.cells.at(-1);
+  const booked = lines.filter((l) => /^\d{2}\.\d{2}\.\d{4}/.test(l.text)).map((l) => l.cells.at(-1)?.value ?? 0);
+  const closing = figure(/^New balance/);
+  if (closing) closing.value = (figure(/^Old balance/)?.value ?? 0) + sum(booked);
+},
+```
+
+**5. The fixtures**, from a statement of yours:
+
+```bash
+bun scripts/anonymise.ts ~/statements/january.pdf --parser musterbank.statement
+```
+
+It writes `musterbank.statement.anonymised.words.json` and `.expected.json` next to the PDF, or
+nothing at all. Read the printed lines, then move both into `fixtures/` as `statement.words.json`
+and `statement.expected.json`. For the broken case, copy the words file to
+`wrong-balance.broken.words.json`, change the digits of the new balance, and write what the parser
+makes of it:
+
+```bash
+F=src/parsers/musterbank/statement/fixtures/wrong-balance.broken bun -e '
+const { parse } = await import("./src/parsers");
+const f = process.env.F;
+const words = await Bun.file(f + ".words.json").json();
+await Bun.write(f + ".expected.json", JSON.stringify(parse("musterbank_statement", words), null, 2) + "\n");'
+```
+
+**6. Test**: `bun run test`, `bun run typecheck`, then `bun scripts/check.ts <dir>`.
+
+### The anonymiser
+
+`bun scripts/anonymise.ts <file.pdf> --parser <id> [--pdf]` runs offline on your machine.
+
+**PDFs only.** It cannot anonymise camt.053 XML or CSV exports and refuses `--parser camt053` and
+`--parser csv`. Never share such an export; make a sample by hand with invented values.
+
+- Every word is replaced unless it is plain punctuation, a currency code or matches the parser's
+  `boilerplate` list. Placeholders have their own shape, not the original's. Amounts and other
+  figures are random, totals are recomputed, and dates move by weeks (older dates, such as birth
+  dates, become 01.01.1970). IBANs come from the synthetic allow-list. Documents with private-use
+  characters are refused.
+- It writes only if the original reconciles, the result reconciles, and no replaced value or
+  original amount is found in the result.
+- It keeps the **layout**: page sizes, word positions, the number of bookings, the number of digits
+  of each figure and the order of everything. Neighbouring replaced words become one, but where a
+  figure or label follows a name in the same column, or words stand far apart, their positions can
+  still hint at how long it was. `--pdf` also draws the result, for you to look at.
+- A phrase on the boilerplate list is kept wherever it appears, including inside a booking text.
+  The check is not proof: **read every line before committing**, and report anything personal that
+  survived.
+
+A salary certificate is moved by whole years, and every date on it gets a random day. Scans without a text layer are not
+supported.
+
+### Without a real document
+
+`bun scripts/synth.ts <parser> --months 12 --seed 7 --out synth-out` makes invented PostFinance
+documents with known totals, as words JSON, expected JSON and PDF. The same seed gives the same
+files. For a new layout, add a generator to `src/synth/index.ts`.
+
+**Submitting a fixture dedicates it to the public domain under
+[CC0-1.0](https://creativecommons.org/publicdomain/zero/1.0/)**; the code stays AGPL-3.0-only.
 
 ## Everything else
 

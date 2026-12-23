@@ -56,7 +56,7 @@ export function Uploader() {
         />
       </label>
       <p aria-live="polite" className="text-sm">
-        {error && <span className="text-critical">{error}</span>}
+        {error && <span className="text-critical-ink">{error}</span>}
         {!error && results.length > 0 && (
           <>
             {added} new, {results.filter((r) => r.duplicate).length} already uploaded

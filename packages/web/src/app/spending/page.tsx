@@ -42,7 +42,7 @@ export default async function Spending({ searchParams }: { searchParams: Promise
                   <summary className="cursor-pointer list-none">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="font-medium">{g.name}</span>
-                      <span className={`tabular-nums ${over ? "text-critical" : ""}`}>
+                      <span className={`tabular-nums ${over ? "text-critical-ink" : ""}`}>
                         {money(g.spent, true)}{g.budget != null && <span className="text-muted-foreground"> / {money(g.budget, true)}</span>}
                       </span>
                     </div>
@@ -52,8 +52,8 @@ export default async function Spending({ searchParams }: { searchParams: Promise
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
                       Usually {money(g.usual, true)}
-                      {unusual && <span className="text-warning"> · {Math.round((g.spent / g.usual - 1) * 100)} % above usual</span>}
-                      {over && <span className="text-critical"> · {money(g.spent - g.budget!, true)} over budget</span>}
+                      {unusual && <span className="text-warning-ink"> · {Math.round((g.spent / g.usual - 1) * 100)} % above usual</span>}
+                      {over && <span className="text-critical-ink"> · {money(g.spent - g.budget!, true)} over budget</span>}
                     </p>
                   </summary>
                   <ul className="mt-2 space-y-1 text-sm">

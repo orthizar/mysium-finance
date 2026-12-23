@@ -1,0 +1,210 @@
+/**
+ * Which printed figures follow from which, per parser. Every figure starts as a new random value
+ * (index.ts); a rule here then overwrites the ones the document derives from others, in the order
+ * its checks read them. A rule that misreads a layout is safe: the output does not reconcile and
+ * nothing is written.
+ */
+import { closeEnough, sum } from "../parsers/common";
+import { isStatementHeader } from "../parsers/postfinance/rep";
+
+/** A printed number: `value` is scaled by 10^dp (Rappen when dp is 2). */
+export interface Cell {
+  x1: number;
+  dp: number;
+  value: number;
+}
+
+export interface Line {
+  page: number;
+  /** The line as printed in the original. */
+  text: string;
+  words: { text: string; x0: number; x1: number }[];
+  cells: Cell[];
+}
+
+type Rule = (lines: Line[]) => void;
+
+const num = (c: Cell) => c.value / 10 ** c.dp;
+const set = (c: Cell | undefined, value: number) => {
+  if (c) c.value = value;
+};
+const round5 = (r: number) => Math.round(r / 5) * 5;
+const amounts = (l: Line | undefined) => l?.cells.filter((c) => c.dp === 2) ?? [];
+const last = (l: Line | undefined) => amounts(l).at(-1);
+const value = (l: Line | undefined) => last(l)?.value ?? 0;
+
+const rep: Rule = (lines) => {
+  let cols: { name: "credit" | "debit" | "valuta" | "saldo"; x1: number }[] = [];
+  let balance: number | undefined;
+  let credit = 0;
+  let debit = 0;
+  for (const l of lines) {
+    if (isStatementHeader(l.text)) {
+      const headers = [["credit", "Gutschrift", 0], ["debit", "Lastschrift", 0], ["valuta", "Valuta", 30], ["saldo", "Saldo", 0]] as const;
+      cols = headers.flatMap(([name, label, dx]) => {
+        const w = l.words.find((w) => w.text.startsWith(label));
+        return w ? [{ name, x1: w.x1 + dx }] : [];
+      });
+      continue;
+    }
+    if (!cols.length) continue;
+    const cell: Partial<Record<string, Cell>> = {};
+    for (const c of amounts(l)) cell[cols.reduce((a, b) => (Math.abs(b.x1 - c.x1) < Math.abs(a.x1 - c.x1) ? b : a)).name] = c;
+    if (/\bKontostand\b/.test(l.text)) {
+      if (balance === undefined) balance = cell.saldo?.value;
+      else set(cell.saldo, balance);
+    } else if (/\bTotal\b/.test(l.text)) {
+      set(cell.credit, credit);
+      set(cell.debit, debit);
+    } else if (/\bÜbertrag\b/.test(l.text)) {
+      set(cell.saldo, balance ?? 0);
+    } else {
+      credit += cell.credit?.value ?? 0;
+      debit += cell.debit?.value ?? 0;
+      if (balance === undefined) continue;
+      balance += (cell.credit?.value ?? 0) - (cell.debit?.value ?? 0);
+      set(cell.saldo, balance);
+    }
+  }
+};
+
+const kk: Rule = (lines) => {
+  let section: "payments" | "txns" | undefined;
+  let payments = 0;
+  let charges = 0;
+  let running = 0;
+  let summary: Line | undefined;
+  let sawHeader = false;
+  for (const l of lines) {
+    if (/^Ihre Zahlungen/.test(l.text)) section = "payments";
+    else if (/^Transaktionen\b/.test(l.text)) section = "txns";
+    if (/Saldo letzte (Rechnung|Übersicht)/.test(l.text)) sawHeader = true;
+    else if (sawHeader && !summary && amounts(l).length >= 3) summary = l;
+    else if (/^Total Zahlungen/.test(l.text)) set(last(l), payments);
+    else if (/^Total\b/.test(l.text)) {
+      set(last(l), running);
+      running = 0;
+    } else if (section && /^\d{2}\.\d{2}\.\d{2} /.test(l.text)) {
+      if (section === "payments") payments += value(l);
+      else {
+        charges += value(l);
+        running += value(l);
+      }
+    }
+  }
+  const [before, pay, tx, next] = amounts(summary);
+  set(pay, payments);
+  set(tx, charges);
+  set(next, round5((before?.value ?? 0) + payments + charges));
+};
+
+const tax: Rule = (lines) => {
+  const line = (re: RegExp) => lines.find((l) => re.test(l.text));
+  const before = last(line(/Kontostand(?! nach)/));
+  // Gross interest has a credit and, rarely, a debit column: the credit is the larger.
+  const [credit, debit] = amounts(line(/^Bruttozins/));
+  if (credit && debit && debit.value > credit.value) [credit.value, debit.value] = [debit.value, credit.value];
+  const interest = (credit?.value ?? 0) - (debit?.value ?? 0);
+  set(last(line(/^Zins\b/)), interest);
+  const vst = last(line(/^Verrechnungssteuer/));
+  set(vst, Math.round(interest * 0.35));
+  const net = interest - (vst?.value ?? 0);
+  set(last(line(/^Nettozins/)), net);
+  set(last(line(/Kontostand nach Zinsabschluss/)), (before?.value ?? 0) + net);
+};
+
+const cre: Rule = (lines) => {
+  const start = lines.findIndex((l) => /^Empfänger/.test(l.text));
+  const end = lines.findIndex((l, i) => i > start && /^Total\b/.test(l.text));
+  if (end < 0) return;
+  set(last(lines[end]), sum(lines.slice(start + 1, end).filter((l) => /^[A-Z]{3}\b/.test(l.text)).map(value)));
+};
+
+/** Units x price, in Rappen. */
+const worth = (units: Cell, price: Cell) => Math.round(num(units) * num(price) * 100);
+
+const dep: Rule = (lines) => {
+  const find = (re: RegExp) => lines.find((l) => re.test(l.text));
+  const title = find(/^(Transaktionsabrechnung|Ausschüttung|Gebührenbelastung|Depotauszug|E-Steuerauszug)/)?.text ?? "";
+  if (title.startsWith("Transaktionsabrechnung")) {
+    const row = lines[lines.findIndex((l) => /^Position\b.*Anteile/.test(l.text)) + 1];
+    const units = row?.cells[0];
+    const price = row?.cells.at(-1);
+    if (!units || !price || units === price) return;
+    const gross = worth(units, price);
+    set(last(find(/^Kurswert/)), gross);
+    set(last(find(/^Total\b/)), gross + value(find(/^Kommission/)));
+  } else if (title.startsWith("Ausschüttung")) {
+    const i = lines.findIndex((l) => /^ISIN\b/.test(l.text));
+    const units = lines[i - 1]?.cells.at(-1);
+    const rate = find(/^Ausschüttung\s+[A-Z]{3}\s/)?.cells[0];
+    if (!units || !rate) return;
+    const gross = worth(units, rate);
+    const vst = last(find(/^Verrechnungssteuer/));
+    set(last(find(/^Betrag\b/)), gross);
+    set(vst, Math.round(gross * 0.35));
+    set(last(find(/^Total\b/)), gross - (vst?.value ?? 0));
+  } else if (title.startsWith("Gebührenbelastung")) {
+    const start = lines.findIndex((l) => l.text === "Depotgebühren");
+    const end = lines.findIndex((l) => /^Depotgebühren inkl\. MWST/.test(l.text));
+    if (end < 0) return;
+    const incl = sum(lines.slice(start + 1, end).map(value));
+    set(last(lines[end]), incl);
+    set(last(find(/^Total\b/)), incl);
+  } else if (title.startsWith("Depotauszug")) {
+    let total = 0;
+    for (const l of lines) {
+      if (!/^[A-Z]{2}[A-Z0-9]{9}\d\b/.test(l.text)) continue;
+      // Anzahl, Einstandspreis, Marktkurs, Marktwert, Marktwert CHF, …
+      const [units, , price, marketValue, chf] = l.cells;
+      if (!units || !price || !marketValue || !chf) return;
+      const v = worth(units, price);
+      if (!closeEnough(num(units), num(price), v)) return;
+      set(marketValue, v);
+      set(chf, v);
+      total += v;
+    }
+    set(amounts(find(/^Total\b/))[0], total);
+    set(amounts(find(/^Endwert\b/))[0], total);
+  }
+};
+
+const lohnausweis: Rule = (lines) => {
+  for (const page of new Set(lines.map((l) => l.page))) {
+    const z = new Map<string, Cell>();
+    for (const l of lines) {
+      if (l.page !== page) continue;
+      const key = /^(10\.[12]|2\.[123]|\d{1,2})[.\s]/.exec(`${l.text} `)?.[1];
+      const c = l.cells.at(-1);
+      if (key && c) z.set(key, c);
+    }
+    const v = (k: string) => Math.abs(z.get(k)?.value ?? 0);
+    const has = (ks: string[]) => ks.some((k) => z.has(k));
+    const benefitLines = ["2.1", "2.2", "2.3"];
+    const pensionLines = ["10.1", "10.2"];
+    const benefits = has(benefitLines) ? sum(benefitLines.map(v)) : v("2");
+    if (has(benefitLines)) set(z.get("2"), benefits);
+    const gross = v("1") + benefits + v("3") + v("4") + v("5") + v("6") + v("7");
+    set(z.get("8"), gross);
+    // Deductions stay well below the gross (about a tenth each), in whole francs, keeping their sign.
+    for (const k of ["9", "10.1", "10.2"]) {
+      const c = z.get(k);
+      if (c?.value) c.value = Math.sign(c.value) * Math.floor(gross / 1000 - (v(k) % 9000) / 100) * 100;
+    }
+    const pension = has(pensionLines) ? v("10.1") + v("10.2") : v("10");
+    const head = z.get("10");
+    if (head && has(pensionLines)) head.value = head.value < 0 ? -pension : pension;
+    set(z.get("11"), gross - v("9") - pension);
+  }
+};
+
+/** Parsers the anonymiser supports. Documents without derived figures need no rule. */
+export const RULES: Record<string, Rule> = {
+  "postfinance.rep": rep,
+  "postfinance.kk": kk,
+  "postfinance.kk_interest": () => {},
+  "postfinance.tax": tax,
+  "postfinance.cre": cre,
+  "postfinance.dep": dep,
+  "ch.lohnausweis": lohnausweis,
+};

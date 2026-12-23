@@ -209,9 +209,9 @@ integration("household scoping", (db) => {
     expect(await code(sql`insert into files (household_id, sha256, name, mime, size, kind) values (${w.A}, ${sha!.sha256}, 'dup', 'x', 1, 'rep')`)).toBe("23505");
     expect(await code(sql`insert into accounts (household_id, kind, number) values (${w.A}, 'account', ${IBAN_SHARED})`)).toBe("23505");
     expect(await code(sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, dedupe_key) values (${w.A}, ${w.acct.shared}, ${w.f.shared}, '2025-03-05', 1, 'x', 'k-s1')`)).toBe("23505");
-    expect(await code(sql`insert into trades (household_id, file_id, kind, trade_date, gross, total, dedupe_key) values (${w.A}, ${w.f.shared}, 'buy', '2025-03-14', 1, 1, 't1')`)).toBe("23505");
-    expect(await code(sql`insert into holdings (household_id, file_id, as_of, isin, name, currency, units, price, value) values (${w.A}, ${w.f.shared}, '2025-03-31', 'CH0000000001', 'x', 'CHF', 1, 1, 1)`)).toBe("23505");
-    expect(await code(sql`insert into fees (household_id, file_id, kind, fee_date, amount, dedupe_key) values (${w.A}, ${w.f.shared}, 'commission', '2025-03-14', 1, 'f1')`)).toBe("23505");
+    expect(await code(sql`insert into trades (household_id, file_id, kind, trade_date, gross, total, dedupe_key, account) values (${w.A}, ${w.f.shared}, 'buy', '2025-03-14', 1, 1, 't1', '111.111'), (${w.A}, ${w.f.shared}, 'buy', '2025-03-14', 1, 1, 't1', '111.111')`)).toBe("23505");
+    expect(await code(sql`insert into holdings (household_id, file_id, as_of, isin, name, currency, units, price, value, account) values (${w.A}, ${w.f.shared}, '2025-03-31', 'CH0000000001', 'x', 'CHF', 1, 1, 1, '111.111'), (${w.A}, ${w.f.shared}, '2025-03-31', 'CH0000000001', 'x', 'CHF', 1, 1, 1, '111.111')`)).toBe("23505");
+    expect(await code(sql`insert into fees (household_id, file_id, kind, fee_date, amount, dedupe_key, account) values (${w.A}, ${w.f.shared}, 'commission', '2025-03-14', 1, 'f1', '111.111'), (${w.A}, ${w.f.shared}, 'commission', '2025-03-14', 1, 'f1', '111.111')`)).toBe("23505");
     expect(await code(sql`insert into rules (household_id, field, pattern, category_id) values (${w.A}, 'merchant', 'pizzeria roma', 'food.groceries')`)).toBe("23505");
     // Through the upload path: the same bytes land once per household.
     const upload = async (who: { userId: string; householdId: string }, bytes: string) => {

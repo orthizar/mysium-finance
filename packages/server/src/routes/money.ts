@@ -3,7 +3,7 @@ import { Hono, type Context } from "hono";
 import { totalFees } from "../fee-key";
 import { forgetHeld } from "../keep-user-data";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
-import { categoriesOf, ctxOf, dbOf, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
+import { categoriesOf, ctxOf, dbOf, netsSpending, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
 
 const { and, count, desc, eq, gt, inArray, isNull, lt, notInArray, or, sql: q } = orm;
 const { budgets, categories, fees, goals, reimbursements, rules, settings, transactions } = schema;
@@ -16,6 +16,7 @@ const asDate = (s: string | null): Date | null => (s === null ? null : new Date(
 /**
  * The `net` CTE shared by /spending and /insights: reimbursement income rows are dropped and
  * netted against their expenses, for what the caller may see and the months `from` to `to` (`YYYY-MM`).
+ * Uncategorised money in is dropped too (`netsSpending`).
  * A payback the caller may not see (a private income) nets nothing: the aggregate must not carry it.
  */
 function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
@@ -37,7 +38,7 @@ function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
         amount: q<string>`${t.amount} + coalesce((${paidBack}), 0)`.as("amount"),
       })
       .from(t)
-      .where(and(visible(t, ctx), notInArray(t.id, incomeIds), q`to_char(${t.bookingDate}, 'YYYY-MM') between ${from} and ${to}`)),
+      .where(and(visible(t, ctx), notInArray(t.id, incomeIds), netsSpending(t), q`to_char(${t.bookingDate}, 'YYYY-MM') between ${from} and ${to}`)),
   );
 }
 
