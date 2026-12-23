@@ -43,7 +43,7 @@ export default async function Review() {
                 <p className="truncate font-medium">{t.counterparty || t.text}</p>
                 <p className="truncate text-xs text-muted-foreground">{day(t.booking_date)} · {t.text}{t.category_hint ? ` · ${t.category_hint}` : ""}</p>
               </div>
-              <span className={`shrink-0 tabular-nums ${Number(t.amount) > 0 ? "text-good" : ""}`}>{money(t.amount)}</span>
+              <span className={`shrink-0 tabular-nums ${Number(t.amount) > 0 ? "text-good-ink" : ""}`}>{money(t.amount)}</span>
             </div>
             <CategoryPicker txnId={t.id} value={null} options={options} groups={groups} merchant={t.merchant} />
           </li>

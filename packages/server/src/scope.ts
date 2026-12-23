@@ -1,4 +1,4 @@
-import { alias, db, orm, schema, withCtx, type Db, type Scoped, type Sql } from "@finance/core";
+import { alias, db, orm, schema, UNCATEGORISED, withCtx, type Db, type Scoped, type Sql } from "@finance/core";
 import type { Context } from "hono";
 import type { Env } from "./identity";
 
@@ -32,6 +32,9 @@ export const workerRun = (pool: Sql, householdId: string): Run => (fn) => withCt
 export const txOf = (c: Context<Env>): Scoped => c.get("tx");
 /** The typed query builder over the request's transaction. */
 export const dbOf = (c: Context<Env>): Db => db(c.get("tx"));
+
+/** Serialises, per household, changes of who may see a row and deletions that must know it. */
+export const lockPrivacy = (sql: Scoped, householdId: string) => sql`select pg_advisory_xact_lock(hashtextextended(${`privacy|${householdId}`}, 0))`;
 
 /** A table that belongs to one household. */
 type InHousehold = { householdId: AnyPgColumn };
@@ -86,3 +89,11 @@ export const householdOf = (t: InHousehold, householdId: string) => eq(t.househo
 
 /** The preset categories (household null) and the household's own. */
 export const categoriesOf = (householdId: string) => or(isNull(schema.categories.householdId), eq(schema.categories.householdId, householdId));
+
+/**
+ * False for money in that nobody has categorised: it is not known to be a refund, so it is not
+ * netted against spending. Money in under an expense category is a refund there and does net.
+ */
+export function netsSpending(t: { amount: orm.SQLWrapper; categoryId: orm.SQLWrapper }) {
+  return orm.sql`(${t.amount} <= 0 or coalesce(${t.categoryId}, ${UNCATEGORISED}) <> ${UNCATEGORISED})`;
+}

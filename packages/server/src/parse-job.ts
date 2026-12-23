@@ -1,19 +1,45 @@
-import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedStatement, type Scoped } from "@finance/core";
-const { and, eq, isNull } = orm;
+import { check, db, extractDocument, kindFor, normaliseAccount, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedEvidence, type ParsedStatement, type Scoped } from "@finance/core";
+const { and, eq, isNull, or, sql: q } = orm;
+import { chosen, stillWanted, userParser } from "./choice";
+type SQL = NonNullable<ReturnType<typeof and>>;
+/** Depot numbers are printed with or without dots, dashes and spaces. */
+const sameDepot = (column: (typeof schema.holdings)["account"] | (typeof schema.trades)["account"], depot: string) =>
+  q`regexp_replace(${column}, '[^0-9A-Za-z]', '', 'g') = ${depot.replace(/[^0-9A-Za-z]/g, "")}`;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { keepingUserData } from "./keep-user-data";
+import { detectAll, docTypeFor, route, type Route } from "./route";
+import { readConfirmation, replaceScans, SCAN_BLOCKED, SCAN_CHANGED, SCAN_CONFIRM, SCAN_REPLACE, SCAN_REPLACED, scanGate, scanHash, scanLines, scansUnder } from "./scan";
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
 import { visibleTo, type Run } from "./scope";
 import { blobs } from "./store";
 
-const { files, fees, holdings, parses, statements, trades, transactions } = schema;
+const { accounts, files, fees, holdings, parses, statements, trades, transactions } = schema;
 
-/** Note on a parse of an OCR'd document that a parser read; it is never booked automatically. */
+/** Note on a parse of an OCR'd document that is not an account statement: it is never booked. */
 export const OCR_NOT_BOOKED = "read by OCR; bookings from scans are not created automatically, check against the original";
 
 async function readAndExtract(file: { sha256: string; mime: string }): Promise<Extracted> {
   return extractDocument(await blobs().get(file), file.mime);
+}
+
+/** More pages than this are not handed to a parser (RFC 0004). */
+export const MAX_PDF_PAGES = 200;
+
+/** Where a document stands (files.state). */
+export type FileState = "parsed" | "review" | "unrecognised" | "held";
+
+const setState = (tx: ReturnType<typeof db>, f: { id: string; householdId: string }, state: FileState, more: { docType?: string | null; detection?: unknown } = {}) =>
+  tx.update(files).set({ state, ...more }).where(and(eq(files.id, f.id), eq(files.householdId, f.householdId)));
+
+/** A PDF that needs a password is kept and flagged for review; any other extraction failure stays a failed job. */
+async function readOrFlag(file: { sha256: string; mime: string }, extract: typeof readAndExtract): Promise<Extracted> {
+  try {
+    return await extract(file);
+  } catch (e) {
+    if ((e as Error).name !== "PasswordException") throw e;
+    return { pdf: { pages: [], words: [] }, ocr: false, note: "encrypted PDF: upload a copy without a password" };
+  }
 }
 
 /** Whose rows a parse of this file may compare with: the person the file is private to, else its uploader (nobody for a legacy shared file). */
@@ -31,18 +57,26 @@ export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: str
   return r.reconciled && !r.proof && !!r.account;
 }
 
+export interface ParseOptions {
+  /** "Read scans again": leave documents with their own text alone. */
+  scansOnly?: boolean;
+  /** A person confirmed that this text PDF takes the place of these scans' bookings. */
+  replace?: { scans: string[]; userId: string };
+}
+
 /**
  * Parse one stored file and replace its statement and bookings. Idempotent.
  * `extract` and `parse` are replaceable for tests only.
  */
-export async function parseFile(run: Run, fileId: string, extract = readAndExtract, parse = parseDoc) {
+export async function parseFile(run: Run, fileId: string, extract = readAndExtract, parse = parseDoc, { scansOnly = false, replace }: ParseOptions = {}) {
   // 1. A short transaction: the file row (and its kind, when it is classified again). No connection is held afterwards.
   const file = await run(async (sql) => {
   const [file] = await db(sql)
-    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime })
+    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime, hint: files.hint, state: files.state, detection: files.detection, ocrConfirmed: files.ocrConfirmed })
     .from(files)
     .where(eq(files.id, fileId));
-  if (!file) return undefined;
+  // Kept as a document by the user: never parsed again unless they pick a parser.
+  if (!file || file.state === "archived") return undefined;
   // Files stored before a kind was known (or before its parser existed) are classified again.
   const kind = reclassify(file.kind, file.name);
   if (kind !== file.kind) {
@@ -54,98 +88,141 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   if (!file) return;
   if (file.kind === "camt053") return parseCamtFile(run, file);
   if (file.kind === "csv") return parseCsvFile(run, file);
+  if (file.kind === "xml") return holdFile(run, file, "XML, but not camt.053: no parser for it yet");
   // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed.
   // extractDocument turns OCR failures (crash, timeout, limits) into a note, which ends as a
   // 'review' parse. A file that cannot be read, or text extraction that throws, is NOT swallowed:
   // the job fails and is retried, and the file's existing statements and bookings are kept.
   // 2. Outside any transaction: reading the stored file, OCR and parsing can take minutes.
-  const ex: Extracted = await extract(file);
+  const ex: Extracted = await readOrFlag(file, extract);
   const { pdf, ocr } = ex;
+  // "Read scans again": a document with its own text is left exactly as it is.
+  if (scansOnly && !ocr && pdf.words.length) return;
+  // A confirmed scan that cannot be read this time (engine missing, time limit) keeps its bookings.
+  if (file.ocrConfirmed && !pdf.words.length && ex.note) throw new Error(ex.note);
+  // A tax statement is known by its content, not by its name.
+  const found = kindFor(file.kind, pdf);
+  if (found !== file.kind) {
+    await run((sql) => db(sql).update(files).set({ kind: found }).where(and(eq(files.id, fileId), eq(files.householdId, file.householdId))));
+    file.kind = found;
+  }
   let note = ex.note;
+  const tooLong = pdf.pages.length > MAX_PDF_PAGES;
+  if (tooLong) note ??= `${pdf.pages.length} pages; documents over ${MAX_PDF_PAGES} pages are not parsed`;
+  // A scan of barcode sheets has no words but carries the XML.
+  const readable = (pdf.words.length > 0 || !!pdf.ech) && !tooLong;
+  // Every parser is asked. Without a clear answer the kind from the file name stands, as before:
+  // the document's own totals gate whatever parser reads it.
+  const detected = readable ? detectAll({ name: file.name, mime: file.mime, pdf }) : [];
+  // A parser the user picked wins over detection, also after a parser upgrade. Its checks still gate it.
+  const forced = userParser(file.detection);
+  const routed: Route = forced
+    ? { kind: forced.kind, candidates: [chosen(forced.id), ...detected.filter((d) => d.parser !== forced.id)] }
+    : readable ? route(detected, file.hint) : { candidates: [] };
+  // What a tax statement carries says what it is: no other parser's claim on its cover sheet counts.
+  if (pdf.ech && !forced) (routed.kind = found), (routed.ambiguous = undefined);
+  const kind = routed.kind ?? file.kind;
+  if (routed.ambiguous) note = `more than one parser claims this document: ${routed.ambiguous.join(", ")}`;
   let r: ReturnType<typeof parseDoc>;
   try {
-    r = pdf.words.length ? parse(file.kind, pdf) : undefined;
+    r = readable && !routed.ambiguous ? parse(kind, pdf) : undefined;
   } catch (e) {
     // Misread OCR text can break a parser in ways clean text never does. That is a review parse
     // with a note, not a failed job that retries the same scan. A text PDF still fails loudly.
-    if (!ocr) throw e;
+    // A parser the user picked for the wrong document is expected to fail: that is a review, too.
+    if (!ocr && !forced) throw e;
     r = undefined;
-    note = `read by OCR; the parser could not make sense of it: ${(e as Error).message}`.slice(0, 300);
+    note = `${ocr ? "read by OCR; " : ""}the parser could not make sense of it: ${(e as Error).message}`.slice(0, 300);
   }
 
   // 3. A second short transaction writes everything; the reconcile, overlap and foreign-account decisions are made inside it.
-  await run((sql) => db(sql).transaction((tx) => keepingUserData(tx, file, async () => {
+  let confirmedAs: string | null = null;
+  await run((sql) => db(sql).transaction(async (tx) => {
+    await keepingUserData(tx, file, async () => {
     const hid = file.householdId;
+    // Trades, fees and holdings without a depot number have no unique key: parses of one household
+    // take turns, from before this file's rows are deleted until its new ones are committed.
+    await tx.execute(q`select pg_advisory_xact_lock(hashtextextended(${`evidence|${hid}`}, 0))`);
+    if (!(await stillWanted(tx, file))) return;
+    const [f] = await tx.select({ confirmed: files.ocrConfirmed }).from(files).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
+    confirmedAs = f?.confirmed ?? null;
+    const [booked] = await tx.select({ id: statements.id }).from(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), eq(statements.viaOcr, true))).limit(1);
+    // What did not move when an original replaced a scan stays listed on the original.
+    const [last] = await tx.select({ summary: parses.summary }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid), eq(parses.current, true)));
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-    // Rows in an account that is now private to somebody else stay as they are.
-    const kept = await foreignAccountIds(tx, file);
-    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
-    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
-    await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
-    await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
-    await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
-    const base = { fileId, householdId: file.householdId, parser: parserId(file.kind), parserVersion: versionOf(parserId(file.kind)), consentKeys: true };
+    // Nothing parsed, nothing to replace the rows with: what the file booked before stays. Except
+    // that taking back a scan's confirmation removes its bookings, whatever this reading finds.
+    if (r || (booked && !confirmedAs)) {
+      // Rows in an account that is now private to somebody else stay as they are.
+      const kept = await foreignAccountIds(tx, file);
+      await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
+      await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
+      await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
+      await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
+      await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
+    }
+    const base = { fileId, householdId: file.householdId, parser: parserId(kind), parserVersion: versionOf(parserId(kind)), consentKeys: true };
+    await tx.update(files).set({ kind }).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
+    const mark = (state: FileState) => setState(tx, file, state, { docType: routed.ambiguous ? null : docTypeFor(kind), detection: routed.candidates });
+    // A scan that an original replaced stays marked so, however often it is read, while the original is booked.
+    let replacedBy = (last?.summary as { replacedBy?: string } | undefined)?.replacedBy;
+    if (replacedBy) {
+      const [still] = await tx.select({ id: statements.id }).from(statements).where(and(eq(statements.fileId, replacedBy), eq(statements.householdId, hid), eq(statements.viaOcr, false))).limit(1);
+      if (!still) replacedBy = undefined;
+    }
     if (!r) {
-      await tx.insert(parses).values({ ...base, status: "review", pages: pdf.pages, error: note ?? (ocr ? "read by OCR; no parser for this document type yet" : "no parser for this document type yet") });
+      // A note, two claimants or a parser with nothing to read: a person must look. No parser at all: unrecognised.
+      await mark(replacedBy || note || docTypeFor(kind) ? "review" : "unrecognised");
+      await tx.insert(parses).values({ ...base, status: "review", pages: pdf.pages, ...(replacedBy ? { summary: { ocr: true, count: 0, replacedBy } } : {}), error: replacedBy ? SCAN_REPLACED : (note ?? (ocr ? "read by OCR; no parser for this document type yet" : "no parser for this document type yet")) });
       return;
     }
-    if (ocr) {
-      // OCR'd documents never create bookings, statements, trades or holdings, even when they
-      // reconcile. A scan or photo is often a copy of a PDF statement that is already imported,
-      // and a single misread character in a booking text changes its dedupe key, so the same
-      // money would be booked twice; a misread amount can also cancel out in the totals. The
-      // parse is kept, in review, so the user sees what was read and can upload the original.
+    if (ocr && (r.kind !== "account" || r.proof)) {
+      // Card bills, proofs and evidence from a scan never create bookings, trades or holdings.
+      await mark("review");
       await tx.insert(parses).values({ ...base, status: "review", checks: r.checks, pages: pdf.pages, summary: { kind: r.kind, ocr: true, count: 0, ...readAccount(r) }, error: OCR_NOT_BOOKED });
+      return;
+    }
+    if (ocr && r.kind === "account") {
+      // A scanned statement books only when it fills a gap and a person confirmed this very reading (scan.ts).
+      const confirmed = readConfirmation(confirmedAs);
+      const hash = scanHash(r);
+      const same = confirmed?.hash === hash;
+      const gate = await scanGate(tx, file, r, booked || !same ? undefined : confirmed!.userId);
+      // Booked before and read the same: the bookings stay, whatever has arrived since.
+      const rebooks = !!booked && same && !gate.taken;
+      const books = rebooks || (gate.bookable && same && (!gate.newAccount || confirmed!.newAccount));
+      if (books) await storeStatement(tx, file, r, { viaOcr: true });
+      // A reading of the uploader's own private account is private from the start.
+      const [own] = gate.taken ? [] : await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, hid), eq(accounts.number, normaliseAccount(r.account))));
+      if (own?.privateTo) await tx.update(files).set({ privateTo: own.privateTo }).where(and(eq(files.id, fileId), eq(files.householdId, hid), isNull(files.privateTo)));
+      const replaced = !books && replacedBy ? replacedBy : undefined;
+      const summary = gate.taken || replaced
+        // The number is kept aside (never shown as booked): its owner is asked before this goes to a model.
+        ? { kind: r.kind, ocr: true, count: 0, ...readAccount(r), ...(replaced ? { replacedBy: replaced } : {}) }
+        : {
+            account: r.account, kind: r.kind, ocr: true, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing,
+            count: books ? r.txns.length : 0,
+            scan: { hash, bookable: books || gate.bookable, booked: books, newAccount: gate.newAccount, gapBefore: gate.gapBefore, gapAfter: gate.gapAfter, lines: scanLines(r) },
+          };
+      await mark(books ? "parsed" : "review");
+      const error = books ? null : replaced ? SCAN_REPLACED : !gate.bookable ? SCAN_BLOCKED : confirmed && !same ? SCAN_CHANGED : SCAN_CONFIRM;
+      await tx.insert(parses).values({ ...base, status: books ? "ok" : "review", checks: rebooks ? r.checks : gate.checks, pages: pdf.pages, summary, error });
       return;
     }
     const status = r.reconciled ? "ok" : "review";
     if (r.kind === "evidence") {
+      await mark(r.reconciled ? "parsed" : "review");
       // Its cash movement is already a statement booking: store the detail, never a booking.
       await tx.insert(parses).values({
         ...base,
         status,
         checks: r.checks,
         pages: pdf.pages,
-        summary: { kind: "evidence", doc: r.doc, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0, ...readAccount(r) },
+        summary: { kind: "evidence", doc: r.doc, account: r.account ?? null, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0, ...readAccount(r) },
       });
-      for (const t of r.trades) {
-        await tx
-          .insert(trades)
-          .values({
-            householdId: file.householdId,
-            privateTo: file.privateTo,
-            fileId,
-            kind: t.kind,
-            tradeDate: t.date,
-            isin: t.isin ?? null,
-            name: t.name ?? null,
-            units: t.units == null ? null : String(t.units),
-            price: t.price == null ? null : String(t.price),
-            gross: BigInt(t.gross),
-            commission: BigInt(t.commission),
-            tax: BigInt(t.tax),
-            total: BigInt(t.total),
-            box: t.box ?? null,
-            dedupeKey: tradeKey(t),
-          })
-          .onConflictDoNothing({ target: [trades.householdId, trades.dedupeKey] });
-      }
-      // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
-      // Only reconciled documents write fees; the key is the document's, not the file's, so the same document twice adds its fees once.
-      for (const f of feeRows(r)) {
-        // A row stored without a depot (006 backfill, or an older parse) is the same fee: drop it, or /fees counts it twice.
-        if (f.account) await tx.delete(fees).where(and(visibleTo(fees, hid, viewerOf(file)), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account)));
-        await tx
-          .insert(fees)
-          .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
-          .onConflictDoNothing({ target: [fees.householdId, fees.dedupeKey] });
-      }
-      for (const h of r.holdings) {
-        await tx
-          .insert(holdings)
-          .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
-          .onConflictDoNothing({ target: [holdings.householdId, holdings.asOf, holdings.isin] });
-      }
+      // A document that does not reconcile may be misread, or read by the wrong parser: no rows from it.
+      if (!r.reconciled) return;
+      await storeEvidence(tx, file, r);
       return;
     }
     // A booking confirmation duplicates a statement row and is kept as evidence only. A document
@@ -159,16 +236,128 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       : books && r.kind === "account"
         ? await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId, viewerOf(file))
         : undefined;
-    const checks = cover ? [...r.checks, cover] : r.checks;
+    // Scans of the period are replaced by this original, or keep it in review (RFC 0009).
+    const scans = books && !taken && r.kind === "account" ? await scansUnder(tx, hid, r, fileId, viewerOf(file)) : undefined;
+    // A text PDF may be a scan with a text layer of its own: it takes a scan's place only when a person says so.
+    let held: string[] = [];
+    if (scans?.check.ok && (cover?.ok ?? true) && scans.covered.length) {
+      const [own] = await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, hid), eq(accounts.number, normaliseAccount(r.account))));
+      const allowed = !!replace && scans.covered.every((id) => replace.scans.includes(id)) && (!own?.privateTo || own.privateTo === replace.userId);
+      if (!allowed) {
+        held = scans.covered;
+        if (own?.privateTo) await tx.update(files).set({ privateTo: own.privateTo }).where(and(eq(files.id, fileId), eq(files.householdId, hid), isNull(files.privateTo)));
+      }
+    }
+    const checks = [...r.checks, ...(cover ? [cover] : []), ...(scans && !scans.check.ok ? [scans.check] : []), ...(held.length ? [check("replacing the bookings from a scan is confirmed", 1, 0)] : [])];
+    const stores = books && !taken && (cover?.ok ?? true) && (scans?.check.ok ?? true) && !held.length;
+    const unmoved = stores ? await replaceScans(tx, hid, scans?.covered ?? [], fileId, () => storeStatement(tx, file, r)) : [];
+    const listed = [...((last?.summary as { unmoved?: unknown[] } | undefined)?.unmoved ?? []), ...unmoved];
+    await mark(r.reconciled && checks.slice(r.checks.length).every((c) => c.ok) ? "parsed" : "review");
     await tx.insert(parses).values({
       ...base,
-      status: cover && !cover.ok ? "review" : status,
+      status: checks.slice(r.checks.length).every((c) => c.ok) ? status : "review",
       checks,
       pages: pdf.pages,
-      summary: { account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length },
+      error: held.length ? SCAN_REPLACE : null,
+      summary: {
+        ...(held.length ? { replaces: held } : {}),
+        account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length,
+        ...(scans?.partial.length ? { blockedBy: scans.partial } : {}),
+        ...(listed.length ? { unmoved: listed } : {}),
+      },
     });
-    if (books && !taken && (cover?.ok ?? true)) await storeStatement(tx, file, r);
-  })));
+    });
+    // A confirmation that did not book is spent: the next booking needs a person again.
+    if (confirmedAs) {
+      const [kept] = await tx.select({ id: statements.id }).from(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, file.householdId), eq(statements.viaOcr, true))).limit(1);
+      if (!kept) await tx.update(files).set({ ocrConfirmed: null }).where(and(eq(files.id, fileId), eq(files.householdId, file.householdId), eq(files.ocrConfirmed, confirmedAs)));
+    }
+  }));
+}
+
+/**
+ * Trades and holdings, never counted twice for anybody (fees differ, see below). Two rows are kept
+ * apart only when both name a depot and the numbers differ, or neither is visible to the same person (two members'
+ * private documents). Otherwise the row already stored wins. Without a number, a trade is the same
+ * row when its content is, a holding when date and security are.
+ *
+ * A new shared row is compared with every row of the household, private ones included: their owner
+ * would see both. A new private row is compared with shared rows and its owner's. A skip says
+ * nothing to the uploader. A numbered row replaces the unnumbered one of identical content in the
+ * same scope, but only when no row of its depot exists anywhere in the household, so the insert
+ * that follows cannot fail and leave nothing behind.
+ */
+async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow, r: ParsedEvidence) {
+  const hid = file.householdId;
+  const account = r.account ?? null;
+  const own = { householdId: hid, privateTo: file.privateTo, fileId: file.id, account };
+
+  type Table = typeof trades | typeof fees | typeof holdings;
+  /** The rows somebody who sees the new one may see too. */
+  const comparable = (table: Table) => (file.privateTo ? visibleTo(table, hid, file.privateTo) : eq(table.householdId, hid));
+  const exists = async (table: Table, where: SQL) => (await tx.select({ id: table.id }).from(table).where(where).limit(1)).length > 0;
+
+  /**
+   * Whether the trade or holding is already stored, after replacing an unnumbered one. `content`
+   * matches an identical row, `position` the rows that are the same when a number is missing or both
+   * name this depot.
+   */
+  const stored = async (table: typeof trades | typeof holdings, content: SQL, position: SQL = content, depot: string | null = account) => {
+    if (!depot) return exists(table, and(comparable(table), position)!);
+    if (await exists(table, and(eq(table.householdId, hid), sameDepot(table.account, depot), position)!)) return true;
+    const scope = file.privateTo ? eq(table.privateTo, file.privateTo) : isNull(table.privateTo);
+    await tx.delete(table).where(and(eq(table.householdId, hid), scope, isNull(table.account), content));
+    return exists(table, and(comparable(table), isNull(table.account), position)!);
+  };
+
+  for (const t of r.trades) {
+    const dedupeKey = tradeKey(t);
+    if (await stored(trades, eq(trades.dedupeKey, dedupeKey))) continue;
+    await tx
+      .insert(trades)
+      .values({
+        ...own,
+        kind: t.kind,
+        tradeDate: t.date,
+        isin: t.isin ?? null,
+        name: t.name ?? null,
+        units: t.units == null ? null : String(t.units),
+        price: t.price == null ? null : String(t.price),
+        gross: BigInt(t.gross),
+        commission: BigInt(t.commission),
+        tax: BigInt(t.tax),
+        total: BigInt(t.total),
+        box: t.box ?? null,
+        dedupeKey,
+      })
+      .onConflictDoNothing();
+  }
+  // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
+  // Only reconciled documents write fees; the key is the document's, not the file's.
+  for (const f of feeRows(r)) {
+    // Unlike trades, a numbered and an unnumbered fee of the same key are both kept, so that they
+    // can be flagged as a possible duplicate. Each only meets its own kind.
+    const same = account
+      ? and(eq(fees.householdId, hid), eq(fees.dedupeKey, f.dedupeKey))!
+      : and(comparable(fees), isNull(fees.account), eq(fees.dedupeKey, f.dedupeKey))!;
+    if (await exists(fees, same)) continue;
+    await tx
+      .insert(fees)
+      .values({ ...own, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
+      .onConflictDoNothing();
+  }
+  for (const h of r.holdings) {
+    // A tax statement and a bank's own statement never meet: both are kept (holdings.ts counts one).
+    const source = r.taxStatement ? "tax" : "statement";
+    const position = and(eq(holdings.asOf, h.date), eq(holdings.isin, h.isin), eq(holdings.source, source))!;
+    const content = and(position, eq(holdings.units, String(h.units)), eq(holdings.value, BigInt(h.value)))!;
+    const depot = h.account ?? account;
+    if (await stored(holdings, content, position, depot)) continue;
+    await tx
+      .insert(holdings)
+      .values({ ...own, account: depot, source, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
+      .onConflictDoNothing();
+  }
 }
 
 interface FileRow {
@@ -177,6 +366,17 @@ interface FileRow {
   privateTo: string | null;
   uploadedBy: string | null;
   sha256: string;
+  detection: unknown;
+}
+
+/** A stored document that waits for a parser: listed in the review inbox with the reason, never dropped. */
+async function holdFile(run: Run, file: FileRow, reason: string) {
+  await run((sql) => db(sql).transaction(async (tx) => {
+    if (!(await stillWanted(tx, file))) return;
+    await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, file.id), eq(parses.householdId, file.householdId)));
+    await tx.insert(parses).values({ fileId: file.id, householdId: file.householdId, parser: "xml", parserVersion: versionOf("xml"), consentKeys: true, status: "review", checks: [], pages: [], summary: {}, error: reason });
+    await setState(tx, file, "held");
+  }));
 }
 
 /** camt.053: one file may hold several statements, each gated by its own balances. */
@@ -193,21 +393,30 @@ async function parseCamtFile(run: Run, file: FileRow) {
   }
   await run((sql) => db(sql).transaction((tx) => keepingUserData(tx, file, async () => {
     const hid = file.householdId;
+    if (!(await stillWanted(tx, file))) return;
+    const [last] = await tx.select({ summary: parses.summary }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid), eq(parses.current, true)));
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-    const kept = await foreignAccountIds(tx, file);
-    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
-    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
+    if (!error) {
+      const kept = await foreignAccountIds(tx, file);
+      await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
+      await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
+    }
     const perStmt: Check[][] = [];
+    const blockedBy: string[] = [];
+    const unmoved: unknown[] = [...((last?.summary as { unmoved?: unknown[] } | undefined)?.unmoved ?? [])];
     for (const s of stmts) {
       // A statement that fails its own balances, or whose period is already booked, creates no bookings.
       const taken = !!s.account && (await foreignAccount(tx, file, s.account));
       const cover = taken ? accountRegistered() : s.account ? await coverageOf(tx, file.householdId, s.account, { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId, viewerOf(file)) : undefined;
-      perStmt.push(cover ? [...s.checks, cover] : s.checks);
-      if (s.reconciled && cover?.ok) await storeStatement(tx, file, s);
+      const scans = s.reconciled && !taken && s.account ? await scansUnder(tx, hid, s, fileId, viewerOf(file)) : undefined;
+      perStmt.push([...s.checks, ...(cover ? [cover] : []), ...(scans && !scans.check.ok ? [scans.check] : [])]);
+      blockedBy.push(...(scans?.partial ?? []));
+      if (s.reconciled && cover?.ok && (scans?.check.ok ?? true)) unmoved.push(...(await replaceScans(tx, hid, scans?.covered ?? [], fileId, () => storeStatement(tx, file, s))));
     }
     const checks = labelChecks(stmts, perStmt);
     const ok = !error && stmts.length > 0 && stmts.every((s) => s.reconciled) && checks.every((c) => c.ok);
     const first = stmts[0];
+    await setState(tx, file, ok ? "parsed" : "review");
     await tx.insert(parses).values({
       fileId,
       householdId: file.householdId,
@@ -217,7 +426,7 @@ async function parseCamtFile(run: Run, file: FileRow) {
       status: ok ? "ok" : error ? "failed" : "review",
       checks,
       pages: [],
-      summary: { account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length, accounts: stmts.flatMap((s) => (s.account ? [s.account] : [])) },
+      summary: { account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length, accounts: stmts.flatMap((s) => (s.account ? [s.account] : [])), ...(blockedBy.length ? { blockedBy } : {}), ...(unmoved.length ? { unmoved } : {}) },
       error,
     });
   })));

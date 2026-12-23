@@ -17,6 +17,8 @@ x-server-env: &server-env
   FINANCE_S3_SECRET_ACCESS_KEY: ${FINANCE_S3_SECRET_ACCESS_KEY:-}
   FINANCE_S3_SECRET_ACCESS_KEY_FILE: ${FINANCE_S3_SECRET_ACCESS_KEY_FILE:-}
   FINANCE_OWN_NAMES: ${FINANCE_OWN_NAMES:-}
+  # Crypto prices from Kraken's public ticker: off (default) or kraken (.env.example).
+  FINANCE_PRICES_CRYPTO: ${FINANCE_PRICES_CRYPTO:-off}
   # Model inference, off unless a provider is named (.env.example). Each household also has to opt in.
   FINANCE_LLM_PROVIDER: ${FINANCE_LLM_PROVIDER:-none}
   FINANCE_LLM_BASE_URL: ${FINANCE_LLM_BASE_URL:-}
@@ -71,9 +73,9 @@ services:
   # Applies the migrations and seeds the category preset, then exits. The ONLY holder of the schema
   # owner's login: the backend and the worker never migrate and have no owner credentials, so code
   # running in them cannot change policies or read what row-level security hides. An existing install
-  # runs it once with the old superuser: docs/architecture.md, Row-level security.
+  # runs it once with the old superuser: docs/upgrading.md.
   migrate:
-    image: ghcr.io/orthizar/mysium-finance-server:0.3.0 # x-release-please-version
+    image: ghcr.io/orthizar/mysium-finance-server:0.4.0 # x-release-please-version
     command: ["migrate"]
     restart: "no"
     environment:
@@ -92,7 +94,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - db:/var/lib/postgresql/data
-      # Creates finance_owner and finance_app on a new data directory (an existing one: docs/architecture.md, Row-level security).
+      # Creates finance_owner and finance_app on a new data directory (an existing one: docs/upgrading.md).
       - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
     secrets: [finance_owner_password, finance_app_password]
     healthcheck:

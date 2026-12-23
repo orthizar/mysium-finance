@@ -313,7 +313,7 @@ describe("limits and failures", () => {
       recognise: async (_b, _x, deadline) => (deadlines.push(deadline), await Bun.sleep(60), page),
     });
     const t = Date.now();
-    const r = await extractDocument(blankPdf(10), "application/pdf", e, { budgetMs: 150 });
+    const r = await extractDocument(blankPdf(10), "application/pdf", e, { budgetMs: 150, render: null });
     expect(r.note).toMatch(/OCR stopped at page \d+ of 10: over the time limit/);
     expect(r.pdf.words).toHaveLength(0);
     expect(sizes.length).toBeLessThan(10);

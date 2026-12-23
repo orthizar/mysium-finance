@@ -1,5 +1,7 @@
 import { CATEGORIES, HINTS, SEEDS, UNCATEGORISED } from "./categories";
 
+const EXPENSE = new Set(CATEGORIES.filter((c) => c.kind === "expense").map((c) => c.id));
+
 export interface TxnIn {
   id: string;
   amount: number;
@@ -43,8 +45,9 @@ const TRANSFER_CARD = /LADUNG KREDITKARTENKONTO|Online Ladung Kartenkonto|^Ihre 
 /**
  * Deterministic layers, in order: own transfers, user rules, seed rules, card hints,
  * direction heuristics. Returns undefined where only the model (or a person) can say.
+ * `salary` holds the merchant keys of `salarySources`.
  */
-export function ruleLabel(t: TxnIn, rules: Rule[], ownNames: string[], ownAccounts: string[]): Label | undefined {
+export function ruleLabel(t: TxnIn, rules: Rule[], ownNames: string[], ownAccounts: string[], salary = new Set<string>()): Label | undefined {
   const all = [t.text, ...t.details].join(" ");
   if (TRANSFER_CARD.test(all)) return { category: "transfer.card", source: "transfer", confidence: 1 };
   if (TRANSFER_OWN.test(t.text) || ownAccounts.some((a) => all.replace(/\s/g, "").includes(a)) ||
@@ -56,12 +59,26 @@ export function ruleLabel(t: TxnIn, rules: Rule[], ownNames: string[], ownAccoun
   for (const r of rules) {
     if (fields[r.field].toUpperCase().includes(r.pattern.toUpperCase())) return { category: r.category_id, source: "rule", confidence: 1 };
   }
-  for (const [re, cat] of SEEDS) if (re.test(t.counterparty) || re.test(m)) return { category: cat, source: "seed", confidence: 0.95 };
+  const pay: Label | undefined = t.amount > 0 && salary.has(m) ? { category: "income.salary", source: "seed", confidence: 0.9 } : undefined;
+  for (const [re, cat] of SEEDS) {
+    if (!re.test(t.counterparty) && !re.test(m)) continue;
+    // A seed names what money is spent on: salary-sized pay from a salary source (a school, a hospital) is not
+    // that. Smaller credits stay refunds, and cash paid in is not pay.
+    // Insurers, tax offices and shops also pay back large sums regularly: there the booking itself must say it is pay.
+    if (pay && t.amount >= SALARY_MIN && cat !== "other.cash" && CATEGORIES.some((c) => c.id === cat && c.kind === "expense") &&
+        (!REFUNDER.test(cat) || PAY_TEXT.test(all.normalize("NFC")))) return pay;
+    return { category: cat, source: "seed", confidence: 0.95 };
+  }
   if (t.hint) for (const [re, cat] of HINTS) if (re.test(t.hint)) return { category: cat, source: "seed", confidence: 0.9 };
   if (/TWINT GELD EMPFANGEN/i.test(all) && t.amount > 0) return { category: "income.received", source: "seed", confidence: 0.85 };
   if (/TWINT GELD SENDEN/i.test(all) && t.amount < 0) return { category: "other.payments", source: "seed", confidence: 0.85 };
-  return undefined;
+  return pay;
 }
+
+const SALARY_MIN = 50000;
+const REFUNDER = /^(health\.(insurance|pharmacy)|finance\.taxes|shopping\.|food\.groceries|housing\.furnishing)/;
+// The word may end a compound (Monatslohn) but not start another one (Lohnsteuer).
+const PAY_TEXT = /(?:LOHN|SALÄR|SALAER|GEHALT|SALAIRE|STIPENDIO)(?:ZAHLUNG)?(?!\p{L})/iu;
 
 /**
  * Salary: money in from one counterparty, in at least 4 different months, each over CHF 500.
@@ -70,7 +87,7 @@ export function ruleLabel(t: TxnIn, rules: Rule[], ownNames: string[], ownAccoun
 export function salarySources(txns: { amount: number; counterparty: string; month: string }[]): Set<string> {
   const months = new Map<string, Set<string>>();
   for (const t of txns) {
-    if (t.amount < 50000) continue;
+    if (t.amount < SALARY_MIN) continue;
     const k = merchantKey(t.counterparty);
     (months.get(k) ?? months.set(k, new Set()).get(k)!).add(t.month);
   }
@@ -90,12 +107,15 @@ export class Classifier {
   private totals = new Map<string, number>();
   private docs = new Map<string, number>();
   private vocab = new Set<string>();
+  private merchants = new Map<string, Set<string>>();
   private n = 0;
 
   train(t: TxnIn, category: string) {
     this.n++;
     this.docs.set(category, (this.docs.get(category) ?? 0) + 1);
     const c = this.counts.get(category) ?? this.counts.set(category, new Map()).get(category)!;
+    const m = this.merchants.get(category) ?? this.merchants.set(category, new Set()).get(category)!;
+    m.add(merchantKey(t.counterparty));
     for (const w of tokens(t)) {
       this.vocab.add(w);
       c.set(w, (c.get(w) ?? 0) + 1);
@@ -104,7 +124,8 @@ export class Classifier {
   }
 
   predict(t: TxnIn): { category: string; confidence: number } | undefined {
-    if (!this.n) return undefined;
+    // With one category the probability is 1 whatever the booking says: that is no evidence.
+    if (this.docs.size < 2) return undefined;
     const ws = tokens(t);
     const V = this.vocab.size;
     const scores: [string, number][] = [];
@@ -118,6 +139,10 @@ export class Classifier {
     const max = Math.max(...scores.map((x) => x[1]));
     const z = scores.reduce((a, [, s]) => a + Math.exp(s - max), 0);
     const [best, bs] = scores.reduce((a, b) => (b[1] > a[1] ? b : a));
+    // Money in under an expense category is netted against spending as a refund. Words alone do not
+    // show that: an unknown salary lands on whichever category has the fewest words. A refund comes
+    // from a merchant already booked in that category.
+    if (t.amount > 0 && EXPENSE.has(best) && !this.merchants.get(best)!.has(merchantKey(t.counterparty))) return undefined;
     return { category: best, confidence: Math.exp(bs - max) / z };
   }
 }

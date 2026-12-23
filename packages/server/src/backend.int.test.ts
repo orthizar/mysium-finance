@@ -5,7 +5,7 @@ import { zipSync } from "fflate";
 import { Hono } from "hono";
 
 import type { Env } from "./identity";
-import { asOwner, hid, integration, ingest, sqlDeps, appOf } from "./int-support";
+import { asOwner, hid, integration, ingest, parseFile, sqlDeps, appOf } from "./int-support";
 import { inRequest } from "./request";
 import { csvRoutes } from "./routes/csv";
 import { fileRoutes } from "./routes/files";
@@ -67,61 +67,67 @@ integration("backend: files, ingest, transactions, summary", (db) => {
   test("upload stores a file, queues a parse, and reports duplicates, skips and ZIP members", async () => {
     const { sql } = db();
     const owner = "up-a";
-    const r1 = await upload(sql, owner, ["a.pdf", "up-a pdf bytes"]);
+    const r1 = await upload(sql, owner, ["a.pdf", "%PDF-up-a pdf bytes"]);
     expect(r1.status).toBe(200);
     expect(r1.json.results).toHaveLength(1);
     const id = r1.json.results[0].id as string;
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     expect(Object.keys(r1.json.results[0]).sort()).toEqual(["id", "name"]);
     const [f] = await sql`select household_id, name, mime, size from files where id = ${id}`;
-    expect({ ...f }).toEqual({ household_id: (await asOwner(sql, owner)).householdId, name: "a.pdf", mime: "application/pdf", size: 14 });
+    expect({ ...f }).toEqual({ household_id: (await asOwner(sql, owner)).householdId, name: "a.pdf", mime: "application/pdf", size: 19 });
     const jobs = await sql`select kind, requires, status, payload from jobs where payload->>'fileId' = ${id}`;
     expect(jobs.map((j) => ({ ...j }))).toEqual([{ kind: "parse", requires: "cpu", status: "queued", payload: { fileId: id } }]);
 
     // Same bytes under another name: duplicate, no new row, no new job.
-    const r2 = await upload(sql, owner, ["renamed.pdf", "up-a pdf bytes"]);
+    const r2 = await upload(sql, owner, ["renamed.pdf", "%PDF-up-a pdf bytes"]);
     expect(r2.json.results).toEqual([{ name: "renamed.pdf", duplicate: true }]);
     expect((await sql`select count(*)::int as n from files where household_id = ${hid(sql, owner)}`)[0]!.n).toBe(1);
     expect(await jobCount(sql, id)).toBe(1);
 
     // Another owner may hold the same bytes.
-    expect((await upload(sql, "up-b", ["a.pdf", "up-a pdf bytes"])).json.results[0].id).toBeTruthy();
+    expect((await upload(sql, "up-b", ["a.pdf", "%PDF-up-a pdf bytes"])).json.results[0].id).toBeTruthy();
 
-    // Skipped and ZIP members, kind and mime by extension.
-    const zip = zipSync({ "x/one.png": new Uint8Array([1, 2, 3, 4]), "two.txt": new Uint8Array([5]), "three.webp": new Uint8Array([9, 9]) });
+    // Skipped and ZIP members, kind and mime by content.
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const webp = new TextEncoder().encode("RIFF\x04\x00\x00\x00WEBP");
+    const zip = zipSync({ "x/one.png": png, "two.txt": new Uint8Array([5]), "three.bin": webp });
     const r4 = await upload(sql, owner, ["bundle.zip", zip], ["note.txt", "hello"], ["bad.xml", "<a/>"]);
     expect(r4.json.results.map((x: any) => [x.name, !!x.id, x.skipped ?? null])).toEqual([
       ["one.png", true, null],
-      ["three.webp", true, null],
-      ["note.txt", false, "not a PDF, camt.053 XML, CSV, image or ZIP"],
-      ["bad.xml", false, "XML, but not camt.053"],
+      ["two.txt", false, "unsupported-type"],
+      ["three.bin", true, null],
+      ["note.txt", false, "unsupported-type"],
+      ["bad.xml", false, "unsupported-type"],
     ]);
-    const rows = await sql`select name, mime, kind from files where household_id = ${hid(sql, owner)} and name in ('one.png', 'three.webp') order by name`;
+    const rows = await sql`select name, mime, kind from files where household_id = ${hid(sql, owner)} and name in ('one.png', 'three.bin') order by name`;
     expect(rows.map((x) => ({ ...x }))).toEqual([
       { name: "one.png", mime: "image/png", kind: "receipt" },
-      { name: "three.webp", mime: "image/webp", kind: "receipt" },
+      { name: "three.bin", mime: "image/webp", kind: "receipt" },
     ]);
     expect((await upload(sql, owner)).status).toBe(400);
   });
 
-  test("a CSV is stored only when a mapping reconciles it", async () => {
+  test("CSV and other XML are stored and held until something claims them", async () => {
     const { sql } = db();
     const call = appFor(sql);
     const owner = "up-csv";
-    const refused = await upload(sql, owner, ["x.csv", csv]);
-    expect(refused.json.results[0].skipped).toMatch(/no CSV mapping is registered/);
+    const [x, c] = (await upload(sql, owner, ["other.xml", '<?xml version="1.0"?><a/>'], ["x.csv", csv])).json.results;
+    for (const r of [x, c]) await parseFile(sql, r.id);
+    const rows = await sql`select f.kind, f.state, f.source, p.status from files f join parses p on p.file_id = f.id and p.current where f.household_id = ${hid(sql, owner)} order by f.kind`;
+    expect(rows.map((r) => ({ ...r }))).toEqual([
+      { kind: "csv", state: "held", source: "web", status: "review" },
+      { kind: "xml", state: "held", source: "web", status: "review" },
+    ]);
+    // A mapping added later claims the held file on the next parse.
     expect((await call(owner, "PUT", "/csv-mappings", mapping)).status).toBe(200);
-    const ok = await upload(sql, owner, ["x.csv", csv]);
-    expect(ok.json.results[0].id).toBeTruthy();
-    const [f] = await sql`select mime, kind from files where id = ${ok.json.results[0].id}`;
-    expect({ ...f }).toEqual({ mime: "text/csv", kind: "csv" });
-    expect((await upload(sql, owner, ["y.csv", csv])).json.results).toEqual([{ name: "y.csv", duplicate: true }]);
+    await parseFile(sql, c.id);
+    expect((await sql`select state from files where id = ${c.id}`)[0]!.state).toBe("parsed");
   });
 
   test("status counts jobs by requires and status", async () => {
     const { sql } = db();
     const call = appFor(sql);
-    await upload(sql, "status-a", ["s1.pdf", "status one"], ["s2.pdf", "status two"]);
+    await upload(sql, "status-a", ["s1.pdf", "%PDF-status one"], ["s2.pdf", "%PDF-status two"]);
     const res = await call("status-a", "GET", "/status");
     expect(res.status).toBe(200);
     const queued = res.json.jobs.find((j: any) => j.requires === "cpu" && j.status === "queued");
@@ -134,25 +140,25 @@ integration("backend: files, ingest, transactions, summary", (db) => {
     const { sql } = db();
     const call = appFor(sql);
     const owner = "files-a";
-    const up = await upload(sql, owner, ["old.pdf", "files-a old"], ["new.pdf", "files-a new"]);
+    const up = await upload(sql, owner, ["old.pdf", "%PDF-files-a old"], ["new.pdf", "%PDF-files-a new"]);
     const [oldId, newId] = up.json.results.map((r: any) => r.id as string) as [string, string];
     await sql`update files set uploaded_at = '2025-01-10T10:00:00Z' where id = ${oldId}`;
     await sql`update files set uploaded_at = '2025-02-10T10:00:00Z' where id = ${newId}`;
     await sql`insert into parses (file_id, household_id, parser, parser_version, status, summary) values (${oldId}, ${hid(sql, owner)}, 'p', '1', 'ok', ${sql.json({ periodEnd: "2025-06-30" })})`;
     await sql`insert into parses (file_id, household_id, parser, parser_version, status, current) values (${oldId}, ${hid(sql, owner)}, 'p', '0', 'failed', false)`;
-    await upload(sql, "files-b", ["other.pdf", "files-b other"]);
+    await upload(sql, "files-b", ["other.pdf", "%PDF-files-b other"]);
 
     const list = await call(owner, "GET", "/files");
     expect(list.status).toBe(200);
     expect(list.json.files.map((f: any) => f.name)).toEqual(["old.pdf", "new.pdf"]); // by period end, then upload date
-    expect(Object.keys(list.json.files[0]).sort()).toEqual(["checks", "error", "id", "job", "kind", "name", "private", "size", "status", "summary", "uploaded_at"]);
-    expect(list.json.files[0]).toMatchObject({ id: oldId, status: "ok", summary: { periodEnd: "2025-06-30" }, checks: [], error: null, job: "queued", size: 11, uploaded_at: "2025-01-10T10:00:00.000Z" });
+    expect(Object.keys(list.json.files[0]).sort()).toEqual(["checks", "error", "id", "job", "kind", "name", "private", "size", "state", "status", "summary", "uploaded_at"]);
+    expect(list.json.files[0]).toMatchObject({ id: oldId, status: "ok", summary: { periodEnd: "2025-06-30" }, checks: [], error: null, job: "queued", size: 16, uploaded_at: "2025-01-10T10:00:00.000Z" });
     expect(list.json.files[1]).toMatchObject({ id: newId, status: null, summary: null, checks: null, job: "queued" });
 
     const detail = await call(owner, "GET", `/files/${oldId}`);
     expect(detail.status).toBe(200);
-    expect(Object.keys(detail.json).sort()).toEqual(["file", "parse", "parserVersion", "transactions"]);
-    expect(detail.json.file).toEqual({ id: oldId, name: "old.pdf", kind: detail.json.file.kind, mime: "application/pdf", size: 11, uploaded_at: "2025-01-10T10:00:00.000Z", private: false });
+    expect(Object.keys(detail.json).sort()).toEqual(["actions", "file", "parse", "parserVersion", "transactions"]);
+    expect(detail.json.file).toEqual({ id: oldId, name: "old.pdf", kind: detail.json.file.kind, mime: "application/pdf", size: 16, uploaded_at: "2025-01-10T10:00:00.000Z", private: false, state: "queued", doc_type: null, detection: null });
     expect(Object.keys(detail.json.parse).sort()).toEqual(["checks", "created_at", "error", "pages", "parser", "parser_version", "status", "summary"]);
     expect(detail.json.parse).toMatchObject({ status: "ok", parser: "p", parser_version: "1", pages: [], checks: [], error: null });
     expect(typeof detail.json.parserVersion).toBe("string");
@@ -164,7 +170,7 @@ integration("backend: files, ingest, transactions, summary", (db) => {
 
     const raw = await call(owner, "GET", `/files/${oldId}/raw`);
     expect(raw.status).toBe(200);
-    expect(await raw.res.text()).toBe("files-a old");
+    expect(await raw.res.text()).toBe("%PDF-files-a old");
     expect(raw.res.headers.get("content-type")).toBe("application/pdf");
     expect((await call("files-b", "GET", `/files/${oldId}/raw`)).status).toBe(404);
     // A row whose original is gone from the store: 404, without the immutable cache header.
@@ -185,7 +191,7 @@ integration("backend: files, ingest, transactions, summary", (db) => {
   });
 
   const seedTxns = async (sql: Sql, owner: string) => {
-    const fileId = (await upload(sql, owner, ["s.pdf", `${owner} s`])).json.results[0].id as string;
+    const fileId = (await upload(sql, owner, ["s.pdf", `%PDF-${owner} s`])).json.results[0].id as string;
     const [acc] = await sql`insert into accounts (household_id, kind, number, name) values (${hid(sql, owner)}, 'account', ${owner + "-acc"}, 'Konto') returning id`;
     const add = async (date: string, amount: number, text: string, key: string, cat: string | null = null, cp: string | null = null, hint: string | null = null) => {
       const [t] = await sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, details, counterparty, category_hint, category_id, fx, boxes, dedupe_key)
@@ -279,7 +285,7 @@ integration("backend: ingest tokens and CSV mappings", (db) => {
     const app = ingestRoute(sqlDeps(sql));
     const post = (token: string, bytes: string) => {
       const form = new FormData();
-      form.append("file", new File([bytes], "ing.pdf"));
+      form.append("file", new File([`%PDF-${bytes}`], "ing.pdf"));
       return app.fetch(new Request("http://x/api/ingest", { method: "POST", body: form, headers: { authorization: `Bearer ${token}` } }));
     };
     const r = await post(t.token, "ing-a bytes");
@@ -294,13 +300,29 @@ integration("backend: ingest tokens and CSV mappings", (db) => {
     expect(await sqlDeps(sql).find(hashToken(t.token))).toBeUndefined();
   });
 
+  test("a camt.053 file sent with an ingest token is stored, parsed and booked", async () => {
+    const { sql } = db();
+    const { json: t } = await appFor(sql)("camt-tok", "POST", "/tokens", {});
+    const bal = (cd: string, amt: string, dt: string) => `<Bal><Tp><CdOrPrtry><Cd>${cd}</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">${amt}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>${dt}</Dt></Dt></Bal>`;
+    const camt = `<?xml version="1.0"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><Stmt><Acct><Id><IBAN>CH9300762011623852957</IBAN></Id></Acct>${bal("OPBD", "100.00", "2025-01-01")}<Ntry><Amt Ccy="CHF">40.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2025-01-10</Dt></BookgDt></Ntry>${bal("CLBD", "60.00", "2025-01-31")}</Stmt></BkToCstmrStmt></Document>`;
+    const form = new FormData();
+    form.append("file", new File([camt], "statement.xml"));
+    const res = await ingestRoute(sqlDeps(sql)).fetch(new Request("http://x/api/ingest", { method: "POST", body: form, headers: { authorization: `Bearer ${t.token}` } }));
+    expect(await res.json()).toMatchObject({ queued: 1, skipped: 0 });
+    const [f] = await sql`select id from files where household_id = ${hid(sql, "camt-tok")}`;
+    await parseFile(sql, f!.id);
+    const [after] = await sql`select kind, mime, source, state from files where id = ${f!.id}`;
+    expect({ ...after }).toEqual({ kind: "camt053", mime: "application/xml", source: "share", state: "parsed" });
+    expect((await sql`select amount::int as amount from transactions where file_id = ${f!.id}`).map((r) => r.amount)).toEqual([-4000]);
+  });
+
   test("sqlDeps.find returns the id, user and household of a live token, and ingest skips unsupported names", async () => {
     const { sql } = db();
     const call = appFor(sql);
     const { json: t } = await call("deps-a", "POST", "/tokens", {});
     const me = await asOwner(sql, "deps-a");
     expect({ ...(await sqlDeps(sql).find(hashToken(t.token)))! }).toEqual({ tokenId: t.id, userId: me.userId, householdId: me.householdId });
-    expect(await ingest(sql, me, "n.txt", new Uint8Array([1]))).toEqual([{ name: "n.txt", skipped: "not a PDF, camt.053 XML, CSV, image or ZIP" }]);
+    expect(await ingest(sql, me, "n.txt", new Uint8Array([1]))).toEqual([{ name: "n.txt", skipped: "unsupported-type" }]);
   });
 
   test("CSV mappings: list, replace by name, delete, scoped to the owner", async () => {
@@ -331,5 +353,53 @@ integration("backend: ingest tokens and CSV mappings", (db) => {
     expect(rs.every((r) => r.status === 200)).toBe(true);
     const got = ((await call("csv-race", "GET", "/csv-mappings")).json.mappings as CsvMapping[]).map((m) => m.name).sort();
     expect(got).toEqual([...names].sort());
+  });
+});
+
+integration("backend: CSV files waiting for a mapping", (db) => {
+  const stateOf = async (sql: Sql, id: string) => (await sql`select state from files where id = ${id}`)[0]!.state as string;
+
+  test("saving a mapping queues the held CSVs again, and the reason stays readable until then", async () => {
+    const { sql } = db();
+    const call = appFor(sql);
+    const [c] = (await upload(sql, "wait", ["x.csv", csv])).json.results;
+    await parseFile(sql, c.id);
+    expect(await stateOf(sql, c.id)).toBe("held");
+    expect((await call("wait", "GET", "/files")).json.files[0].error).toBe("no CSV mapping is registered for this account owner");
+    // Another household's held file is left alone.
+    const [other] = (await upload(sql, "wait-other", ["x.csv", csv])).json.results;
+    await parseFile(sql, other.id);
+    await sql`update jobs set status = 'done'`;
+    expect((await call("wait", "PUT", "/csv-mappings", mapping)).status).toBe(200);
+    expect((await call("wait", "PUT", "/csv-mappings", mapping)).status).toBe(200); // no second job while one waits
+    const queued = await sql`select payload->>'fileId' as id from jobs where kind = 'parse' and status = 'queued'`;
+    expect(queued.map((j) => j.id)).toEqual([c.id]);
+    await parseFile(sql, c.id);
+    expect(await stateOf(sql, c.id)).toBe("parsed");
+  });
+
+  test("a mapping that matches but does not reconcile is review; deleting a mapping keeps a parsed file parsed", async () => {
+    const { sql } = db();
+    const call = appFor(sql);
+    await call("rec", "PUT", "/csv-mappings", mapping);
+    const [bad] = (await upload(sql, "rec", ["bad.csv", csv.replace("Closing;955.50", "Closing;955.51")])).json.results;
+    await parseFile(sql, bad.id);
+    expect(await stateOf(sql, bad.id)).toBe("review");
+    const [good] = (await upload(sql, "rec", ["good.csv", csv])).json.results;
+    await parseFile(sql, good.id);
+    expect(await stateOf(sql, good.id)).toBe("parsed");
+    await call("rec", "DELETE", `/csv-mappings/${encodeURIComponent(mapping.name)}`);
+    await parseFile(sql, good.id);
+    expect(await stateOf(sql, good.id)).toBe("parsed");
+  });
+
+  test("a CSV with the delimiter of a saved mapping is accepted", async () => {
+    const { sql } = db();
+    const call = appFor(sql);
+    await call("pipe", "PUT", "/csv-mappings", { ...mapping, delimiter: "|" });
+    const [r] = (await upload(sql, "pipe", ["p.csv", csv.replaceAll(";", "|")])).json.results;
+    expect(r.id).toBeTruthy();
+    await parseFile(sql, r.id);
+    expect(await stateOf(sql, r.id)).toBe("parsed");
   });
 });

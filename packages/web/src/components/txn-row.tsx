@@ -30,7 +30,7 @@ export function TxnRow({ t, category }: { t: Txn; category?: string }) {
         </p>
       </div>
       {isPrivate(t) && <PrivateBadge />}
-      <span className={`shrink-0 tabular-nums ${amount > 0 ? "text-good" : ""}`}>{money(amount)}</span>
+      <span className={`shrink-0 tabular-nums ${amount > 0 ? "text-good-ink" : ""}`}>{money(amount)}</span>
       </Link>
     </li>
   );

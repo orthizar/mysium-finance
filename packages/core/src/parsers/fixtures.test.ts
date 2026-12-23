@@ -23,7 +23,7 @@ for (const p of registry) {
       const read = (suffix: string) => JSON.parse(readFileSync(`${dir}fixtures/${f}.${suffix}.json`, "utf8"));
       const input = read(kind);
       expect(input).toMatchObject({ synthetic: true, parser: p.id });
-      const pdf: PdfText | undefined = p.input === "text" ? undefined : { pages: input.pages, words: input.words };
+      const pdf: PdfText | undefined = p.input === "text" ? undefined : { pages: input.pages, words: input.words, ech: input.ech };
       const doc = { name: input.name, mime: input.mime ?? "application/pdf", pdf, data: input.data };
       expect(detect(doc)).toMatchObject({ parser: { id: p.id }, confidence: p.id === "csv" ? 0.6 : 0.9 });
 

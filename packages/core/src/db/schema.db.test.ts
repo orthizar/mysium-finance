@@ -25,6 +25,7 @@ async function catalog(sql: postgres.Sql) {
     select c.conrelid::regclass::text as tbl, c.conname as name, c.contype as type,
            pg_get_constraintdef(c.oid) as def
     from pg_constraint c join pg_namespace n on n.oid = c.connamespace and n.nspname = 'public'
+    where c.contype <> 't' -- constraint triggers are not part of schema.ts
     order by 1, 2`;
   const indexes = await sql`
     select tablename as tbl, indexname as name, indexdef as def

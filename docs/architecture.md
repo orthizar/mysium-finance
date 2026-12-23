@@ -3,12 +3,22 @@
 ## Flow of a document
 
 1. **Upload**: through the web app (files, a ZIP, or the camera) or `POST /api/ingest` from
-   the iOS Shortcut. ZIPs are expanded. Each file is stored under `<ab>/<sha256>` (see
-   [Storing originals](#storing-originals)) and deduplicated per user by hash, so uploading a whole export again is safe.
-2. **`parse` job**: the worker picks the parser from the bank's filename convention and
-   extracts words *with coordinates*. Bank PDFs often have an unusable text stream (one glyph
-   per line, reversed order, glyphs drawn twice for bold), so every parser works from
-   positions.
+   the iOS Shortcut. Both use one ingest service
+   ([RFC 0004](rfcs/0004-generic-document-ingest.md)): content is recognised by its bytes (PDF,
+   JPEG, PNG, WebP, HEIC, camt.053 and other XML, CSV, ZIP), a file may be 50 MB, and a ZIP is
+   expanded one level (1,000 entries, 500 MB, 100:1 per entry). Each file is stored under
+   `<ab>/<sha256>` (see [Storing originals](#storing-originals)) and deduplicated per household by
+   hash, so uploading a whole export again is safe.
+2. **`parse` job**: the worker extracts words *with coordinates* and asks every parser's
+   `detect`. A parser with confidence 0.8 or more and a lead of over 0.1 wins; with no such
+   parser the bank's filename convention decides. Bank PDFs often have an unusable text stream
+   (one glyph per line, reversed order, glyphs drawn twice for bold), so every parser works from
+   positions. `files.state` says where a document stands: `parsed`, `review`, `unrecognised`
+   (no parser claims it) or `held` (XML or CSV waiting for a parser or mapping). Everything but
+   `parsed` or `archived` is listed under *Needs review*. A document nothing was booked from can
+   there be given a type ("this is a …": that parser is forced, stored in `files.detection` as the
+   user's choice, gated by the same checks) or be kept as a document (`archived`: never parsed
+   again unless a type is picked or it is moved back to review).
 3. **Checks**: every statement must reconcile with its own printed totals. A failing document
    is marked *Needs review* and creates no bookings.
 4. **`categorise` job**: labels every booking a person has not labelled, in layers (below).
@@ -23,7 +33,18 @@
 Documents that only confirm money already shown on a statement (single-booking
 confirmations, fund trade confirmations, interest closings) are kept as **evidence** and
 never create bookings. Counting them would count the money twice. Fund data goes to `trades`
-and `holdings`.
+and `holdings`. These and `fees` are kept twice when both documents print a depot number and the
+numbers differ, or they are private to different members. Without a number, a trade or fee is the
+same row when its content is, a holding when date and security are. A fee with a number and one
+without are two rows.
+
+## CSV exports
+
+A CSV export has no layout of its own, so the household describes it in a *mapping* (Settings, CSV
+mappings; `/v1/csv-mappings`): columns, formats, and the cells holding the opening balance, the closing
+balance and the account. The form tests a mapping against a sample that is not stored. At upload the
+file is kept only if a mapping reconciles it: the one picked in the upload form, else the only one
+that does. Exports without a running balance column are rejected.
 
 ## Storing originals
 
@@ -36,8 +57,18 @@ The original documents sit behind the `BlobStore` interface (`packages/core/src/
 | `local` (default) | files under `FINANCE_FILES_DIR` (`/data/files`), written to a temporary name, flushed and renamed | backend and worker must share the directory |
 | `s3` | objects in an S3-compatible bucket, path-style | `FINANCE_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` (or their `_FILE` variants); optional `_REGION` (`us-east-1`) and `_PREFIX` |
 
-The backend and the worker refuse to start on a missing or ambiguous setting. They do not contact
-the bucket at startup, so a wrong key or bucket name shows on the first upload or read.
+The backend and the worker refuse to start on a missing or ambiguous setting, and when the store
+cannot be used: the directory is created if needed and a file written and removed in it (it must be
+writable by uid 99), or one key of the bucket is listed, which proves the endpoint, the credentials
+and the bucket but not the right to write. With S3 they therefore need the server to be up; Compose
+restarts them until it is.
+
+The server image also refuses to start when `/data/files` has no volume or bind mount (originals
+would live in the container and be lost with it), and warns for another `FINANCE_FILES_DIR` outside
+a mount. This is the image's `FINANCE_VOLUME_DIR`; outside the image it is unset and nothing is asked.
+
+An upload is written to the store before its database transaction opens, so a slow bucket holds no
+connection; a failure there is only logged. Inside the transaction `putBlob` looks again under the hash's lock (see Deleting a file).
 
 **Encryption at rest is the operator's layer.** The application does not encrypt originals: use an
 encrypted volume (LUKS, FileVault, ZFS) locally, or server-side encryption on the bucket (SSE-S3
@@ -57,6 +88,54 @@ docker compose run --rm worker storage:copy --from local --to s3   # uploads mad
 It exits non-zero if any blob failed, and names it. Back up the bucket (or the volume) together
 with the database.
 
+**Deleting a file.** `DELETE /v1/files/:id` (the button on a document) removes the `files` row and, by
+cascade, its parses, statements, bookings, trades, holdings, fees and payback links. Any member who
+sees the file may delete it, except when it holds rows private to another member (a cascade ignores
+row-level security, so the request is refused with 409 `others_private`; the same when a payback
+link of one of its bookings points to or from another member's private one). Accounts stay. A booking,
+trade or fee that another document also shows was stored once, so the same transaction queues a parse
+of those documents (`files_supporting`) and it returns. A parse keeps the categories the user set and
+the payback links of the bookings it replaces; those of the deleted file's own rows go with it.
+
+**One bucket or directory per instance.** An instance knows only its own database. Two instances
+(production and staging, say) on the same bucket and `FINANCE_S3_PREFIX`, or the same directory, will
+delete each other's originals when a file is deleted in one of them. Give each its own, and point a
+copy of the database at a copy of the store.
+The same transaction queues a `blob-delete` job, so the original goes only after the deletion has
+committed, and only if no household has a `files` row with its hash (`blob_referenced`, a definer
+function of migration 013 that only the worker may call, and that raises rather than answer when it
+cannot see every row). An upload holds a shared advisory lock on the hash until its row commits; the
+deleter needs that lock exclusively. Every code path that stores an upload must go through `putBlob`
+(`packages/server/src/blob-gc.ts`).
+
+**Scrub.** Once a week the worker queues a `scrub` job (`packages/server/src/scrub.ts`). It lists the
+store, compares it with the hashes of all households' files and
+
+- counts blobs no file names that are older than a day and logs their hashes. **It never deletes,
+  repairs or overwrites a blob**: an unknown blob may belong to another instance or to an upload made
+  after the backup the database was restored from. Remove orphans by hand;
+- reports files whose blob is missing, and re-hashes a random sample of 50 (plus last run's corrupt
+  ones) and reports mismatches. It never repairs or removes either: restore them from a backup.
+
+`GET /v1/status` returns the last run to **household admins only** as `storage` (absent for other
+members, null before the first run): `checkedAt`, and `missing`, `corrupt` and `unchecked` as the
+id and name of the caller's own visible files. Settings shows it under "Stored documents". Nothing
+instance-wide is returned (no orphan count, no totals), because it would tell one household what
+others store; the operator reads the worker's log. A finding on a member's private document is shown
+to that member only if they are an admin. To run it now, insert the job:
+`insert into jobs (kind, payload) values ('scrub', '{}')`.
+
+## E-tax statements (eCH-0196)
+
+The XML of a Swiss e-tax statement is taken from the PDF's attachment, else from its PDF417 barcode
+sheets (`pdftoppm` renders them, `zxing-wasm` decodes them from the WASM file in `node_modules`,
+never from a CDN). A PDF that carries it is parsed as `ch.ech0196` whatever its name. It is
+evidence, never bookings. Its holdings are stored beside the bank's own (`holdings.source`), and
+nothing of another document is deleted: whoever reads holdings goes through `effectiveHoldings`
+(`packages/server/src/holdings.ts`), which counts the tax statement instead of the bank's row of the
+same date, depot and ISIN. Attached files are read in a subprocess with a memory limit. Without `pdftoppm` (`WITH_OCR=false`) only attached XML is read. See the
+[parser's README](../packages/core/src/parsers/ch/ech0196/README.md) for the checks.
+
 ## Scans and photos (OCR)
 
 Photos (JPEG, PNG, HEIC, WebP) and image-only PDFs go through an optional OCR step in the
@@ -66,11 +145,24 @@ a PDF that has one.
 - **Same output as the PDF extractor.** The engine returns words with boxes; they are scaled
   to PDF points (300 dpi assumed for photos) into the same `PdfText`, so parsers are untouched.
   Words below Tesseract confidence 30 are dropped, which makes totals fail rather than guess.
-- **Never booked automatically.** A parsed OCR document is stored in *Needs review* with its
-  checks, but creates no accounts, statements, bookings, trades or holdings, even when it
-  reconciles. A scan is often a copy of a PDF statement already imported, and one misread
-  character in a booking text changes its dedupe key, so the money would be counted twice.
-  Documents with no parser (receipts, unknown scans) stay in review with the note "read by OCR".
+- **Booked only after a person confirms** (RFC 0009, `packages/server/src/scan.ts`). Only account
+  statements: card bills, proofs, trades, fees and holdings read by OCR never book. All checks must
+  pass (one against a printed total), with a valid IBAN, a period, both balances, every booking
+  dated inside the period, no stored statement or booking in that period, and chaining balances
+  with an adjacent statement. The user compares the lines with the image and presses *Book from
+  scan* (a new account number is confirmed separately). `files.ocr_confirmed` holds a hash of what
+  was confirmed: a reparse books again only for the same reading.
+- **The text original wins.** A camt.053 or CSV statement that holds a scanned one's bookings
+  (`statements.via_ocr`: its period covers the scan's, or the balances are equal and the bookings
+  are inside it, or every booking matches by date and amount) deletes them and books its own, in
+  one transaction. A text PDF does so only after a person confirms, since it may be a scan with a
+  text layer. Otherwise it waits in review, and is read again as soon as the scan's bookings are
+  gone (a database trigger, migration 022). A hand-set
+  category or payback link moves when date and amount name exactly one booking, else it is listed.
+  De-duplication of scans never compares booking texts. Before rolling back to a version without
+  this, delete the booked scan files or remove their bookings.
+- **Read scans again** (documents page) reads photos and image-only PDFs waiting in review once
+  more, for files stored before OCR existed. It books nothing.
 - **Optional and local.** The engine is the `tesseract` CLI plus poppler's `pdftoppm`
   (and `heif-convert` for HEIC), run as subprocesses; no document content leaves the machine.
   If they are missing, or `FINANCE_OCR=off`, scans get the review note "OCR engine not
@@ -105,12 +197,40 @@ bookings or spending totals; it only says what part of that money was a cost.
   the fee kind and a sequence number inside the document, never the file. The same document
   uploaded twice counts once; two identical fees in one document, or in two depots, stay apart.
 - The depot number is read where a line says `Depot-Nr.` or `Depotnummer`, and stored on the
-  fee. Without one, the same fee on the same day in two different files is taken to be one
-  re-issued document, as trades are.
+  fee and the trade. Without one, the same fee on the same day in two different files is taken to be
+  one re-issued document, as trades are. A fee with a number and one without are both kept, as a
+  possible duplicate.
 - Migration `006_fees.sql` backfills fees from trades already stored, with the same rules.
 
 `GET /v1/fees` returns totals per year and kind (summed as bigint in `totalFees`). Each `amount` is integer Rappen as a string
 (a bigint sum), like the totals of `/v1/summary/monthly`; convert with `Number()` or `BigInt()`.
+It also returns every fee (`items`) and the depot numbers seen (`depots`); the web page `/fees`
+shows them.
+
+A member can choose the depot of a fee whose document prints none (`PUT /v1/fees/:id/account`).
+The choice is stored on the file (`files.fee_depots`, keyed by the fee dedupe key), so it survives
+a re-parse, including one that writes no fees for a while; it goes when the file is deleted. The
+dedupe key does not change, so this adds no row. Depot numbers that differ only in punctuation are
+one depot.
+
+A fee without a printed depot may also exist with one (same trade, kind and sequence number). It
+can be the same fee or another depot's, so it is counted and flagged as a possible duplicate. It is
+left out of the totals only when a member assigned it to that depot. For a shared fee the picker
+offers only depot numbers the household can already see.
+
+The order of parsing does not matter: a numbered and an unnumbered row of one fee are both kept, and
+the unnumbered one counts, with the hint, until a member assigns it to the numbered one's depot.
+
+## Prices
+
+Holdings are valued with the newest price known (RFC 0007). Fund prices come only from holdings
+statements, manual entry and CSV import; nothing fetches them. Crypto prices can come from Kraken's
+public ticker: `FINANCE_PRICES_CRYPTO=kraken` (default `off`). The worker then asks every 15 minutes
+for all pairs (never for particular ones) and stores the CHF price of the coins each household
+follows. `price_households_due`, a `security definer` function returning household ids only, is how
+it finds them. A failed fetch keeps the last price and is shown per coin; old prices are marked stale.
+Unit prices are exact decimals in CHF; a value is `round(units × price × 100)` in SQL, integer Rappen.
+Prices never create bookings.
 
 ## Categorising
 
@@ -120,7 +240,7 @@ bookings or spending totals; it only says what part of that money was a cost.
 | The user's rules | merchant/text substring → category | 1 |
 | Built-in rules | well-known Swiss merchants | 0.95 |
 | Card merchant category | the category text printed on card bills | 0.9 |
-| Direction heuristics | salary = money from one source in ≥ 4 months, each over CHF 500 | 0.9 |
+| Direction heuristics | salary = money from one source in ≥ 4 months, each over CHF 500; such pay also wins over a built-in expense rule (a school or hospital employer), except cash paid in; for insurer, tax office and retail (groceries, furnishing and DIY, pharmacy, shopping) rules only when the booking text says it is pay | 0.9 |
 | Classifier | multinomial naive Bayes on merchant and text tokens | measured |
 
 The classifier is evaluated on every run. It trains on 4/5 of the rule labels and measures
@@ -280,6 +400,10 @@ Rules, budgets, goals, CSV mappings, `own_names` and the classifier evaluation a
 settings, shared by all members; ingest tokens are personal (a member lists and revokes their own,
 and a token stops working when its user leaves the household).
 
+In those spending aggregates a linked payback nets its expense, and unlinked money in under an
+expense category counts as a refund in that category. Uncategorised money in is neither spending
+nor income until someone categorises or links it.
+
 Writers set `household_id` and copy `private_to`: from the account to its statements and bookings
 (a new account takes the file's), from the file to the evidence rows (trades, holdings, fees). A
 file records who uploaded it (`files.uploaded_by`: the web upload's user, the ingest token's user,
@@ -305,8 +429,9 @@ Known limits (accepted): privacy hides contents, not existence.
 - A payback income can be linked once: if anna links a shared income to her private expense, bea's
   later attempt to link it to a shared expense is accepted but is a silent no-op.
 - Any member's private upload can claim an IBAN first.
-- Evidence rows share household-wide unique keys: an identical trade, fee or holding recorded
-  privately by one member makes another member's identical shared row a silent no-op. The worker acts for a household,
+- Evidence rows are never counted twice for a person: a row another member recorded privately makes
+  the same shared row a silent no-op. (A fee with a depot number and one without are both kept.)
+  The worker acts for a household,
 not a person, so parsing and categorising see private rows of that one household
 (`householdOf`); a categorise job's payload is `{ householdId }`, and a job an older backend queued
 with `{ owner }` is resolved once through `households.legacy_owner`: since migration 009 that
@@ -337,53 +462,20 @@ and exits 0. It is the only service that gets the `finance_owner` secret and `DA
 image ships (`finance_app` may read that table, not write it). So code running in the backend has no owner login to reach for: it cannot drop a
 policy, turn off `FORCE`, or read what row-level security hides.
 
-**Existing installs** (the volume already holds data, so the init script does not run again). Do these in order:
-
-1. **Back up.** `pg_dump` the database (and the `files` volume) and keep it until the new version has run.
-2. **Stop the backend and the worker** (`docker compose stop backend worker`). Leave `db` running.
-3. **Create the two roles** as the Postgres superuser of your volume (`POSTGRES_USER`), with two different
-   generated passwords, and hand the database over. Passwords come from your shell or a file, never from the repo:
-   ```bash
-   FINANCE_OWNER_PASSWORD=$(openssl rand -hex 24); FINANCE_APP_PASSWORD=$(openssl rand -hex 24)   # put both in .env
-   docker compose exec -T db psql -U finance -d finance -v ON_ERROR_STOP=1 \
-     -v owner_pw="$FINANCE_OWNER_PASSWORD" -v app_pw="$FINANCE_APP_PASSWORD" <<'SQL'
-   create role finance_owner login nosuperuser nobypassrls nocreatedb nocreaterole password :'owner_pw';
-   create role finance_app   login nosuperuser nobypassrls nocreatedb nocreaterole password :'app_pw';
-   alter database finance owner to finance_owner;                 -- your database name
-   revoke temporary on database finance from public;               -- no temporary tables for the application
-   revoke create on schema public from public;
-   revoke execute on function lo_creat(integer), lo_create(oid), lo_import(text), lo_import(text, oid) from public;
-   alter role finance_app set idle_in_transaction_session_timeout = '60s';
-   alter role finance_app set statement_timeout = '120s';
-   SQL
-   ```
-   (The same statements the init script runs; with `psql -v` the passwords are visible in the process list for
-   a moment, so run this on the host you trust, or use `\set owner_pw \`cat /path/to/file\`` as the init script does. The
-   revokes are done here and not in migration 009: 009 runs as `finance_owner`, which cannot revoke on a schema or a catalog function it does not own.)
-4. **Run the `migrate` service once, with the OLD superuser.** Migration 009 has to take ownership of the tables, which only a
-   superuser (or their owner) may do. Pull the new `compose.yaml` and images, then, with your Postgres superuser password
-   (percent-encode special characters in it; nothing is written to `.env`):
-   ```bash
-   docker compose pull
-   read -rs -p 'Postgres superuser password: ' PGPW; echo
-   docker compose run --rm -e DATABASE_MIGRATE_URL="postgres://finance:${PGPW}@db:5432/finance" migrate
-   unset PGPW
-   ```
-   (A password in the URL wins over the secret file.) 009 transfers every table to `finance_owner`, enables and forces RLS, creates the
-   policies and grants `finance_app`; the command prints `[migrate] done` and exits 0. From now on the superuser is not used by the
-   application at all, and every later start of the stack runs `migrate` as `finance_owner` by itself.
-5. **Start the stack:** `docker compose up -d`. `DATABASE_URL` is `finance_app` for the backend and the worker (the compose default, password from
-   the `finance_app_password` secret); `migrate` runs first, the backend and worker start when it has completed.
+**Existing installs** (the volume already holds data, so the init script does not run again): back up, create the two roles,
+run `migrate` once with the old superuser, then start the stack. The tested commands, and how to go back, are in
+[upgrading.md](upgrading.md). Migration 009 has to take ownership of the tables, which only a superuser (or their owner) may do.
 
 What fails closed at each wrong step (the process exits, nothing is half-applied, no data is exposed):
 
 | Mistake | What you see |
 |---|---|
 | `DATABASE_URL` is still the old superuser (or any BYPASSRLS role) | backend and worker, before anything else: `refusing to start: database role "finance" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Row-level security).` |
-| The backend or worker starts on a database that was not migrated (step 4 skipped) | `refusing to start: cannot read schema_migrations (permission denied for table schema_migrations); the database is not migrated for this version. Run the migrate service first (docs/architecture.md, Row-level security).` On a partly migrated database: `refusing to start: the database is not fully migrated (missing 009_households_rls.sql). Run the migrate service first (...)`. Compose never starts them without a completed `migrate`. |
-| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '018_reparse_keeps_user_data.sql');` as the superuser and redo step 4 (both are idempotent; 009 revokes every grant, so 018 must run again after it). |
-| Step 4 as `finance_owner` before the tables were handed over (the default `migrate` service on an old volume) | `[migrate] failed: permission denied for table jobs` (the first table statement of 009; `permission denied for schema public` if step 3's `alter database` was skipped), exit code 1; 009 rolls back completely and `docker compose up` stops with `service "migrate" didn't complete successfully`. |
+| The backend or worker starts on a database that was not migrated (migration skipped) | `refusing to start: cannot read schema_migrations (permission denied for table schema_migrations); the database is not migrated for this version. Run the migrate service first (docs/architecture.md, Row-level security).` On a partly migrated database: `refusing to start: the database is not fully migrated (missing 009_households_rls.sql). Run the migrate service first (...)`. Compose never starts them without a completed `migrate`. |
+| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '010_household_management.sql', '018_reparse_keeps_user_data.sql', '023_prices.sql');` as the superuser and migrate once more with the superuser (all are idempotent; 009 revokes every grant, so the later migrations that grant must run again after it). |
+| Migrating as `finance_owner` before the tables were handed over (the default `migrate` service on an old volume) | `[migrate] failed: permission denied for table schema_migrations`, exit code 1; nothing is applied and `docker compose up` stops with `service "migrate" didn't complete successfully`. |
 | `DATABASE_MIGRATE_URL` unset in the migrate service | `[migrate] DATABASE_MIGRATE_URL is not set: it names the schema owner (finance_owner), docs/architecture.md, Row-level security`, exit code 1. |
+| `docker compose up` on an old volume before the roles exist | `[migrate] failed: password authentication failed for user "finance_owner"`, exit code 1. |
 | `finance_app` does not exist or has another password | `role "finance_app" does not exist` or `password authentication failed for user "finance_app"` from the first query. |
 
 **Request bodies are read before the transaction opens.** `inRequest` buffers the whole body (multipart, ZIP, files, JSON) with a size limit
@@ -392,7 +484,7 @@ What fails closed at each wrong step (the process exits, nothing is half-applied
 therefore holds its own socket and nothing in the pool, so a few slow uploads cannot starve the backend. (The 401 check and the identity
 resolution come first; resolution is one short statement.)
 
-**Timeouts on `finance_app`** (set per role by the init script and by step 3): `idle_in_transaction_session_timeout = 60s` ends a
+**Timeouts on `finance_app`** (set per role by the init script and by the upgrade steps): `idle_in_transaction_session_timeout = 60s` ends a
 transaction that sits idle, so a hung handler or a lost client cannot hold a pooled connection and its locks for ever; nothing legitimate
 idles that long, since bodies are read before a transaction opens and jobs hold none while they work. `statement_timeout = 120s` stops a
 runaway query. **These are an operational safety net, not a security boundary**: a role may override its own session defaults
@@ -446,7 +538,7 @@ returns one live token's id, user and household. The tables themselves are unrea
 - *Connection reuse*: transaction-local settings only; a test alternates contexts on a pool of one connection.
 - *The worker flag*: it widens only a context with no user and still names one household; a request never sets it.
 - *Default privileges and sequences*: none are set, so a new table is closed to `finance_app` until a migration grants it and a policy covers it; a coverage test fails for any table with a household that lacks forced RLS and a policy, and for any table `finance_app` can write that is neither under RLS nor `jobs`.
-- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above and the household management functions (stage 4).
+- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above, the household management functions (stage 4), those of file deletion and the scrub (migration 013) and `price_households_due` (RFC 0007).
 - *COPY and TRUNCATE*: `finance_app` has neither TRUNCATE nor REFERENCES nor TRIGGER; COPY follows insert and the policies.
 - *The users table*: unreadable beyond oneself; sign-in goes through the definer function.
 - *Error messages*: a denied write reports `new row violates row-level security policy` with the table name and no data; handlers answer their existing errors.
