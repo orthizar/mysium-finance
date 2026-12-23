@@ -1,4 +1,5 @@
-import { check, type Check, type ParsedStatement, type ParsedTxn } from "./common";
+import { check, total, type Check, type ParsedStatement, type ParsedTxn } from "./common";
+import type { Parser } from "./contract";
 
 /**
  * A bank's CSV export described as data. Plain JSON, so it can live in a file
@@ -372,8 +373,8 @@ function parseCsvUnsafe(src: string, mapping: CsvMapping): ParsedStatement {
   // from the first row. The statement's own opening and closing must agree.
   checks.push(check("opening balance readable", 1, expectedOpening === undefined ? 0 : 1));
   checks.push(check("closing balance readable", 1, expectedClosing === undefined ? 0 : 1));
-  if (expectedOpening !== undefined) checks.push(check("opening balance matches the statement's", expectedOpening, opening));
-  if (expectedClosing !== undefined) checks.push(check("closing balance matches the statement's", expectedClosing, closing));
+  if (expectedOpening !== undefined) checks.push(total("opening balance matches the statement's", expectedOpening, opening));
+  if (expectedClosing !== undefined) checks.push(total("closing balance matches the statement's", expectedClosing, closing));
   if (mapping.accountAnchor) {
     const norm = (t: string | undefined) => normaliseAccount(t ?? "");
     checks.push(check("account matches the file's", 1, norm(anchorCell(mapping.accountAnchor)) === norm(mapping.account) && norm(mapping.account) !== "" ? 1 : 0));
@@ -391,3 +392,15 @@ function parseCsvUnsafe(src: string, mapping: CsvMapping): ParsedStatement {
     reconciled: checks.every((k) => k.ok),
   };
 }
+
+export const parser: Parser<ParsedStatement> = {
+  id: "csv",
+  kind: "csv",
+  input: "text",
+  institution: "Any bank (user mapping)",
+  country: "CH",
+  docType: "statement",
+  detect: ({ name, data }) => (data !== undefined && /\.csv$/i.test(name) ? { confidence: 0.6, reason: "file name" } : null),
+  // Without a mapping the result fails its "valid mapping" check.
+  parse: ({ data, mapping }) => parseCsv(typeof data === "string" ? data : decodeCsv(data ?? new Uint8Array()), mapping!),
+};
