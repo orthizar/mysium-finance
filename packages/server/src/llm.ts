@@ -57,7 +57,8 @@ export type LlmHandler = (run: Run, job: jobs.Job<any>, inference: Inference) =>
 /**
  * Run one due `llm` job, if the provider answers and there is one that may be processed. Returns
  * false when there was nothing to do. While the gate is closed nothing is claimed, so jobs wait
- * without spending attempts. `Busy` (429, 503, 529) is free and closes the gate. Another
+ * without spending attempts. `Busy` (429, 503, 529) is free, closes the gate and delays the job longer each
+ * time in a row. Another
  * `Unavailable` is free only if the provider then does not answer the check either; otherwise it is
  * this job that fails, and it spends an attempt.
  */
@@ -75,8 +76,8 @@ export async function runLlmJob(sql: Sql, inference: Inference, gate: Gate, hand
     const msg = e instanceof Error ? e.message : String(e);
     console.error(`[worker] ${job.kind} #${job.id} failed: ${msg}`);
     if (e instanceof Busy) gate.trip();
-    const free = e instanceof NotOptedIn || e instanceof Busy || (e instanceof Unavailable && !(await gate.recheck()));
-    await jobs.fail(sql, job.id, msg, !free);
+    const free = e instanceof NotOptedIn || (e instanceof Unavailable && !(e instanceof Busy) && !(await gate.recheck()));
+    await jobs.fail(sql, job.id, msg, e instanceof Busy ? "busy" : !free);
   }
   return true;
 }

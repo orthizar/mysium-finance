@@ -1,8 +1,8 @@
-import { Gate, jobs, ollama, withCtx, type JsonSchema, type Sql } from "@finance/core";
+import { Gate, jobs, ollama, withCtx, type Extracted, type JsonSchema, type ParsedDoc, type Sql } from "@finance/core";
 import { afterAll, expect, test } from "bun:test";
 import { Hono } from "hono";
 import type { Env } from "./identity";
-import { addFile, appOf, asOwner, integration, ownerMiddleware } from "./int-support";
+import { addFile, appOf, asOwner, integration, ownerMiddleware, parseFile } from "./int-support";
 import { consented, mayProcess, NotOptedIn, providerInfo, runLlmJob, type LlmHandler } from "./llm";
 import { householdRoutes } from "./routes/household";
 
@@ -62,7 +62,13 @@ const file = async (sql: Sql, owner: string) => {
   return id;
 };
 const parsed = (sql: Sql, h: string, fileId: string, status: string, summary: Record<string, unknown>) =>
-  sql`insert into parses (household_id, file_id, parser, parser_version, status, summary) values (${h}, ${fileId}, 'p', 'v', ${status}, ${sql.json(summary as never)})`;
+  sql`insert into parses (household_id, file_id, parser, parser_version, status, summary, consent_keys) values (${h}, ${fileId}, 'p', 'v', ${status}, ${sql.json(summary as never)}, true)`;
+
+const pdf: Extracted["pdf"] = { pages: [{ width: 595, height: 842 }], words: [{ page: 1, text: "Saldo", x0: 60, y0: 90, x1: 110, y1: 100 }] };
+/** An evidence document (tax closing, card interest) that names an account and books nothing. */
+const closing = (doc: string, account: string) =>
+  ({ kind: "evidence", doc, date: "2025-12-31", account, fields: {}, trades: [], holdings: [], boxes: [], checks: [{ name: "balances found", ok: true, expected: 1, actual: 1 }], reconciled: true, txns: [] }) as unknown as ParsedDoc;
+const parseAs = (sql: Sql, id: string, doc: ParsedDoc, ocr = false) => parseFile(sql, id, async () => ({ pdf, ocr }), () => doc);
 const add = async (sql: Sql, householdId: string | null, text: string, fileId?: string) => {
   await jobs.enqueue(appOf(sql), "probe", { text, fileId }, "llm", householdId);
   return (await sql`select max(id)::int as id from jobs`)[0]!.id as number;
@@ -269,7 +275,7 @@ integration("model inference: a private document needs its owner's opt-in too", 
     // Uploaded by jana, but the parse read the number of kurt's private account.
     await sql`insert into accounts (household_id, kind, number, private_to) values (${h}, 'account', 'CH11PRIVATE', ${kurt.userId})`;
     await kurts(false);
-    for (const summary of [{ account: "CH11PRIVATE" }, { ocrAccount: "ch11 private" }, { account: "CH00OTHER", accounts: ["CH00OTHER", "CH11PRIVATE"] }]) {
+    for (const summary of [{ account: "CH11PRIVATE" }, { readAccount: "ch11 private" }, { account: "CH00OTHER", accounts: ["CH00OTHER", "CH11PRIVATE"] }]) {
       const f = await upload(sql, "jana");
       await parsed(sql, h, f, "review", summary);
       expect({ summary, may: await may(f) }).toEqual({ summary, may: false });
@@ -277,6 +283,83 @@ integration("model inference: a private document needs its owner's opt-in too", 
       expect({ summary, may: await may(f) }).toEqual({ summary, may: true });
       await kurts(false);
     }
+  });
+
+  test("an evidence parse keeps the account it read, so a private account's closing needs its owner", async () => {
+    const { sql, app: pool } = db();
+    const call = app(sql, true);
+    const admin = await asOwner(sql, "lena");
+    await asOwner(sql, "marc");
+    await call("lena", "POST", "/household/members", { username: "marc" });
+    const marc = await asOwner(sql, "marc");
+    const h = admin.householdId;
+    await call("lena", "PUT", "/household/inference", { enabled: true });
+    await call("lena", "PUT", "/household/inference/me", { enabled: true });
+    await sql`insert into accounts (household_id, kind, number, private_to) values (${h}, 'account', 'CH22 PRIVATE', ${marc.userId}), (${h}, 'card', '000011112222', ${marc.userId})`;
+    for (const [doc, account] of [["tax_interest", "CH22PRIVATE"], ["kk_interest", "000011112222"]] as const)
+      for (const ocr of [false, true]) {
+        const f = await upload(sql, "lena");
+        await parseAs(sql, f, closing(doc, account), ocr);
+        await call("marc", "PUT", "/household/inference/me", { enabled: false });
+        expect({ doc, ocr, may: await mayProcess(pool, h, f) }).toEqual({ doc, ocr, may: false });
+        await call("marc", "PUT", "/household/inference/me", { enabled: true });
+        expect({ doc, ocr, may: await mayProcess(pool, h, f) }).toEqual({ doc, ocr, may: true });
+      }
+  });
+
+  test("a parse stored before the consent keys denies until the file is parsed again", async () => {
+    const { sql, app: pool } = db();
+    const call = app(sql, true);
+    const h = (await asOwner(sql, "nina")).householdId;
+    await call("nina", "PUT", "/household/inference", { enabled: true });
+    await call("nina", "PUT", "/household/inference/me", { enabled: true });
+
+    const f = await upload(sql, "nina");
+    await parseAs(sql, f, closing("tax_interest", "CH33NINA"));
+    expect(await mayProcess(pool, h, f)).toBe(true);
+    await sql`update parses set consent_keys = false where file_id = ${f}`; // as migration 020 leaves old rows
+    expect(await mayProcess(pool, h, f)).toBe(false);
+    await parseAs(sql, f, closing("tax_interest", "CH33NINA"));
+    expect(await mayProcess(pool, h, f)).toBe(true);
+
+    // The other ways a parse is written mark it too: no parser, OCR, a statement, camt.053.
+    const none = await upload(sql, "nina");
+    await parseFile(sql, none, async () => ({ pdf: { ...pdf, words: [] }, ocr: false }));
+    const camt = await upload(sql, "nina");
+    await sql`update files set kind = 'camt053' where id = ${camt}`;
+    await parseFile(sql, camt);
+    for (const id of [none, camt]) {
+      expect((await sql`select consent_keys from parses where file_id = ${id} and current`)[0]!.consent_keys).toBe(true);
+      expect(await mayProcess(pool, h, id)).toBe(true);
+    }
+  });
+
+  test("repeated 429 and 503 back off further each time, up to hours, and stay free", async () => {
+    const { sql, app: pool } = db();
+    await sql`delete from jobs`;
+    const call = app(sql, true);
+    const h = (await asOwner(sql, "olga")).householdId;
+    await call("olga", "PUT", "/household/inference", { enabled: true });
+    const id = await add(sql, h, "MUSTER OLGA", await file(sql, "olga"));
+    const delays: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      chat = i % 2 ? 503 : 429;
+      await due(sql);
+      expect(await runLlmJob(pool, inference, gate(), handlers)).toBe(true);
+      delays.push((await sql`select round(extract(epoch from run_after - updated_at))::int as s from jobs where id = ${id}`)[0]!.s as number);
+    }
+    expect(delays.slice(0, 4)).toEqual([30, 60, 120, 240]);
+    expect(delays.slice(-2)).toEqual([14400, 14400]); // four hours
+    expect(await job(sql, id)).toMatchObject({ status: "queued", attempts: 0 });
+    // Another kind of failure ends the run of busy answers.
+    chat = 500;
+    await due(sql);
+    await runLlmJob(pool, inference, gate(), handlers);
+    chat = 429;
+    await due(sql);
+    await runLlmJob(pool, inference, gate(), handlers);
+    expect((await sql`select round(extract(epoch from run_after - updated_at))::int as s from jobs where id = ${id}`)[0]!.s).toBe(30);
+    chat = 200;
   });
 
   test("a job that keeps failing while the provider answers spends its attempts and does not hold up the queue", async () => {

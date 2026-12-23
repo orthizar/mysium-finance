@@ -118,6 +118,8 @@ export const parses = pgTable(
     current: boolean().notNull().default(true),
     createdAt: createdAt(),
     householdId: uuid("household_id").notNull(),
+    /** 020: the parse recorded every account it read. False on older parses, which are not sent to a model. */
+    consentKeys: boolean("consent_keys").notNull().default(false),
   },
   (t) => [
     foreignKey({ name: "parses_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
@@ -248,6 +250,8 @@ export const jobs = pgTable(
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     householdId: uuid("household_id"), // nullable by design (RFC 0001): a job may be system-wide
+    /** 020: rate-limit or overload answers in a row, for the backoff. */
+    busyCount: integer("busy_count").notNull().default(0),
   },
   (t) => [
     foreignKey({ name: "jobs_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
