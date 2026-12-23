@@ -25,6 +25,11 @@ export function parseCre(pdf: PdfText): ParsedEvidence {
     check("payments found", 1, payments.length ? 1 : 0),
     totalCheck("payments = Total", total, sum(payments.map((p) => p.amount))),
   ];
+  // Only the list up to the first Total is read: a second one would be dropped unseen. It is
+  // told by its payment rows and their Total, since its header may be merged with other text.
+  const rest = end < 0 ? [] : ls.slice(end + 1);
+  const again = rest.findIndex((l) => /^[A-Z]{3}$/.test(l[0]?.text ?? "") && amounts(l).length > 0);
+  if (again >= 0 && rest.slice(again).some((l) => /^Total\b/.test(text(l)))) checks.push(check("one confirmation per file", 1, 2));
   return evidence("payment_confirmation", checks, {
     date,
     fields: {
