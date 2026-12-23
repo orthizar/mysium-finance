@@ -70,6 +70,8 @@ export function parseKk(pdf: PdfText): ParsedStatement {
   const paymentSet = new Set<ParsedTxn>();
   /** Prepaid card ("Übersicht"): balance is money held and charges print negative. */
   let prepaid = false;
+  const periods = new Set<string>();
+  const accounts = new Set<string>();
 
   for (const line of wordLines(pdf.words)) {
     const lt = text(line);
@@ -77,6 +79,8 @@ export function parseKk(pdf: PdfText): ParsedStatement {
     if (acct && !account) account = acct[1]!.replace(/\s/g, "");
     const per = /^(?:Rechnungs|Übersichts)periode\s+(\S+)\s+–\s+(\S+)/.exec(lt);
     if (per) [periodStart, periodEnd] = [isoDate(per[1]!), isoDate(per[2]!)];
+    if (per) periods.add(`${periodStart} ${periodEnd}`);
+    if (acct) accounts.add(acct[1]!.replace(/\s/g, ""));
     if (!summary && /^-?[\d'.]+\.\d{2}(\s+-?[\d'.]+\.\d{2}){2,}/.test(lt) && sawSummaryHeader) {
       summary = lt.split(/\s+/).map((s) => rappen(s)!).filter((n) => n !== undefined);
     }
@@ -142,13 +146,17 @@ export function parseKk(pdf: PdfText): ParsedStatement {
   const charges = txns.filter((t) => !payments.includes(t));
   const s = prepaid ? 1 : -1;
   const checks: Check[] = [
-    check("summary found", 1, summary ? 1 : 0),
+    // Four figures at least: without the new balance it would default to 0.
+    check("summary found", 1, next !== undefined ? 1 : 0),
     // The new balance is rounded to 5 Rappen (Swiss cash rounding): 329.69 prints as 329.70.
     // The sum is rounded before comparing, so no difference is accepted on top.
     { ...total("previous + payments + transactions = new (5 Rp. rounding)", next ?? 0, round5((last ?? 0) + (pay ?? 0) + (tx ?? 0))), tolerance: { rappen: 0, reason: ROUNDING } },
     total("payments = Total Zahlungen", s * (totalPayments ?? pay ?? 0), sum(payments.map((t) => t.amount))),
     total("transactions = Total Transaktionen", s * (tx ?? 0), sum(charges.map((t) => t.amount))),
   ];
+  // Only the first summary is read: another bill's lines would be booked under it.
+  const bills = Math.max(periods.size, accounts.size);
+  if (bills > 1) checks.push(check("one bill per document", 1, bills));
   // A credit card balance is debt (stored negative); a prepaid balance is money held.
   return {
     kind: "card",
