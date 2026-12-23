@@ -81,8 +81,7 @@ export async function categoriseHousehold(run: Run, householdId: string) {
       if (t.shared) clf.train(t, t.current);
       continue;
     }
-    let l = ruleLabel(t, rules, ownNames, t.shared ? sharedAccountNumbers : accountNumbers);
-    if (!l && t.amount > 0 && (t.shared ? salaryShared : salaryAll).has(merchantKey(t.counterparty))) l = { category: "income.salary", source: "seed", confidence: 0.9 };
+    const l = ruleLabel(t, rules, ownNames, t.shared ? sharedAccountNumbers : accountNumbers, t.shared ? salaryShared : salaryAll);
     if (l) {
       labels.set(t.id, l);
       if (l.source !== "transfer" && t.shared) (i % 5 === 0 ? holdout.push({ t, category: l.category }) : clf.train(t, l.category));
