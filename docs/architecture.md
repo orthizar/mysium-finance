@@ -125,6 +125,17 @@ others store; the operator reads the worker's log. A finding on a member's priva
 to that member only if they are an admin. To run it now, insert the job:
 `insert into jobs (kind, payload) values ('scrub', '{}')`.
 
+## E-tax statements (eCH-0196)
+
+The XML of a Swiss e-tax statement is taken from the PDF's attachment, else from its PDF417 barcode
+sheets (`pdftoppm` renders them, `zxing-wasm` decodes them from the WASM file in `node_modules`,
+never from a CDN). A PDF that carries it is parsed as `ch.ech0196` whatever its name. It is
+evidence, never bookings. Its holdings are stored beside the bank's own (`holdings.source`), and
+nothing of another document is deleted: whoever reads holdings goes through `effectiveHoldings`
+(`packages/server/src/holdings.ts`), which counts the tax statement instead of the bank's row of the
+same date, depot and ISIN. Attached files are read in a subprocess with a memory limit. Without `pdftoppm` (`WITH_OCR=false`) only attached XML is read. See the
+[parser's README](../packages/core/src/parsers/ch/ech0196/README.md) for the checks.
+
 ## Scans and photos (OCR)
 
 Photos (JPEG, PNG, HEIC, WebP) and image-only PDFs go through an optional OCR step in the

@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "a4381f17-10af-4fa8-b083-0c1f1d84d645",
+  "id": "5dbc11d6-52d0-435e-bb5d-c580e3883f48",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -496,7 +496,8 @@
         "n|col|public.holdings.household_id",
         "n|col|public.holdings.as_of",
         "n|col|public.holdings.isin",
-        "n|col|public.holdings.account"
+        "n|col|public.holdings.account",
+        "n|col|public.holdings.source"
       ]
     },
     {
@@ -2827,6 +2828,19 @@
     },
     {
       "schema": "public",
+      "table": "holdings",
+      "name": "source",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'statement'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "households",
       "name": "id",
       "type": "uuid",
@@ -4564,6 +4578,13 @@
           "asc": true,
           "nullsFirst": false,
           "opclass": null
+        },
+        {
+          "value": "source",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
         }
       ],
       "isUnique": true,
@@ -6018,6 +6039,13 @@
       "table": "goals",
       "name": "goals_target_check",
       "value": "\"target\" > 0",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "holdings",
+      "name": "holdings_source_check",
+      "value": "\"source\" in ('statement', 'tax')",
       "entityType": "checks"
     },
     {

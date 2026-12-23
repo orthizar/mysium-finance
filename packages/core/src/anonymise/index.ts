@@ -48,8 +48,12 @@ const NAMES: Record<string, string> = {
   lohnausweis: "Lohnausweis_synthetic.pdf",
 };
 
-/** The parsers this tool covers: all that read a PDF, so a new one needs a rule to pass the tests. */
-export const pdfParsers = () => registry.filter((p) => p.input !== "text");
+/**
+ * The parsers this tool covers: all that read a PDF's words, so a new one needs a rule to pass the tests.
+ * A tax statement's figures are in the XML it carries, which rewriting words would leave as they are,
+ * so it has no rule and `pdfParser` refuses it.
+ */
+export const pdfParsers = () => registry.filter((p) => p.input !== "text" && p.id !== "ch.ech0196");
 
 /** The PDF parser `id`, or why it cannot be used. */
 export function pdfParser(id: string) {

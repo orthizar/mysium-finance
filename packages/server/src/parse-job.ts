@@ -1,7 +1,10 @@
-import { check, db, extractDocument, normaliseAccount, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedEvidence, type ParsedStatement, type Scoped } from "@finance/core";
+import { check, db, extractDocument, kindFor, normaliseAccount, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedEvidence, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull, or, sql: q } = orm;
 import { chosen, stillWanted, userParser } from "./choice";
 type SQL = NonNullable<ReturnType<typeof and>>;
+/** Depot numbers are printed with or without dots, dashes and spaces. */
+const sameDepot = (column: (typeof schema.holdings)["account"] | (typeof schema.trades)["account"], depot: string) =>
+  q`regexp_replace(${column}, '[^0-9A-Za-z]', '', 'g') = ${depot.replace(/[^0-9A-Za-z]/g, "")}`;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { keepingUserData } from "./keep-user-data";
@@ -90,10 +93,17 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   if (scansOnly && !ocr && pdf.words.length) return;
   // A confirmed scan that cannot be read this time (engine missing, time limit) keeps its bookings.
   if (file.ocrConfirmed && !pdf.words.length && ex.note) throw new Error(ex.note);
+  // A tax statement is known by its content, not by its name.
+  const found = kindFor(file.kind, pdf);
+  if (found !== file.kind) {
+    await run((sql) => db(sql).update(files).set({ kind: found }).where(and(eq(files.id, fileId), eq(files.householdId, file.householdId))));
+    file.kind = found;
+  }
   let note = ex.note;
   const tooLong = pdf.pages.length > MAX_PDF_PAGES;
   if (tooLong) note ??= `${pdf.pages.length} pages; documents over ${MAX_PDF_PAGES} pages are not parsed`;
-  const readable = pdf.words.length > 0 && !tooLong;
+  // A scan of barcode sheets has no words but carries the XML.
+  const readable = (pdf.words.length > 0 || !!pdf.ech) && !tooLong;
   // Every parser is asked. Without a clear answer the kind from the file name stands, as before:
   // the document's own totals gate whatever parser reads it.
   const detected = readable ? detectAll({ name: file.name, mime: file.mime, pdf }) : [];
@@ -102,6 +112,8 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   const routed: Route = forced
     ? { kind: forced.kind, candidates: [chosen(forced.id), ...detected.filter((d) => d.parser !== forced.id)] }
     : readable ? route(detected, file.hint) : { candidates: [] };
+  // What a tax statement carries says what it is: no other parser's claim on its cover sheet counts.
+  if (pdf.ech && !forced) (routed.kind = found), (routed.ambiguous = undefined);
   const kind = routed.kind ?? file.kind;
   if (routed.ambiguous) note = `more than one parser claims this document: ${routed.ambiguous.join(", ")}`;
   let r: ReturnType<typeof parseDoc>;
@@ -282,9 +294,9 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
    * matches an identical row, `position` the rows that are the same when a number is missing or both
    * name this depot.
    */
-  const stored = async (table: typeof trades | typeof holdings, content: SQL, position: SQL = content) => {
-    if (!account) return exists(table, and(comparable(table), position)!);
-    if (await exists(table, and(eq(table.householdId, hid), eq(table.account, account), position)!)) return true;
+  const stored = async (table: typeof trades | typeof holdings, content: SQL, position: SQL = content, depot: string | null = account) => {
+    if (!depot) return exists(table, and(comparable(table), position)!);
+    if (await exists(table, and(eq(table.householdId, hid), sameDepot(table.account, depot), position)!)) return true;
     const scope = file.privateTo ? eq(table.privateTo, file.privateTo) : isNull(table.privateTo);
     await tx.delete(table).where(and(eq(table.householdId, hid), scope, isNull(table.account), content));
     return exists(table, and(comparable(table), isNull(table.account), position)!);
@@ -327,12 +339,15 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
       .onConflictDoNothing();
   }
   for (const h of r.holdings) {
-    const position = and(eq(holdings.asOf, h.date), eq(holdings.isin, h.isin))!;
+    // A tax statement and a bank's own statement never meet: both are kept (holdings.ts counts one).
+    const source = r.taxStatement ? "tax" : "statement";
+    const position = and(eq(holdings.asOf, h.date), eq(holdings.isin, h.isin), eq(holdings.source, source))!;
     const content = and(position, eq(holdings.units, String(h.units)), eq(holdings.value, BigInt(h.value)))!;
-    if (await stored(holdings, content, position)) continue;
+    const depot = h.account ?? account;
+    if (await stored(holdings, content, position, depot)) continue;
     await tx
       .insert(holdings)
-      .values({ ...own, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
+      .values({ ...own, account: depot, source, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
       .onConflictDoNothing();
   }
 }

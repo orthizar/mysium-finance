@@ -326,12 +326,14 @@ export const holdings = pgTable(
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
     account: text(), // depot number when the document prints one
+    source: text().notNull().default("statement"), // 'tax': an e-tax statement, counted instead of a bank's row
   },
   (t) => [
+    check("holdings_source_check", sql`${t.source} in ('statement', 'tax')`),
     foreignKey({ name: "holdings_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "holdings_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "holdings_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
-    uniqueIndex("holdings_depot_key").on(t.householdId, t.asOf, t.isin, t.account).where(sql`${t.account} is not null`),
+    uniqueIndex("holdings_depot_key").on(t.householdId, t.asOf, t.isin, t.account, t.source).where(sql`${t.account} is not null`),
     index("holdings_position").on(t.householdId, t.asOf, t.isin),
   ],
 );
