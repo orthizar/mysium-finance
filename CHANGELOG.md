@@ -50,7 +50,7 @@
 
 ### Security
 
-* stored XSS via uploaded XML, session revocation and archive limits (GHSA-5v34-55q3-wmg2) ([00ca6b5](https://github.com/orthizar/mysium-finance/commit/00ca6b52c73bebacecf12435af58db88ecaff769))
+* stored XSS via uploaded XML, session revocation and archive limits (GHSA-5v34-55q3-wmg2) ([e49241d](https://github.com/orthizar/mysium-finance/commit/e49241ddd84a7538e36a435c8421ab30dd14d423))
 
 ## [0.4.0](https://github.com/orthizar/mysium-finance/compare/v0.3.0...v0.4.0) (2026-12-18)
 
