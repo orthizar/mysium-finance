@@ -84,13 +84,15 @@ cd packages/core && bun scripts/check.ts <dir-of-statements>   # parse a folder,
 ```
 
 `bun scripts/dump.ts file.pdf` prints a PDF as positioned words, which is where every parser
-starts.
+starts; [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-parser) has the checklist for a new bank.
 
 ## Privacy
 
 Your statements never leave your server. The app makes no outbound calls, except to your
 identity provider and, once configured, an inference endpoint of your choice. Never attach
-real statements to issues: describe the layout, or anonymise the output of `dump.ts`.
+real statements to issues: describe the layout, or make a sample with the
+[anonymiser](CONTRIBUTING.md#the-anonymiser), which runs on your machine (PDFs only, not CSV or
+camt.053 exports).
 
 ## Community
 
