@@ -253,6 +253,10 @@ Rules, budgets, goals, CSV mappings, `own_names` and the classifier evaluation a
 settings, shared by all members; ingest tokens are personal (a member lists and revokes their own,
 and a token stops working when its user leaves the household).
 
+In those spending aggregates a linked payback nets its expense, and unlinked money in under an
+expense category counts as a refund in that category. Uncategorised money in is neither spending
+nor income until someone categorises or links it.
+
 Writers set `household_id` and copy `private_to`: from the account to its statements and bookings
 (a new account takes the file's), from the file to the evidence rows (trades, holdings, fees). A
 file records who uploaded it (`files.uploaded_by`: the web upload's user, the ingest token's user,
