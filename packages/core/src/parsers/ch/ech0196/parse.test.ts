@@ -60,6 +60,14 @@ test("coins and bullion are in no total, so they are not holdings either", () =>
   expect(r.fields.otherAssets).toBe("Muster Fonds 1000.01");
 });
 
+test("the namespace is the root element's own, compared exactly", () => {
+  const ns = "http://www.ech.ch/xmlns/eCH-0196/2";
+  const prefixed = zurich.replace("<taxStatement xmlns=", "<e:taxStatement xmlns:e=").replace("</taxStatement>", "</e:taxStatement>");
+  expect(failures(prefixed)).toEqual([]);
+  for (const other of [`xmlns="http://example.org/?${ns}"`, `xmlns="${ns}x"`, `xmlns="http://example.org/" other="${ns}"`, `xmlns:unused="${ns}"`])
+    expect(failures(zurich.replace(`xmlns="${ns}"`, other))[0]).toContain("unknown eCH-0196 namespace");
+});
+
 describe("attachment", () => {
   const printed: PdfPage = { items: ["Steuerauszug 2025", "Total 13'456.80", "Bruttoertrag A 350.00", "Bruttoertrag B 40.13"].map((text, i) => ({ x: 50, y: 100 + 20 * i, text })) };
 

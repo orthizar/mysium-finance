@@ -164,8 +164,7 @@ function printed(pdf: PdfText, taxValue: number, a: number, b: number): Check[] 
 
 function statement(root: XmlNode, pdf: PdfText): ParsedEvidence {
   if (root.name !== "taxStatement") throw new Refused("the XML is not a tax statement");
-  const ns = Object.values(root.attrs).filter((v) => v.includes("/eCH-0196/"));
-  if (!ns.includes(NAMESPACE)) throw new Refused(`unknown eCH-0196 namespace ${ns[0]?.slice(0, 80) ?? "(none)"}`);
+  if (root.ns !== NAMESPACE) throw new Refused(`unknown eCH-0196 namespace ${root.ns?.slice(0, 80) ?? "(none)"}`);
   const minor = root.attrs.minorVersion ?? "(none)";
   if (!MINOR_VERSIONS.has(minor)) throw new Refused(`unknown eCH-0196 minorVersion ${minor.slice(0, 10)}`);
   const canton = root.attrs.canton ?? "(none)";
