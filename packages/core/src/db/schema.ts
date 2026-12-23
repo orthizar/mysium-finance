@@ -92,11 +92,20 @@ export const files = pgTable(
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
     uploadedBy: uuid("uploaded_by"), // null for files stored before 008
+    // 012 (RFC 0004): how the document came in, what detection said and where it stands
+    source: text().notNull().default("web"),
+    hint: text(),
+    docType: text("doc_type"), // the parser id ("postfinance.rep"), or null
+    detection: jsonb(), // [{ parser, confidence, reason }]
+    state: text().notNull().default("queued"),
   },
   (t) => [
     foreignKey({ name: "files_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "files_uploaded_by_fkey", columns: [t.uploadedBy], foreignColumns: [users.id] }),
-    foreignKey({ name: "files_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),unique("files_household_id_sha256_key").on(t.householdId, t.sha256)],
+    foreignKey({ name: "files_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),unique("files_household_id_sha256_key").on(t.householdId, t.sha256),
+    check("files_source_check", sql`${t.source} in ('web', 'share', 'zip')`),
+    check("files_state_check", sql`${t.state} in ('queued', 'parsed', 'review', 'unrecognised', 'held', 'archived')`),
+  ],
 );
 
 export const parses = pgTable(

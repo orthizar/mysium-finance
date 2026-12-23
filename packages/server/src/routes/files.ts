@@ -4,6 +4,7 @@ import { ingest } from "../ingest";
 import { lockReparse } from "../keep-user-data";
 import { storageReport } from "../scrub";
 import { rawHeaders } from "../raw";
+import { asHint } from "../route";
 import { categoriesOf, ctxOf, dbOf, lockPrivacy, netsSpending, txOf, visible, visibleIncomeIds } from "../scope";
 import { MAX_UPLOAD, uploadsOf } from "../request";
 import { fail } from "./errors";
@@ -29,7 +30,8 @@ export function fileRoutes() {
     if (!uploads.length) return c.json({ error: "no file" }, 400);
     if (uploads.reduce((a, f) => a + f.size, 0) > MAX_UPLOAD) return c.json({ error: "too large" }, 413);
     const results = [];
-    for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), f.name, new Uint8Array(await f.arrayBuffer()))));
+    const hint = asHint((await c.req.parseBody({ all: true })).hint);
+    for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), source: "web", hint })));
     return c.json({ results });
   });
 
@@ -39,6 +41,7 @@ export function fileRoutes() {
         id: files.id,
         name: files.name,
         kind: files.kind,
+        state: files.state,
         size: files.size,
         uploaded_at: files.uploadedAt,
         private: q<boolean>`${files.privateTo} is not null`,
@@ -59,7 +62,7 @@ export function fileRoutes() {
     const d = dbOf(c);
     const ctx = ctxOf(c);
     const [file] = await d
-      .select({ id: files.id, name: files.name, kind: files.kind, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt, private: q<boolean>`${files.privateTo} is not null` })
+      .select({ id: files.id, name: files.name, kind: files.kind, state: files.state, doc_type: files.docType, detection: files.detection, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt, private: q<boolean>`${files.privateTo} is not null` })
       .from(files)
       .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)));
     if (!file) return c.json({ error: "not found" }, 404);

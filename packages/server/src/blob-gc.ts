@@ -19,9 +19,9 @@ export async function prestoreBlob(bytes: Uint8Array) {
 }
 
 /** Store an upload's bytes. `sql` must be the transaction that inserts the `files` row. Every upload goes through here. */
-export async function putBlob(sql: Runner, bytes: Uint8Array) {
+export async function putBlob(sql: Runner, bytes: Uint8Array, store: BlobStore = blobs()) {
   await sql`select pg_advisory_xact_lock_shared(hashtextextended(${lockKey(sha256Of(bytes))}, 0))`;
-  return blobs().put(bytes);
+  return store.put(bytes);
 }
 
 /** A transaction of the worker that belongs to no household: row-level security shows it no rows. */

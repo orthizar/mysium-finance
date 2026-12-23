@@ -3,12 +3,19 @@
 ## Flow of a document
 
 1. **Upload**: through the web app (files, a ZIP, or the camera) or `POST /api/ingest` from
-   the iOS Shortcut. ZIPs are expanded. Each file is stored under `<ab>/<sha256>` (see
-   [Storing originals](#storing-originals)) and deduplicated per user by hash, so uploading a whole export again is safe.
-2. **`parse` job**: the worker picks the parser from the bank's filename convention and
-   extracts words *with coordinates*. Bank PDFs often have an unusable text stream (one glyph
-   per line, reversed order, glyphs drawn twice for bold), so every parser works from
-   positions.
+   the iOS Shortcut. Both use one ingest service
+   ([RFC 0004](rfcs/0004-generic-document-ingest.md)): content is recognised by its bytes (PDF,
+   JPEG, PNG, WebP, HEIC, camt.053 and other XML, CSV, ZIP), a file may be 50 MB, and a ZIP is
+   expanded one level (1,000 entries, 500 MB, 100:1 per entry). Each file is stored under
+   `<ab>/<sha256>` (see [Storing originals](#storing-originals)) and deduplicated per household by
+   hash, so uploading a whole export again is safe.
+2. **`parse` job**: the worker extracts words *with coordinates* and asks every parser's
+   `detect`. A parser with confidence 0.8 or more and a lead of over 0.1 wins; with no such
+   parser the bank's filename convention decides. Bank PDFs often have an unusable text stream
+   (one glyph per line, reversed order, glyphs drawn twice for bold), so every parser works from
+   positions. `files.state` says where a document stands: `parsed`, `review`, `unrecognised`
+   (no parser claims it) or `held` (XML or CSV waiting for a parser or mapping). Everything but
+   `parsed` is listed under *Needs review*.
 3. **Checks**: every statement must reconcile with its own printed totals. A failing document
    is marked *Needs review* and creates no bookings.
 4. **`categorise` job**: labels every booking a person has not labelled, in layers (below).

@@ -5,7 +5,7 @@ import { accountRegistered, coverageOf, foreignAccount, storeStatement } from ".
 import { type Run } from "./scope";
 import { blobs } from "./store";
 
-const { parses, settings, transactions, statements } = schema;
+const { files, parses, settings, transactions, statements } = schema;
 
 /** A CSV may only be a few MB of text; anything larger is not a bank export. */
 export const MAX_CSV_BYTES = 5 * 1024 * 1024;
@@ -28,7 +28,8 @@ export function checkStorable(m: unknown): string | undefined {
   return undefined;
 }
 
-export type Pick = { ok: true; mapping: CsvMapping; statement: ParsedStatement } | { ok: false; reason: string; checks: Check[] };
+/** `matched`: a mapping claims the file (its account anchor agrees) although nothing is booked from it. */
+export type Pick = { ok: true; mapping: CsvMapping; statement: ParsedStatement } | { ok: false; matched: boolean; reason: string; checks: Check[] };
 
 /**
  * Choose the mapping for a file. A mapping matches only when the parse reconciles, which
@@ -36,13 +37,16 @@ export type Pick = { ok: true; mapping: CsvMapping; statement: ParsedStatement }
  * several is a refusal. Nothing is guessed.
  */
 export function pickMapping(text: string, mappings: CsvMapping[]): Pick {
-  if (!mappings.length) return { ok: false, reason: "no CSV mapping is registered for this account owner", checks: [] };
+  if (!mappings.length) return { ok: false, matched: false, reason: "no CSV mapping is registered for this account owner", checks: [] };
   const tried = mappings.filter((m) => !checkStorable(m)).map((m) => ({ m, s: parseCsv(text, m) }));
   const hits = tried.filter((t) => t.s.reconciled);
   if (hits.length === 1) return { ok: true, mapping: hits[0]!.m, statement: hits[0]!.s };
-  if (hits.length > 1) return { ok: false, reason: `ambiguous: ${hits.map((h) => h.m.name).join(", ")} all match`, checks: [] };
-  const best = tried.sort((a, b) => a.s.checks.filter((c) => !c.ok).length - b.s.checks.filter((c) => !c.ok).length)[0];
-  return { ok: false, reason: "no registered CSV mapping matches this file and reconciles", checks: best?.s.checks ?? [] };
+  if (hits.length > 1) return { ok: false, matched: true, reason: `ambiguous: ${hits.map((h) => h.m.name).join(", ")} all match`, checks: [] };
+  // The checks shown are those of a mapping that names this file's account, then of the one failing least.
+  const claims = (s: ParsedStatement) => s.checks.some((c) => c.name === "account matches the file's" && c.ok);
+  const failed = (s: ParsedStatement) => s.checks.filter((c) => !c.ok).length;
+  const best = tried.sort((a, b) => Number(claims(b.s)) - Number(claims(a.s)) || failed(a.s) - failed(b.s))[0];
+  return { ok: false, matched: !!best && claims(best.s), reason: "no registered CSV mapping matches this file and reconciles", checks: best?.s.checks ?? [] };
 }
 
 const rawText = async (sha256: string) => decodeCsv(await blobs().get({ sha256 }));
@@ -57,11 +61,20 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
     // Existing bookings are replaced only by a parse that reconciles and is not already covered:
     // a deleted or edited mapping must not wipe good data, so otherwise they stay and only a review parse is recorded.
     const hid = file.householdId;
+    const state = (to: "parsed" | "review" | "held") => tx.update(files).set({ state: to }).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
     const review = async (checks: Check[], error: string | null, summary: object = {}, parser = "csv") => {
       await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
       await tx.insert(parses).values({ fileId, householdId: file.householdId, parser, parserVersion: versionOf(parser), status: "review", checks, pages: [], summary, error });
     };
-    if (!pick.ok) return review(pick.checks, pick.reason);
+    if (!pick.ok) {
+      if (pick.matched) await state("review");
+      else {
+        // No mapping claims the file. If it was booked before (a mapping since deleted), it stays as it was.
+        const [booked] = await tx.select({ id: statements.id }).from(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid))).limit(1);
+        if (!booked) await state("held");
+      }
+      return review(pick.checks, pick.reason);
+    }
     await lockReparse(tx, hid); // before coverageOf takes the statement lock, as in parse-job
     const r = pick.statement;
     const cover = (await foreignAccount(tx, file, r.account))
@@ -69,6 +82,7 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
       : await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId, file.privateTo ?? file.uploadedBy);
     const checks = [...r.checks, cover];
     const summary = { account: r.account, kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
+    await state(cover.ok ? "parsed" : "review");
     if (!cover.ok) return review(checks, null, summary, "csv:" + pick.mapping.name);
     await keepingUserData(tx, file, async () => {
       await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));

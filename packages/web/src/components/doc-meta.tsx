@@ -20,6 +20,8 @@ export const KIND: Record<string, string> = {
   lohnausweis: "Salary certificate",
   camt053: "Account statement (camt.053)",
   receipt: "Receipt",
+  csv: "CSV export",
+  xml: "XML document",
   unknown: "Other",
 };
 

@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "8eb08ccb-41ae-44d0-b69a-8aa0604d8af6",
+  "id": "a9463dcf-5846-4dc5-afe2-797a148d9716",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -2431,6 +2431,71 @@
       "notNull": false,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "source",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'web'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "hint",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "doc_type",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "detection",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "state",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'queued'",
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -5880,6 +5945,20 @@
       "table": "fees",
       "name": "fees_amount_check",
       "value": "\"amount\" > 0",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "files_source_check",
+      "value": "\"source\" in ('web', 'share', 'zip')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "files_state_check",
+      "value": "\"state\" in ('queued', 'parsed', 'review', 'unrecognised', 'held', 'archived')",
       "entityType": "checks"
     },
     {
