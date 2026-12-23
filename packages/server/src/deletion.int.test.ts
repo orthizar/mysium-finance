@@ -208,6 +208,58 @@ integration("deleting a file and its original", (db) => {
     expect(await blobs().has({ sha256: gone })).toBe(true);
   });
 
+  test("an upload writes the store before its transaction, and survives a delete in between", async () => {
+    const app = new Hono<Env>();
+    app.use("*", ownerMiddleware(db().sql));
+    app.route("/v1", fileRoutes());
+    const store = blobs();
+    const put = store.put.bind(store);
+    const openTransactions: number[] = [];
+    let sha = "";
+    let removed = "";
+    store.put = async (bytes) => {
+      const [r] = await db().sql`select count(*)::int n from pg_stat_activity where datname = current_database() and usename = 'finance_app' and state <> 'idle'`;
+      openTransactions.push(r!.n as number);
+      const done = await put(bytes);
+      // A deleter runs right after the first, unlocked write: nothing names the blob yet.
+      if (openTransactions.length === 1) removed = await removeIfUnreferenced(db().app, (sha = done.sha256), store);
+      return done;
+    };
+    try {
+      const form = new FormData();
+      form.append("file", new File([pdf("prestored") as BlobPart], "p.pdf"));
+      expect((await app.request("/v1/files", { method: "POST", headers: { "x-owner": "del-jana" }, body: form })).status).toBe(200);
+    } finally {
+      store.put = put;
+    }
+    expect(removed).toBe("deleted");
+    expect(openTransactions).toEqual([0, 1]);
+    expect(await store.has({ sha256: sha })).toBe(true);
+  });
+
+  test("an upload whose write ahead of the transaction fails is still stored", async () => {
+    const who = await asOwner(db().sql, "del-kurt");
+    const app = new Hono<Env>();
+    app.use("*", ownerMiddleware(db().sql));
+    app.route("/v1", fileRoutes());
+    const store = blobs();
+    const put = store.put.bind(store);
+    let calls = 0;
+    store.put = async (bytes) => {
+      if (++calls === 1) throw new Error("synthetic store failure");
+      return put(bytes);
+    };
+    try {
+      const form = new FormData();
+      form.append("file", new File([pdf("flaky") as BlobPart], "f.pdf"));
+      expect((await app.request("/v1/files", { method: "POST", headers: { "x-owner": "del-kurt" }, body: form })).status).toBe(200);
+    } finally {
+      store.put = put;
+    }
+    const [row] = await db().sql`select sha256 from files where household_id = ${who.householdId}`;
+    expect(await store.has({ sha256: row!.sha256 as string })).toBe(true);
+  });
+
   test("a failed or blind lookup deletes nothing", async () => {
     const sha = (await blobs().put(pdf("fail"))).sha256;
     await db().sql`alter policy owner_read on files rename to owner_read_off`;

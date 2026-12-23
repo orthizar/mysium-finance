@@ -7,7 +7,7 @@ import { enqueueScrubIfDue, runScrubJob } from "./scrub";
 import { workerRun, type Run } from "./scope";
 import { blobs } from "./store";
 
-blobs(); // a misconfigured store stops the start, not the first job
+await blobs().check(); // a misconfigured or unusable store stops the start, not the first job
 const sql = await openDatabase();
 
 /**

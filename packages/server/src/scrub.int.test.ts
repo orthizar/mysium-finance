@@ -42,7 +42,7 @@ integration("scrubbing the originals", (db) => {
     await addRow("scrub-berta", gone);
 
     const r = await scrub(db().app, store, { now: later() });
-    expect(r).toMatchObject({ orphans: 1, missing: [gone], corrupt: [corrupt], errors: 0 });
+    expect(r).toMatchObject({ orphans: 1, missing: [gone], corrupt: [corrupt], unchecked: [] });
     for (const sha256 of [kept, orphan, young, corrupt]) expect(await store.has({ sha256 })).toBe(true);
     // A corrupt blob stays reported when the sample does not pick it.
     expect((await scrub(db().app, store, { now: later(), sample: 0, recheck: r.corrupt })).corrupt).toEqual([corrupt]);
@@ -81,11 +81,11 @@ integration("scrubbing the originals", (db) => {
     expect(await store.has({ sha256: orphan })).toBe(true);
   });
 
-  test("is queued weekly, and /status shows each household its own files only", async () => {
+  test("is queued weekly, and /status shows a household admin findings about visible files only", async () => {
     const store = await fresh();
     const gone = "b".repeat(64);
     const mine = await addRow("scrub-dora", gone);
-    await addRow("scrub-ella", gone);
+    const theirs = await addRow("scrub-ella", gone);
     await Promise.all([enqueueScrubIfDue(db().app), enqueueScrubIfDue(db().app)]);
     const queued = await db().sql`select id from jobs where kind = 'scrub'`;
     expect(queued).toHaveLength(1);
@@ -98,9 +98,18 @@ integration("scrubbing the originals", (db) => {
     app.use("*", ownerMiddleware(db().sql));
     app.route("/v1", fileRoutes());
     const status = async (owner: string) => ((await (await app.request("/v1/status", { headers: { "x-owner": owner } })).json()) as any).storage;
-    expect(await status("scrub-dora")).toMatchObject({ missing: [mine], corrupt: [] });
+    const mineOnly = await status("scrub-dora");
+    expect(mineOnly).toEqual({ checkedAt: expect.any(String), missing: [{ id: mine, name: "a.pdf" }], corrupt: [], unchecked: [] });
     expect((await status("scrub-fritz")).missing).toEqual([]);
-    expect(JSON.stringify(await status("scrub-dora"))).not.toContain(gone);
+    expect(JSON.stringify(mineOnly)).not.toContain(gone);
+    expect(JSON.stringify(mineOnly)).not.toContain(theirs);
+
+    // A member who is not an admin gets no report at all.
+    const dora = await asOwner(db().sql, "scrub-dora");
+    const emil = await asOwner(db().sql, "scrub-emil");
+    await db().sql`delete from memberships where user_id = ${emil.userId}`;
+    await db().sql`insert into memberships (household_id, user_id, role) values (${dora.householdId}, ${emil.userId}, 'member')`;
+    expect(await status("scrub-emil")).toBeUndefined();
 
     await db().sql`update jobs set created_at = now() - interval '8 days' where kind = 'scrub'`;
     await enqueueScrubIfDue(db().app);

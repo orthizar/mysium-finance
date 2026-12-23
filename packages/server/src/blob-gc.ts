@@ -9,6 +9,15 @@ import { blobs } from "./store";
  */
 const lockKey = (sha256: string) => `blob|${sha256}`;
 
+/**
+ * Write an upload's bytes ahead of its transaction, so that a slow store holds no database connection.
+ * No lock and no guarantee: a deleter may remove the blob again, and `putBlob` is still what makes sure
+ * it is there when the `files` row commits (then it usually only has to look).
+ */
+export async function prestoreBlob(bytes: Uint8Array) {
+  await blobs().put(bytes);
+}
+
 /** Store an upload's bytes. `sql` must be the transaction that inserts the `files` row. Every upload goes through here. */
 export async function putBlob(sql: Runner, bytes: Uint8Array) {
   await sql`select pg_advisory_xact_lock_shared(hashtextextended(${lockKey(sha256Of(bytes))}, 0))`;

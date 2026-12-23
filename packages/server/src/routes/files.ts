@@ -5,7 +5,7 @@ import { lockReparse } from "../keep-user-data";
 import { storageReport } from "../scrub";
 import { rawHeaders } from "../raw";
 import { categoriesOf, ctxOf, dbOf, lockPrivacy, netsSpending, txOf, visible, visibleIncomeIds } from "../scope";
-import { MAX_UPLOAD } from "../request";
+import { MAX_UPLOAD, uploadsOf } from "../request";
 import { fail } from "./errors";
 import { blobs } from "../store";
 
@@ -25,8 +25,7 @@ export function fileRoutes() {
   const app = new Hono<Env>();
 
   app.post("/files", async (c) => {
-    const body = await c.req.parseBody({ all: true });
-    const uploads = ([] as unknown[]).concat(body.file ?? []).filter((f): f is File => f instanceof File);
+    const uploads = await uploadsOf(c);
     if (!uploads.length) return c.json({ error: "no file" }, 400);
     if (uploads.reduce((a, f) => a + f.size, 0) > MAX_UPLOAD) return c.json({ error: "too large" }, 413);
     const results = [];

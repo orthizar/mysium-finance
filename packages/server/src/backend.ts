@@ -15,7 +15,7 @@ import { blobs } from "./store";
  * here directly: POST /api/ingest, authenticated by a per-device ingest token.
  */
 const ISSUER = requiredIssuer(process.env.OIDC_ISSUER); // before anything touches the database
-blobs(); // a misconfigured store stops the start, not the first upload
+await blobs().check(); // a misconfigured or unusable store stops the start, not the first upload
 const sql = await openDatabase();
 const INTERNAL = (await Bun.file(process.env.FINANCE_INTERNAL_TOKEN_FILE ?? "/run/secrets/internal_token").text()).trim();
 

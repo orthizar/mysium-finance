@@ -1,6 +1,6 @@
 import { db, orm, schema, withCtx, type Sql } from "@finance/core";
 import { Hono } from "hono";
-import { ingest, type Ingested } from "../ingest";
+import { ingest, prestore, type Ingested } from "../ingest";
 import type { Env } from "../identity";
 import { dbOf, type Ctx } from "../scope";
 
@@ -62,7 +62,10 @@ export function sqlDeps(pool: Sql): TokenDeps {
     async touch(tok) {
       await withCtx(pool, { householdId: tok.householdId, userId: tok.userId }, (tx) => db(tx).update(ingestTokens).set({ lastUsedAt: q`now()` }).where(eq(ingestTokens.id, tok.tokenId)));
     },
-    ingest: (who, name, bytes) => withCtx(pool, who, (tx) => ingest(tx, who, name, bytes)),
+    async ingest(who, name, bytes) {
+      await prestore(name, bytes); // the store first, holding no connection
+      return withCtx(pool, who, (tx) => ingest(tx, who, name, bytes));
+    },
   };
 }
 

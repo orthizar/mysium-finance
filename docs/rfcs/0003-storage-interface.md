@@ -34,6 +34,8 @@ export interface BlobStore {
   stream(ref: BlobRef): Promise<ReadableStream<Uint8Array>>;
   has(ref: BlobRef): Promise<boolean>;
   delete(ref: BlobRef): Promise<void>;
+  /** For startup: the directory is writable, or the bucket can be listed. */
+  check(): Promise<void>;
   /** For the scrubber: every blob. */
   list(): AsyncIterable<BlobRef>;
 }
