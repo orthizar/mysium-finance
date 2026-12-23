@@ -153,7 +153,7 @@ export interface Extraction {
 export function printedAmounts(lines: string[]): Set<number> {
   const out = new Set<number>();
   for (const line of lines)
-    for (const re of [/\d{1,3}(?:['’ ]\d{3})+\.\d{2}(?!\d)/g, /\d+(?:['’]\d{3})*\.\d{2}(?!\d)/g])
+    for (const re of [/\d{1,3}(?:['’ ]\d{3})+\.\d{2}(?!\d)/g, /(?<!\d)\d+(?:['’]\d{3})*\.\d{2}(?!\d)/g])
       for (const m of line.matchAll(re)) {
         const v = rappen(m[0]);
         if (v !== undefined) out.add(v);

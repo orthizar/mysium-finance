@@ -79,3 +79,11 @@ describe("statement reading", () => {
     expect([...printedAmounts(["Saldo 12 345.00 und 1'000.05-"])]).toEqual(expect.arrayContaining([1234500, 100005]));
   });
 });
+
+test("amounts are found in linear time, also in a long run of digits", async () => {
+  const { printedAmounts } = await import("./suggest");
+  expect([...printedAmounts(["Total 1'234.50 und 7.05"])].sort((a, b) => a - b)).toEqual([705, 123450]);
+  const started = performance.now();
+  printedAmounts(["0".repeat(200_000)]);
+  expect(performance.now() - started).toBeLessThan(1000);
+});
