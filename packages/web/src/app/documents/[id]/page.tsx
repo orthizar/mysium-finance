@@ -9,6 +9,7 @@ import type { Data } from "@/lib/receipt";
 import { PrivateBadge } from "@/components/private-badge";
 import { Actions, type DocActions } from "./actions";
 import { DeleteDocument } from "./delete";
+import { Extraction, type ExtractionData } from "./extraction";
 import { Receipt } from "./receipt";
 import { Review, type ReviewTxn } from "./review";
 import { Reading, Replace, Scan, type ScanInfo } from "./scan";
@@ -51,6 +52,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
   const job = (await backendJson<{ files: FileRow[] }>("/v1/files")).files.find((f) => f.id === d.file.id)?.job ?? null;
   const reading = job === "queued" || job === "running";
   const scan = p?.summary.scan;
+  const extraction = d.file.mime === "application/pdf" && d.file.state !== "parsed" ? await backendJson<ExtractionData>(`/v1/files/${d.file.id}/extraction`) : undefined;
   // Until it is booked, the reading itself is what is compared with the image.
   const lines: ReviewTxn[] =
     scan && !scan.booked
@@ -99,6 +101,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
         </ul>
       )}
       {receipt && <Receipt fileId={d.file.id} data={receipt[0]} categories={receipt[1].categories} />}
+      {extraction && <Extraction fileId={d.file.id} data={extraction} />}
       {d.actions && <Actions fileId={d.file.id} actions={d.actions} />}
       {!!p?.summary.replaces?.length && !reading && <Replace fileId={d.file.id} scans={p.summary.replaces} />}
       {p && scan && !reading && (

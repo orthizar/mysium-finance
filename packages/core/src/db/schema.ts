@@ -500,6 +500,33 @@ export const receiptParts = pgView("receipt_parts", {
   before: rappen("before").notNull(),
 }).existing();
 
+// 025_suggestions: what a model suggests, held for review; never read into bookings or totals
+export const suggestions = pgTable(
+  "suggestions",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    householdId: uuid("household_id").notNull(),
+    fileId: uuid("file_id").notNull(),
+    transactionId: uuid("transaction_id"),
+    kind: text().$type<"category" | "extraction">().notNull(),
+    data: jsonb().notNull(),
+    provider: text().notNull(),
+    model: text().notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({ name: "suggestions_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "suggestions_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
+    foreignKey({ name: "suggestions_transaction_id_fkey", columns: [t.transactionId], foreignColumns: [transactions.id] }).onDelete("cascade"),
+    check("suggestions_kind_check", sql`${t.kind} in ('category', 'extraction')`),
+    check("suggestions_target_check", sql`(${t.kind} = 'category') = (${t.transactionId} is not null)`),
+    unique("suggestions_transaction_key").on(t.transactionId),
+    uniqueIndex("suggestions_extraction_key").on(t.fileId).where(sql`${t.kind} = 'extraction'`),
+    index("suggestions_household").on(t.householdId),
+  ],
+);
+
 // 004_ingest_tokens
 export const ingestTokens = pgTable(
   "ingest_tokens",

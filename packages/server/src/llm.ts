@@ -48,7 +48,7 @@ export function consented(inference: Inference, allowed: () => Promise<boolean>)
 }
 
 /**
- * A job that needs a model: receipts (./receipts.ts), later the layout fallback (#24).
+ * A job that needs a model: receipts (./receipts.ts) and suggestions (./suggest.ts).
  * Its payload names one document, `fileId`, and it sends the model nothing but that document: the
  * opt-ins are checked for that file.
  */

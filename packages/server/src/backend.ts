@@ -1,4 +1,4 @@
-import { cryptoSetting } from "@finance/core";
+import { categorySuggestionsOn, cryptoSetting } from "@finance/core";
 import { Hono } from "hono";
 import { openDatabase } from "./database";
 import { authMiddleware, requiredIssuer, type Env } from "./identity";
@@ -10,6 +10,7 @@ import { householdRoutes } from "./routes/household";
 import { money } from "./routes/money";
 import { priceRoutes } from "./routes/prices";
 import { receiptRoutes } from "./routes/receipts";
+import { suggestionRoutes } from "./routes/suggestions";
 import { ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
 import { blobs } from "./store";
 
@@ -40,6 +41,7 @@ app.route("/v1", tokenRoutes());
 app.route("/v1", fileRoutes());
 app.route("/v1", money());
 app.route("/v1", receiptRoutes(llm));
+app.route("/v1", suggestionRoutes(llm, categorySuggestionsOn()));
 app.route("/v1", csvRoutes());
 app.route("/v1", householdRoutes(llm));
 app.route("/v1", accountRoutes());

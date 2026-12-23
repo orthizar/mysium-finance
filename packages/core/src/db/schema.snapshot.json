@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "62b3710c-6fc7-4b6b-88a1-cfd131f11c43",
+  "id": "190de277-b0d6-4a5a-b660-ab534b5b5a4c",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -417,6 +417,26 @@
       "statementTarget": [
         "table",
         "public",
+        "suggestions"
+      ],
+      "writes": [
+        "s|tbl|public.suggestions",
+        "n|tbl|public.suggestions",
+        "e|tbl|public.suggestions",
+        "n|rel|public.suggestions",
+        "n|type|public.suggestions",
+        "n|rel|public.suggestions_pkey",
+        "n|rel|public.suggestions_transaction_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
         "trades"
       ],
       "writes": [
@@ -742,6 +762,46 @@
         "n|col|public.settings.household_id",
         "n|col|public.settings.user_id",
         "n|col|public.settings.key"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "suggestions",
+        "suggestions_extraction_key"
+      ],
+      "writes": [
+        "s|idx|public.suggestions_extraction_key",
+        "n|idx|public.suggestions_extraction_key",
+        "e|idx|public.suggestions_extraction_key",
+        "n|rel|public.suggestions_extraction_key"
+      ],
+      "reads": [
+        "n|tbl|public.suggestions",
+        "n|sch|public",
+        "n|col|public.suggestions.file_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "suggestions",
+        "suggestions_household"
+      ],
+      "writes": [
+        "s|idx|public.suggestions_household",
+        "n|idx|public.suggestions_household",
+        "e|idx|public.suggestions_household",
+        "n|rel|public.suggestions_household"
+      ],
+      "reads": [
+        "n|tbl|public.suggestions",
+        "n|sch|public",
+        "n|col|public.suggestions.household_id"
       ]
     },
     {
@@ -1868,6 +1928,75 @@
       "statementTarget": [
         "table",
         "public",
+        "suggestions"
+      ],
+      "writes": [
+        "s|fk|public.suggestions.suggestions_household_id_fkey",
+        "n|fk|public.suggestions.suggestions_household_id_fkey",
+        "e|fk|public.suggestions.suggestions_household_id_fkey",
+        "n|con|public.suggestions.suggestions_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.suggestions",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.suggestions.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "suggestions"
+      ],
+      "writes": [
+        "s|fk|public.suggestions.suggestions_file_id_fkey",
+        "n|fk|public.suggestions.suggestions_file_id_fkey",
+        "e|fk|public.suggestions.suggestions_file_id_fkey",
+        "n|con|public.suggestions.suggestions_file_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.suggestions",
+        "n|sch|public",
+        "n|tbl|public.files",
+        "n|sch|public",
+        "n|col|public.suggestions.file_id",
+        "n|col|public.files.id",
+        "e|uniqueness|public.files.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "suggestions"
+      ],
+      "writes": [
+        "s|fk|public.suggestions.suggestions_transaction_id_fkey",
+        "n|fk|public.suggestions.suggestions_transaction_id_fkey",
+        "e|fk|public.suggestions.suggestions_transaction_id_fkey",
+        "n|con|public.suggestions.suggestions_transaction_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.suggestions",
+        "n|sch|public",
+        "n|tbl|public.transactions",
+        "n|sch|public",
+        "n|col|public.suggestions.transaction_id",
+        "n|col|public.transactions.id",
+        "e|uniqueness|public.transactions.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
         "trades"
       ],
       "writes": [
@@ -2172,6 +2301,12 @@
     {
       "schema": "public",
       "name": "statements",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "suggestions",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
@@ -4535,6 +4670,136 @@
     },
     {
       "schema": "public",
+      "table": "suggestions",
+      "name": "id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "gen_random_uuid()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "file_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "transaction_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "kind",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "data",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "provider",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "model",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "prompt_version",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "trades",
       "name": "id",
       "type": "uuid",
@@ -5497,6 +5762,46 @@
     },
     {
       "schema": "public",
+      "table": "suggestions",
+      "name": "suggestions_extraction_key",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "file_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"kind\" = 'extraction'",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "suggestions_household",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "household_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
       "table": "trades",
       "name": "trades_depot_key",
       "nameExplicit": true,
@@ -6394,6 +6699,57 @@
     },
     {
       "schema": "public",
+      "table": "suggestions",
+      "name": "suggestions_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "suggestions_file_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "file_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "files",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "suggestions_transaction_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "transaction_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "transactions",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
       "table": "trades",
       "name": "trades_household_id_fkey",
       "nameExplicit": true,
@@ -6736,6 +7092,16 @@
     },
     {
       "schema": "public",
+      "table": "suggestions",
+      "name": "suggestions_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
       "table": "trades",
       "name": "trades_pkey",
       "columns": [
@@ -6841,6 +7207,17 @@
         "household_id",
         "field",
         "pattern"
+      ],
+      "nullsNotDistinct": false,
+      "entityType": "uniques"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "suggestions_transaction_key",
+      "nameExplicit": true,
+      "columns": [
+        "transaction_id"
       ],
       "nullsNotDistinct": false,
       "entityType": "uniques"
@@ -6986,6 +7363,20 @@
       "table": "rules",
       "name": "rules_field_check",
       "value": "\"field\" in ('merchant', 'counterparty', 'text', 'hint')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "suggestions_kind_check",
+      "value": "\"kind\" in ('category', 'extraction')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "suggestions",
+      "name": "suggestions_target_check",
+      "value": "(\"kind\" = 'category') = (\"transaction_id\" is not null)",
       "entityType": "checks"
     },
     {

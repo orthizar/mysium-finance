@@ -2,6 +2,7 @@ import { CategoryPicker } from "@/components/category-picker";
 import { backendJson } from "@/lib/api";
 import { categories } from "@/lib/categories";
 import { day, money } from "@/lib/format";
+import { AskSuggestions, UseSuggestion } from "./suggestions";
 
 export const metadata = { title: "Review" };
 
@@ -16,10 +17,12 @@ interface Row {
 }
 
 export default async function Review() {
-  const [{ transactions, total, evaluation }, { categories: cats }] = await Promise.all([
+  const [{ transactions, total, evaluation }, { categories: cats }, model] = await Promise.all([
     backendJson<{ transactions: Row[]; total: number; evaluation: { precision: number | null; threshold: number; applied: number; holdout: number } | null }>("/v1/review"),
     categories(),
+    backendJson<{ enabled: boolean; pending: number; destination: string | null; items: { transactionId: string; category: string }[] }>("/v1/suggestions"),
   ]);
+  const suggested = new Map(model.items.map((s) => [s.transactionId, cats.find((c) => c.id === s.category)]));
   const groups = cats.filter((c) => !c.parent);
   const options = cats.filter((c) => c.parent);
   return (
@@ -35,6 +38,7 @@ export default async function Review() {
           {Math.round(evaluation.precision * 100)} % of the time ({evaluation.applied} of {evaluation.holdout} applied).
         </p>
       )}
+      {model.enabled && total > 0 && <AskSuggestions destination={model.destination ?? ""} pending={model.pending} />}
       <ul className="divide-y divide-border rounded-xl border border-border bg-card">
         {transactions.map((t) => (
           <li key={t.id} className="space-y-2 px-4 py-3">
@@ -45,6 +49,7 @@ export default async function Review() {
               </div>
               <span className={`shrink-0 tabular-nums ${Number(t.amount) > 0 ? "text-good-ink" : ""}`}>{money(t.amount)}</span>
             </div>
+            {suggested.get(t.id) && <UseSuggestion txnId={t.id} category={suggested.get(t.id)!.id} name={suggested.get(t.id)!.name} />}
             <CategoryPicker txnId={t.id} value={null} options={options} groups={groups} merchant={t.merchant} />
           </li>
         ))}
