@@ -1,7 +1,7 @@
 import { BlobNotFoundError, bigintsToStrings, jobs, orm, registry, schema, UNCATEGORISED, versionOf } from "@finance/core";
 import { Hono, type Context } from "hono";
 import { chosen } from "../choice";
-import { ingest } from "../ingest";
+import { ingest, zipBudget } from "../ingest";
 import { lockReparse } from "../keep-user-data";
 import { storageReport } from "../scrub";
 import { confirmation, type ScanSummary } from "../scan";
@@ -74,7 +74,8 @@ export function fileRoutes() {
     const hint = asHint(body.hint);
     const picked = typeof body.mapping === "string" && body.mapping ? body.mapping : undefined;
     const results = [];
-    for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), source: "web", hint, csvMapping: picked })));
+    const budget = zipBudget();
+    for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), source: "web", hint, csvMapping: picked }, budget)));
     return c.json({ results });
   });
 

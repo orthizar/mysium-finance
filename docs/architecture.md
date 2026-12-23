@@ -6,7 +6,8 @@
    the iOS Shortcut. Both use one ingest service
    ([RFC 0004](rfcs/0004-generic-document-ingest.md)): content is recognised by its bytes (PDF,
    JPEG, PNG, WebP, HEIC, camt.053 and other XML, CSV, ZIP), a file may be 50 MB, and a ZIP is
-   expanded one level (1,000 entries, 500 MB, 100:1 per entry). Each file is stored under
+   expanded one level. All archives of one request together may unpack to 1,000 entries and
+   500 MB, at most 100:1 per entry, and no entry past the size it declares. Each file is stored under
    `<ab>/<sha256>` (see [Storing originals](#storing-originals)) and deduplicated per household by
    hash, so uploading a whole export again is safe.
 2. **`parse` job**: the worker extracts words *with coordinates* and asks every parser's
@@ -374,6 +375,20 @@ CI runs them in the `postgres integration` job (Postgres service pinned by diges
   `OIDC_USERNAME_CLAIM`) is display-only and never a key. On the first sign-in after the
   upgrade, a user whose username matches an unclaimed pre-existing row claims it once, only
   when the token's issuer equals `OIDC_ISSUER`.
+- **Taking someone's access away.** The allow-list governs the web app only: the backend does not
+  read it, so **removing an entry does not stop that person's ingest tokens**, which keep uploading.
+  Do both:
+  1. Remove the entry and recreate `web` (`docker compose up -d web`). Their sessions end at the
+     next request.
+  2. Revoke their tokens. If they share a household, an admin removes them under Settings, Household,
+     which revokes the tokens. Someone alone in their own household cannot be removed, so the operator
+     revokes them in the database (by username, or by `oidc_subject` for a `sub:` entry):
+
+     ```sh
+     docker compose exec db psql -U finance -d finance -c \
+       "update ingest_tokens set revoked_at = now() where revoked_at is null
+          and user_id in (select id from users where username = 'anna')"
+     ```
 - Identity (RFC 0001, stage 1): the web app sends `x-finance-iss`, `x-finance-sub`,
   `x-finance-username` and `x-finance-name` (username and name percent-encoded). The backend
   resolves them to a `users` row by `(iss, sub)`; the username is display and claim only. A

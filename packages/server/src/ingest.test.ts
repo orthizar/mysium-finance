@@ -1,7 +1,7 @@
 import type { BlobStore } from "@finance/core";
 import { expect, test } from "bun:test";
 import { zipSync } from "fflate";
-import { ingest, isCamt053, MAX_ZIP_ENTRIES, sniff, type Ingested } from "./ingest";
+import { ingest, isCamt053, MAX_ZIP_ENTRIES, MAX_ZIP_LISTED, sniff, zipBudget, type Ingested, type ZipBudget } from "./ingest";
 
 const xml = `<?xml version="1.0"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"></Document>`;
 
@@ -46,7 +46,7 @@ test("content is sniffed from the bytes, not from the name", () => {
 });
 
 // Refusals happen before the database and the store are touched.
-const refused = (name: string, bytes: Uint8Array): Promise<Ingested[]> => ingest(undefined as never, { householdId: "h", userId: "u" }, { name, bytes, source: "web" }, {} as BlobStore);
+const refused = (name: string, bytes: Uint8Array): Promise<Ingested[]> => ingest(undefined as never, { householdId: "h", userId: "u" }, { name, bytes, source: "web" }, undefined, {} as BlobStore);
 const reasons = (r: Ingested[]) => r.map((x) => [x.name, x.skipped]);
 
 test("empty, unsupported and office files are refused", async () => {
@@ -89,4 +89,26 @@ test("vCards, calendars and text files in a ZIP are not CSV exports", async () =
     ["a.vcf", "unsupported-type"],
     ["b.ics", "unsupported-type"],
   ]);
+});
+
+// No database is touched: an archive over the budget is refused before anything is stored.
+const within = (bytes: Uint8Array, budget: ZipBudget) => ingest(undefined as never, { householdId: "h", userId: "u" }, { name: "x.zip", bytes, source: "web" }, budget, {} as BlobStore);
+
+test("a ZIP that expands past the budget of the request is refused and spends nothing", async () => {
+  const two = zipSync({ "a.pdf": new Uint8Array(3 * 1024 * 1024), "b.pdf": new Uint8Array(3 * 1024 * 1024) });
+  const budget = { bytes: 5 * 1024 * 1024, entries: 10 };
+  expect(reasons(await within(two, budget))).toEqual([["x.zip", "zip-limit"]]);
+  expect(budget).toEqual({ bytes: 5 * 1024 * 1024, entries: 10 });
+});
+
+test("the archives of one request share one budget", async () => {
+  const one = zipSync({ "a.txt": text("x") });
+  const budget = { bytes: 100, entries: 1 };
+  expect(reasons(await within(one, budget))).toEqual([["a.txt", "unsupported-type"]]);
+  expect(reasons(await within(one, budget))).toEqual([["x.zip", "zip-limit"]]);
+});
+
+test("an archive that lists too many names, ignored ones included, is refused", async () => {
+  const hidden = zipSync(Object.fromEntries(Array.from({ length: MAX_ZIP_LISTED + 1 }, (_, i) => [`.${i}`, new Uint8Array()])));
+  expect(reasons(await within(hidden, zipBudget()))).toEqual([["x.zip", "zip-limit"]]);
 });

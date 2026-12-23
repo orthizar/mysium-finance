@@ -1,7 +1,7 @@
 import { db, orm, schema, withCtx, type Sql } from "@finance/core";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ingest, prestore, type Ingested, type IngestInput } from "../ingest";
+import { ingest, prestore, zipBudget, type Ingested, type IngestInput, type ZipBudget } from "../ingest";
 import { asHint } from "../route";
 import type { Env } from "../identity";
 import { dbOf, type Ctx } from "../scope";
@@ -42,7 +42,7 @@ export interface TokenDeps {
   /** The token's id, user and household, for a live (not revoked) token with this hash whose user still belongs to its household. */
   find(hash: string): Promise<Found | undefined>;
   touch(tok: Found): Promise<void>;
-  ingest(who: Ctx, input: IngestInput): Promise<Ingested[]>;
+  ingest(who: Ctx, input: IngestInput, budget: ZipBudget): Promise<Ingested[]>;
 }
 
 const { and, desc, eq, isNull, sql: q } = orm;
@@ -63,9 +63,9 @@ export function sqlDeps(pool: Sql): TokenDeps {
     async touch(tok) {
       await withCtx(pool, { householdId: tok.householdId, userId: tok.userId }, (tx) => db(tx).update(ingestTokens).set({ lastUsedAt: q`now()` }).where(eq(ingestTokens.id, tok.tokenId)));
     },
-    async ingest(who, input) {
-      await prestore(input.name, input.bytes); // the store first, holding no connection
-      return withCtx(pool, who, (tx) => ingest(tx, who, input));
+    async ingest(who, input, budget) {
+      await prestore(input.name, input.bytes, { ...budget }); // the store first, holding no connection
+      return withCtx(pool, who, (tx) => ingest(tx, who, input, budget));
     },
   };
 }
@@ -101,9 +101,10 @@ export function ingestRoute(deps: TokenDeps, limiter = new RateLimiter(60, 10 * 
     if (files.reduce((a, f) => a + f.size, 0) > MAX_INGEST) return tooLarge(c);
     const hint = asHint(body.hint);
     const results: Ingested[] = [];
+    const budget = zipBudget();
     for (const f of files) {
       const input: IngestInput = { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), source: "share", hint };
-      results.push(...(await deps.ingest({ householdId: tok.householdId, userId: tok.userId }, input)));
+      results.push(...(await deps.ingest({ householdId: tok.householdId, userId: tok.userId }, input, budget)));
     }
     await deps.touch(tok);
     return c.json(summarise(results));

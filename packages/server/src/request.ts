@@ -4,7 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { Env } from "./identity";
 import { MAX_CSV_BYTES } from "./csv-job";
 export { MAX_CSV_BYTES };
-import { prestore } from "./ingest";
+import { prestore, zipBudget } from "./ingest";
 
 class Rollback extends Error {}
 
@@ -41,7 +41,10 @@ export async function inRequest(pool: Sql, c: Context<Env>, next: Next, max = li
   refused = await limited(c as never, async () => {
     if (c.req.raw.body) await c.req.arrayBuffer(); // the whole body, from the network, before any transaction
     if (isSampleTest(c)) return next();
-    if (isUpload(c)) for (const f of await uploadsOf(c)) await prestore(f.name, new Uint8Array(await f.arrayBuffer()));
+    if (isUpload(c)) {
+      const budget = zipBudget(); // as the handler's: what it will refuse to unpack is not unpacked here either
+      for (const f of await uploadsOf(c)) await prestore(f.name, new Uint8Array(await f.arrayBuffer()), budget);
+    }
     try {
       await withCtx(pool, { householdId: c.get("householdId"), userId: c.get("userId") }, async (tx) => {
         c.set("tx", tx);

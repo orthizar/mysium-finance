@@ -4,18 +4,21 @@
  * type; every file that is stored gets a parse job, so nothing disappears unnoticed.
  */
 import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, orm, schema, sniffImage, type BlobStore, type Scoped } from "@finance/core";
-import { unzipSync, type UnzipFileInfo } from "fflate";
 import { prestoreBlob, putBlob } from "./blob-gc";
 import { loadMappings, MAX_CSV_BYTES } from "./csv-job";
 import type { DocTypeHint } from "./route";
 import { visible, type Ctx } from "./scope";
 const { and, eq, inArray } = orm;
 import { blobs } from "./store";
+import { LongerThanDeclared, unzip, type Entry as ZipEntry } from "./unzip";
 
 export const MAX_FILE = 50 * 1024 * 1024;
+/** What one request may unpack to, all its archives together. */
 export const MAX_ZIP_ENTRIES = 1000;
 export const MAX_ZIP_TOTAL = 500 * 1024 * 1024;
 export const MAX_ZIP_RATIO = 100;
+/** Names an archive may list, the ignored ones included: each entry that is read walks the list again. */
+export const MAX_ZIP_LISTED = 10 * MAX_ZIP_ENTRIES;
 
 export type Source = "web" | "share" | "zip";
 export interface IngestInput {
@@ -27,6 +30,9 @@ export interface IngestInput {
   csvMapping?: string;
 }
 export type SkipReason = "unsupported-type" | "too-large" | "zip-limit" | "empty";
+/** What a request may still unpack. One per request, spent by every archive in it. */
+export const zipBudget = () => ({ bytes: MAX_ZIP_TOTAL, entries: MAX_ZIP_ENTRIES });
+export type ZipBudget = ReturnType<typeof zipBudget>;
 export interface Ingested {
   name: string;
   id?: string;
@@ -89,7 +95,7 @@ export function sniff(bytes: Uint8Array, delimiters: string[] = []): Sniffed | u
 const LIMITS = { pdf: MAX_FILE, image: MAX_FILE, xml: MAX_XML_BYTES, csv: MAX_CSV_BYTES };
 
 /** Store an upload (a ZIP is expanded one level) and queue a parse for each new file. */
-export async function ingest(sql: Scoped, who: Ctx, input: IngestInput, store: BlobStore = blobs()): Promise<Ingested[]> {
+export async function ingest(sql: Scoped, who: Ctx, input: IngestInput, budget: ZipBudget = zipBudget(), store: BlobStore = blobs()): Promise<Ingested[]> {
   const { name, bytes } = input;
   if (!bytes.length) return [{ name, skipped: "empty" }];
   let found = sniff(bytes);
@@ -102,7 +108,7 @@ export async function ingest(sql: Scoped, who: Ctx, input: IngestInput, store: B
   if (!found || (input.source === "zip" && found.type === "csv" && !/\.csv$/i.test(name))) return [{ name, skipped: "unsupported-type" }];
   if (found.type === "zip") {
     // Only the upload itself is expanded; an archive inside an archive is skipped.
-    return input.source === "zip" ? [{ name, skipped: "unsupported-type" }] : unzip(sql, who, input, store);
+    return input.source === "zip" ? [{ name, skipped: "unsupported-type" }] : expand(sql, who, input, budget, store);
   }
   if (bytes.length > LIMITS[found.type]) return [{ name, skipped: "too-large" }];
 
@@ -134,13 +140,21 @@ export async function ingest(sql: Scoped, who: Ctx, input: IngestInput, store: B
 
 type Entry = { name: string; bytes: Uint8Array } | { name: string; skipped: SkipReason };
 
-/** The documents of an archive, one at a time. Archive limits are checked on the central directory, before anything is inflated. */
-function* entries(archive: string, zip: Uint8Array): Generator<Entry> {
-  const all: UnzipFileInfo[] = [];
+class TooManyListed extends Error {}
+
+/**
+ * The documents of an archive, one at a time. Archive limits are checked on the central directory,
+ * before anything is inflated, and unzip.ts stops an entry that is longer than it declares.
+ */
+function* entries(archive: string, zip: Uint8Array, budget: ZipBudget): Generator<Entry> {
+  const all: ZipEntry[] = [];
   try {
-    unzipSync(zip, { filter: (f) => (all.push(f), false) });
-  } catch {
-    return yield { name: archive, skipped: "unsupported-type" };
+    unzip(zip, (f) => {
+      if (all.push(f) > MAX_ZIP_LISTED) throw new TooManyListed();
+      return false;
+    });
+  } catch (e) {
+    return yield { name: archive, skipped: e instanceof TooManyListed ? "zip-limit" : "unsupported-type" };
   }
   // Office documents are ZIPs too: their parts are not documents of their own.
   if (all.some((f) => f.name === "[Content_Types].xml")) return yield { name: archive, skipped: "unsupported-type" };
@@ -148,8 +162,12 @@ function* entries(archive: string, zip: Uint8Array): Generator<Entry> {
     .map((info, index) => ({ info, index, name: info.name.replace(/^.*\//, "") }))
     .filter((e) => e.name && !e.name.startsWith(".") && !e.info.name.split("/").includes("__MACOSX"));
   if (!wanted.length) return yield { name: archive, skipped: "empty" };
-  const expanded = wanted.reduce((a, e) => a + Math.max(e.info.originalSize, e.info.size), 0);
-  if (wanted.length > MAX_ZIP_ENTRIES || expanded > MAX_ZIP_TOTAL) return yield { name: archive, skipped: "zip-limit" };
+  // Both sizes: reading takes in at most `size` and gives out at most `originalSize`.
+  const cost = wanted.reduce((a, e) => a + Math.max(e.info.originalSize, e.info.size), 0);
+  // Spend only what fits, so one refused archive does not use up the budget of the next.
+  if (wanted.length > budget.entries || cost > budget.bytes) return yield { name: archive, skipped: "zip-limit" };
+  budget.entries -= wanted.length;
+  budget.bytes -= cost;
 
   for (const { info, index, name } of wanted) {
     if (info.originalSize > MAX_ZIP_RATIO * Math.max(info.size, 1)) {
@@ -164,8 +182,12 @@ function* entries(archive: string, zip: Uint8Array): Generator<Entry> {
     try {
       // One entry at a time: only it is held in memory, bounded by what the directory declares.
       let i = 0;
-      bytes = unzipSync(zip, { filter: () => i++ === index })[info.name];
-    } catch {
+      bytes = unzip(zip, () => i++ === index)[info.name];
+    } catch (e) {
+      if (e instanceof LongerThanDeclared) {
+        yield { name, skipped: "zip-limit" };
+        continue;
+      }
       bytes = undefined; // encrypted or damaged
     }
     yield bytes ? { name, bytes } : { name, skipped: "unsupported-type" };
@@ -173,11 +195,11 @@ function* entries(archive: string, zip: Uint8Array): Generator<Entry> {
 }
 
 /** Store every document of an archive. */
-async function unzip(sql: Scoped, who: Ctx, input: IngestInput, store: BlobStore): Promise<Ingested[]> {
+async function expand(sql: Scoped, who: Ctx, input: IngestInput, budget: ZipBudget, store: BlobStore): Promise<Ingested[]> {
   const out: Ingested[] = [];
-  for (const e of entries(input.name, input.bytes)) {
+  for (const e of entries(input.name, input.bytes, budget)) {
     if ("skipped" in e) out.push(e);
-    else out.push(...(await ingest(sql, who, { name: e.name, bytes: e.bytes, source: "zip", hint: input.hint, csvMapping: input.csvMapping }, store)));
+    else out.push(...(await ingest(sql, who, { name: e.name, bytes: e.bytes, source: "zip", hint: input.hint, csvMapping: input.csvMapping }, budget, store)));
   }
   return out;
 }
@@ -185,16 +207,17 @@ async function unzip(sql: Scoped, who: Ctx, input: IngestInput, store: BlobStore
 /**
  * Before the upload's transaction: put into the store what `ingest` is going to store (a CSV that only
  * a mapping's own delimiter identifies is left to `putBlob`, since mappings are read in the transaction).
+ * It unpacks, so it takes a budget equal to the one `ingest` will get, and spends it the same way.
  * Best effort: a failure is logged, and `putBlob` in the transaction still has to succeed.
  */
-export async function prestore(name: string, bytes: Uint8Array, inZip = false): Promise<void> {
+export async function prestore(name: string, bytes: Uint8Array, budget: ZipBudget = zipBudget(), inZip = false): Promise<void> {
   try {
     const found = bytes.length ? sniff(bytes) : undefined;
     if (!found || (inZip && found.type === "csv" && !/\.csv$/i.test(name))) return;
     if (found.type !== "zip") {
       if (bytes.length <= LIMITS[found.type]) await prestoreBlob(bytes);
     } else if (!inZip) {
-      for (const e of entries(name, bytes)) if ("bytes" in e) await prestore(e.name, e.bytes, true);
+      for (const e of entries(name, bytes, budget)) if ("bytes" in e) await prestore(e.name, e.bytes, budget, true);
     }
   } catch (e) {
     console.warn(`[upload] could not write to the store ahead of the transaction: ${e instanceof Error ? e.message : e}`);

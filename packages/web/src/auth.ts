@@ -51,6 +51,8 @@ export const {
         token.sub = str(profile.sub);
         token.iss = str(profile.iss) || process.env.OIDC_ISSUER || "";
       }
+      // Checked on every read, not only at sign-in: a session ends when its person leaves the list.
+      if (!isAllowed(process.env.FINANCE_ALLOWED_USERS, str(token.username), str(token.sub))) return null;
       return token;
     },
     session({ session, token }) {
