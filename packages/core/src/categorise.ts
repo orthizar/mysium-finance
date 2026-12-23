@@ -62,7 +62,9 @@ export function ruleLabel(t: TxnIn, rules: Rule[], ownNames: string[], ownAccoun
     if (!re.test(t.counterparty) && !re.test(m)) continue;
     // A seed names what money is spent on: salary-sized pay from a salary source (a school, a hospital) is not
     // that. Smaller credits stay refunds, and cash paid in is not pay.
-    if (pay && t.amount >= SALARY_MIN && cat !== "other.cash" && CATEGORIES.some((c) => c.id === cat && c.kind === "expense")) return pay;
+    // Insurers, tax offices and shops also pay back large sums regularly: there the booking itself must say it is pay.
+    if (pay && t.amount >= SALARY_MIN && cat !== "other.cash" && CATEGORIES.some((c) => c.id === cat && c.kind === "expense") &&
+        (!REFUNDER.test(cat) || PAY_TEXT.test(all.normalize("NFC")))) return pay;
     return { category: cat, source: "seed", confidence: 0.95 };
   }
   if (t.hint) for (const [re, cat] of HINTS) if (re.test(t.hint)) return { category: cat, source: "seed", confidence: 0.9 };
@@ -72,6 +74,9 @@ export function ruleLabel(t: TxnIn, rules: Rule[], ownNames: string[], ownAccoun
 }
 
 const SALARY_MIN = 50000;
+const REFUNDER = /^(health\.insurance|finance\.taxes|shopping\.)/;
+// The word may end a compound (Monatslohn) but not start another one (Lohnsteuer).
+const PAY_TEXT = /(?:LOHN|SALÄR|SALAER|GEHALT|SALAIRE|STIPENDIO)(?:ZAHLUNG)?(?!\p{L})/iu;
 
 /**
  * Salary: money in from one counterparty, in at least 4 different months, each over CHF 500.

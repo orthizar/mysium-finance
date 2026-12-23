@@ -55,6 +55,20 @@ test("salary detection leaves refunds, payments, cash, savings and user rules al
   expect(label("Spital Muster AG", 400000, [{ field: "merchant", pattern: "SPITAL", category_id: "income.other" }])).toBe("income.other");
 });
 
+test("recurring insurer, tax office and shop refunds stay refunds unless the booking says it is pay", () => {
+  const cases = [["Helsana Versicherungen", "health.insurance"], ["Steueramt Musterdorf", "finance.taxes"], ["Galaxus", "shopping.general"]] as const;
+  for (const [counterparty, category] of cases) {
+    const rows = ["01", "02", "03", "04"].map((m) => ({ amount: 90000, counterparty, month: `2025-${m}` }));
+    const pay = salarySources(rows);
+    const label = (text: string, details: string[] = []) => ruleLabel(t({ counterparty, amount: 90000, text, details }), [], [], [], pay)?.category;
+    expect(label("GUTSCHRIFT")).toBe(category);
+    expect(label("GUTSCHRIFT", ["Lohnsteuer Rückerstattung"])).toBe(category);
+    for (const marker of ["Monatslohn", "Salär", "SALAER", "Gehalt", "Salaire", "Stipendio", "Lohnzahlung"]) {
+      expect(label("GUTSCHRIFT", [`${marker} Januar`])).toBe("income.salary");
+    }
+  }
+});
+
 test("classifier generalises from merchant tokens", () => {
   const c = new Classifier();
   for (let i = 0; i < 5; i++) {

@@ -117,7 +117,7 @@ bookings or spending totals; it only says what part of that money was a cost.
 | The user's rules | merchant/text substring → category | 1 |
 | Built-in rules | well-known Swiss merchants | 0.95 |
 | Card merchant category | the category text printed on card bills | 0.9 |
-| Direction heuristics | salary = money from one source in ≥ 4 months, each over CHF 500; such pay also wins over a built-in expense rule (a school or hospital employer), except cash paid in | 0.9 |
+| Direction heuristics | salary = money from one source in ≥ 4 months, each over CHF 500; such pay also wins over a built-in expense rule (a school or hospital employer), except cash paid in; for insurer, tax office and shop rules only when the booking text says it is pay | 0.9 |
 | Classifier | multinomial naive Bayes on merchant and text tokens | measured |
 
 The classifier is evaluated on every run. It trains on 4/5 of the rule labels and measures
