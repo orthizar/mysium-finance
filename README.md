@@ -59,7 +59,8 @@ Keycloak, Authelia, Zitadel, …).
 3. `docker compose up -d`, then point your proxy at the `web` service on port 8080. Route
    `POST /api/ingest` to `backend:8080` only if you want share-sheet uploads.
 
-Upgrading an existing install: [docs/upgrading.md](docs/upgrading.md).
+Upgrading an existing install: [docs/upgrading.md](docs/upgrading.md). **Upgrading from 0.4.0 or earlier
+is not automatic:** it needs new database roles and a one-off `migrate` run. Back up first.
 
 Images: `ghcr.io/orthizar/mysium-finance-web` and `ghcr.io/orthizar/mysium-finance-server`.
 
