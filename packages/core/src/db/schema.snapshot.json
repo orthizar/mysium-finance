@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "20ad3257-5296-4f3d-92f0-729a1ab47167",
+  "id": "2f4aa996-1df0-4975-be68-1ebd891b1250",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -2509,6 +2509,19 @@
       "notNull": false,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "fee_depots",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'{}'",
       "generated": null,
       "identity": null,
       "entityType": "columns"

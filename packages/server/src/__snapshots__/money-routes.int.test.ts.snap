@@ -21,7 +21,10 @@ exports[`static and read routes 1`] = `
   },
   "/fees": {
     "json": {
+      "depots": [],
       "fees": [],
+      "items": [],
+      "sharedDepots": [],
     },
     "status": 200,
   },

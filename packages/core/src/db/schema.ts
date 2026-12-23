@@ -99,6 +99,8 @@ export const files = pgTable(
     detection: jsonb(), // [{ parser, confidence, reason }]
     state: text().notNull().default("queued"),
     csvMapping: text("csv_mapping"), // the mapping the uploader picked for a CSV; null means automatic
+    // 015: depots a member assigned to this file's fees, {fee dedupe_key: depot number}.
+    feeDepots: jsonb("fee_depots").notNull().default(sql`'{}'`),
   },
   (t) => [
     foreignKey({ name: "files_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),

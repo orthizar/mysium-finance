@@ -83,6 +83,10 @@ export default async function Spending({ searchParams }: { searchParams: Promise
       </section>
 
       <Goals goals={goals} monthlySaving={monthlySaving} />
+
+      <Link href="/fees" className="flex min-h-11 items-center justify-between rounded-xl border border-border bg-card px-4">
+        Investment fees <span aria-hidden>›</span>
+      </Link>
     </div>
   );
 }

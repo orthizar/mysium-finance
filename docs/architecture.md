@@ -180,6 +180,22 @@ bookings or spending totals; it only says what part of that money was a cost.
 
 `GET /v1/fees` returns totals per year and kind (summed as bigint in `totalFees`). Each `amount` is integer Rappen as a string
 (a bigint sum), like the totals of `/v1/summary/monthly`; convert with `Number()` or `BigInt()`.
+It also returns every fee (`items`) and the depot numbers seen (`depots`); the web page `/fees`
+shows them.
+
+A member can choose the depot of a fee whose document prints none (`PUT /v1/fees/:id/account`).
+The choice is stored on the file (`files.fee_depots`, keyed by the fee dedupe key), so it survives
+a re-parse, including one that writes no fees for a while; it goes when the file is deleted. The
+dedupe key does not change, so this adds no row. Depot numbers that differ only in punctuation are
+one depot.
+
+A fee without a printed depot may also exist with one (same trade, kind and sequence number). It
+can be the same fee or another depot's, so it is counted and flagged as a possible duplicate. It is
+left out of the totals only when a member assigned it to that depot. For a shared fee the picker
+offers only depot numbers the household can already see.
+
+The order of parsing does not matter: a numbered and an unnumbered row of one fee are both kept, and
+the unnumbered one counts, with the hint, until a member assigns it to the numbered one's depot.
 
 ## Categorising
 

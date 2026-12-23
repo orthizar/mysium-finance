@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { Hono } from "hono";
 import type { Env } from "./identity";
 import { fileRoutes } from "./routes/files";
-import { addFile, hid, integration, ownerMiddleware, routes, parseFile } from "./int-support";
+import { addFile, asOwner, hid, integration, ownerMiddleware, routes, parseFile } from "./int-support";
 
 
 // Synthetic data only.
@@ -94,6 +94,112 @@ integration("fee ledger and spending views", (db) => {
     await parseFile(sql, await addFile(sql, "fees-own-b", "dep.pdf", "dep", "application/pdf", "fees-own"), extract, parseWith(doc));
     expect((await call("fees-own-a", "GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "150", n: 1 }]);
     expect((await call("fees-own-b", "GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "150", n: 1 }]);
+  });
+});
+
+integration("fee depot assignment", (db) => {
+  const rows = async (call: Awaited<ReturnType<typeof routes>>, owner: string) => (await call(owner, "GET", "/fees")).json;
+
+  test("an assigned depot survives a re-parse, adds no row, and another household can neither see nor set it", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const doc = evidence([buy("2025-03-14", 150)], { account: undefined });
+    const file = await addFile(sql, "as-a", "dep.pdf", "dep", "application/pdf", "as-a");
+    await parseFile(sql, file, extract, parseWith(doc));
+    const id = (await rows(call, "as-a")).items[0].id;
+    expect((await call("as-b", "PUT", `/fees/${id}/account`, { account: "123.456" })).status).toBe(404);
+    expect((await call("as-a", "PUT", `/fees/${id}/account`, { account: "not a depot" })).status).toBe(400);
+    expect((await call("as-a", "PUT", `/fees/${id}/account`, {})).status).toBe(400);
+    expect((await call("as-a", "PUT", `/fees/${id}/account`, { account: "123.456" })).status).toBe(200);
+    await parseFile(sql, file, extract, parseWith(doc));
+    const after = await rows(call, "as-a");
+    expect(after.items).toHaveLength(1);
+    expect(after.items[0]).toMatchObject({ account: null, assigned: "123.456", countedUnder: null });
+    expect(after.depots).toEqual(["123.456"]);
+    expect((await rows(call, "as-b")).items).toEqual([]);
+    expect((await call("as-a", "PUT", `/fees/${after.items[0].id}/account`, { account: null })).status).toBe(200);
+    expect((await rows(call, "as-a")).items[0].assigned).toBeNull();
+  });
+
+  type Item = { id: string; account: string | null; assigned: string | null; countedUnder: string | null; possibleDuplicate: string | null };
+  const flat = (owner: string, sql: Sql) => async (name: string, account: string | undefined) =>
+    parseFile(sql, await addFile(sql, owner, `${owner}-${name}`, "dep", "application/pdf", `${owner}-${name}`), extract, parseWith(evidence([custody("2025-03-31", 500)], { account })));
+
+  test("an unnumbered same-day custody fee after a numbered one counts and is flagged", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    await flat("as-c", sql)("a", "111");
+    await flat("as-c", sql)("b", undefined);
+    const got = await rows(call, "as-c");
+    expect(got.fees).toEqual([{ year: 2025, kind: "custody", amount: "1000", n: 2 }]);
+    expect(got.items.find((f: Item) => f.account === null)).toMatchObject({ countedUnder: null, possibleDuplicate: "111" });
+  });
+
+  test("in the other order both count and the unnumbered one is flagged", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    await flat("as-d", sql)("a", undefined);
+    await flat("as-d", sql)("b", "111");
+    const got = await rows(call, "as-d");
+    expect(got.fees).toEqual([{ year: 2025, kind: "custody", amount: "1000", n: 2 }]);
+    expect(got.items.find((f: Item) => f.account === null)).toMatchObject({ countedUnder: null, possibleDuplicate: "111" });
+  });
+
+  test("only a member's assignment to the twin's depot leaves a fee out; another depot keeps both", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    await flat("as-e", sql)("a", "111");
+    await flat("as-e", sql)("b", undefined);
+    const items: Item[] = (await rows(call, "as-e")).items;
+    const open = items.find((f) => f.account === null)!;
+    expect((await call("as-e", "PUT", `/fees/${items.find((f) => f.account)!.id}/account`, { account: "222" })).status).toBe(409);
+    await call("as-e", "PUT", `/fees/${open.id}/account`, { account: "111" });
+    expect((await rows(call, "as-e")).fees).toEqual([{ year: 2025, kind: "custody", amount: "500", n: 1 }]);
+    await call("as-e", "PUT", `/fees/${open.id}/account`, { account: "222" });
+    expect((await rows(call, "as-e")).fees).toEqual([{ year: 2025, kind: "custody", amount: "1000", n: 2 }]);
+    // Depot 222's own document arrives: the assigned row stays but is left out, so the fee counts once.
+    await flat("as-e", sql)("c", "222");
+    const got = await rows(call, "as-e");
+    expect(got.fees).toEqual([{ year: 2025, kind: "custody", amount: "1000", n: 2 }]);
+    expect(got.items.filter((f: Item) => f.countedUnder === null).map((f: Item) => f.account).sort()).toEqual(["111", "222"]);
+  });
+
+  test("an assignment survives a re-parse that fails reconciliation or yields no fees", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const doc = evidence([buy("2025-03-14", 150)], { account: undefined });
+    const file = await addFile(sql, "as-f", "dep.pdf", "dep", "application/pdf", "as-f");
+    await parseFile(sql, file, extract, parseWith(doc));
+    await call("as-f", "PUT", `/fees/${(await rows(call, "as-f")).items[0].id}/account`, { account: "123" });
+    for (const broken of [evidence([buy("2025-03-14", 150)], { account: undefined, reconciled: false }), evidence([], { account: undefined })]) {
+      await parseFile(sql, file, extract, parseWith(broken));
+      expect((await rows(call, "as-f")).items).toEqual([]);
+      await parseFile(sql, file, extract, parseWith(doc));
+      expect((await rows(call, "as-f")).items[0].assigned).toBe("123");
+    }
+  });
+
+  test("one depot written with and without dots is listed and stored once", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    await flat("as-g", sql)("a", "123.456");
+    await parseFile(sql, await addFile(sql, "as-g", "u.pdf", "dep", "application/pdf", "as-g-u"), extract, parseWith(evidence([buy("2025-03-14", 150)], { account: undefined })));
+    const open = (await rows(call, "as-g")).items.find((f: Item) => f.account === null);
+    expect((await call("as-g", "PUT", `/fees/${open.id}/account`, { account: "123456" })).status).toBe(200);
+    expect((await rows(call, "as-g")).depots).toEqual(["123.456"]);
+    expect((await sql`select v.value from files f, jsonb_each_text(f.fee_depots) v where f.household_id = ${hid(sql, "as-g")}`).map((r) => r.value)).toEqual(["123.456"]);
+  });
+
+  test("a fee private to one person is neither listed for nor assignable by another", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const file = await addFile(sql, "as-p", "dep.pdf", "dep", "application/pdf", "as-p");
+    await parseFile(sql, file, extract, parseWith(evidence([buy("2025-03-14", 150)], { account: undefined })));
+    const id = (await rows(call, "as-p")).items[0].id;
+    const other = await asOwner(sql, "as-p-other");
+    await sql`update fees set private_to = ${other.userId} where id = ${id}`;
+    expect(await rows(call, "as-p")).toEqual({ fees: [], items: [], depots: [], sharedDepots: [] });
+    expect((await call("as-p", "PUT", `/fees/${id}/account`, { account: "1" })).status).toBe(404);
   });
 });
 
