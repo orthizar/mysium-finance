@@ -5,11 +5,13 @@ import { backend, backendJson } from "@/lib/api";
 import { day, money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
 import { PrivateBadge } from "@/components/private-badge";
+import { Actions, type DocActions } from "./actions";
+import { DeleteDocument } from "./delete";
 import { Review, type ReviewTxn } from "./review";
 import { Reading, Replace, Scan, type ScanInfo } from "./scan";
 
 interface Detail {
-  file: { id: string; name: string; kind: string; mime: string; private?: boolean };
+  file: { id: string; name: string; kind: string; mime: string; state: string; private?: boolean };
   parse: {
     status: "ok" | "review" | "failed";
     parser_version: string;
@@ -32,6 +34,7 @@ interface Detail {
   } | null;
   transactions: ReviewTxn[];
   parserVersion: string;
+  actions?: DocActions;
 }
 
 export const metadata = { title: "Document" };
@@ -51,11 +54,11 @@ export default async function Document({ params }: { params: Promise<{ id: strin
       : d.transactions;
   return (
     <div className="space-y-4">
-      <Link href="/documents" className="text-sm text-brand-ink">← Documents</Link>
+      <Link href="/documents" className="inline-flex min-h-11 items-center text-sm text-brand-ink">← Documents</Link>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">{KIND[d.file.kind] ?? d.file.kind}</h1>
         {isPrivate(d.file) && <PrivateBadge />}
-        {p && <StatusChip f={{ status: p.status, job }} />}
+        {(p || d.file.state === "archived") && <StatusChip f={{ status: p?.status ?? null, job, state: d.file.state }} />}
       </div>
       <p className="break-all text-xs text-muted-foreground">
         {d.file.name}
@@ -84,18 +87,20 @@ export default async function Document({ params }: { params: Promise<{ id: strin
       {p && p.checks.length > 0 && (
         <ul className="grid gap-1 text-sm">
           {p.checks.map((c, i) => (
-            <li key={`${i}-${c.name}`} className={c.ok ? "text-good" : "text-critical"}>
+            <li key={`${i}-${c.name}`} className={c.ok ? "text-good-ink" : "text-critical-ink"}>
               {c.ok ? "✓" : "✗"} {c.name}
               {!c.ok && ` — expected ${money(c.expected)}, parsed ${money(c.actual)}`}
             </li>
           ))}
         </ul>
       )}
+      {d.actions && <Actions fileId={d.file.id} actions={d.actions} />}
       {!!p?.summary.replaces?.length && !reading && <Replace fileId={d.file.id} scans={p.summary.replaces} />}
       {p && scan && !reading && (
         <Scan fileId={d.file.id} scan={scan} account={p.summary.account ?? ""} period={[p.summary.periodStart, p.summary.periodEnd]} opening={p.summary.opening ?? 0} closing={p.summary.closing ?? 0} />
       )}
       <Review fileId={d.file.id} pages={p?.pages ?? []} txns={lines} mime={d.file.mime} full={!!scan} />
+      <DeleteDocument id={d.file.id} name={d.file.name} />
     </div>
   );
 }

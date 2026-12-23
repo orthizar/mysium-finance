@@ -186,7 +186,7 @@ export async function replaceScans(tx: Tx, householdId: string, covered: string[
     for (const scan of covered) {
       await tx.delete(transactions).where(and(eq(transactions.fileId, scan), eq(transactions.householdId, householdId)));
       await tx.delete(statements).where(and(eq(statements.fileId, scan), eq(statements.householdId, householdId), eq(statements.viaOcr, true)));
-      await tx.update(files).set({ ocrConfirmed: null }).where(and(eq(files.id, scan), eq(files.householdId, householdId)));
+      await tx.update(files).set({ ocrConfirmed: null, state: "review" }).where(and(eq(files.id, scan), eq(files.householdId, householdId)));
       await tx
         .update(parses)
         .set({ status: "review", error: SCAN_REPLACED, summary: sql`(${parses.summary} - 'scan') || ${JSON.stringify({ replacedBy: original, count: 0 })}::text::jsonb` })

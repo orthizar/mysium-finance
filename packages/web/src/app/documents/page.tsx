@@ -11,7 +11,7 @@ export const metadata = { title: "Documents" };
 export default async function Documents({ searchParams }: { searchParams: Promise<{ show?: string }> }) {
   const { show } = await searchParams;
   const { files } = await backendJson<{ files: FileRow[] }>("/v1/files");
-  const review = files.filter((f) => f.status !== "ok");
+  const review = files.filter((f) => f.status !== "ok" && f.state !== "archived");
   const list = show === "review" ? review : files;
   return (
     <div className="space-y-4">
@@ -22,10 +22,10 @@ export default async function Documents({ searchParams }: { searchParams: Promis
         </Link>
       </div>
       <div className="flex gap-2 text-sm">
-        <Link href="/documents" aria-current={show !== "review" ? "page" : undefined} className="rounded-full border border-border px-3 py-1.5 aria-[current=page]:bg-muted">
+        <Link href="/documents" aria-current={show !== "review" ? "page" : undefined} className="inline-flex min-h-11 items-center rounded-full border border-border px-4 aria-[current=page]:bg-muted">
           All {files.length}
         </Link>
-        <Link href="/documents?show=review" aria-current={show === "review" ? "page" : undefined} className="rounded-full border border-border px-3 py-1.5 aria-[current=page]:bg-muted">
+        <Link href="/documents?show=review" aria-current={show === "review" ? "page" : undefined} className="inline-flex min-h-11 items-center rounded-full border border-border px-4 aria-[current=page]:bg-muted">
           Needs review {review.length}
         </Link>
       </div>
@@ -42,8 +42,9 @@ export default async function Documents({ searchParams }: { searchParams: Promis
                 <p className="truncate text-xs text-muted-foreground">
                   {f.summary?.ocr ? "Scan · " : ""}
                   {f.summary?.count != null ? `${f.summary.count} bookings · ` : ""}
-                  {f.error ?? f.name}
+                  {f.name}
                 </p>
+                {f.error && <p className="truncate text-xs text-muted-foreground">{f.error}</p>}
               </div>
               {isPrivate(f) && <PrivateBadge />}
               <StatusChip f={f} />

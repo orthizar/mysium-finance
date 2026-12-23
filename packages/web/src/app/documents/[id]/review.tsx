@@ -102,7 +102,7 @@ export function Review({ fileId, pages, txns, mime, full }: { fileId: string; pa
             </a>
           </p>
         )}
-        {failed && <p className="text-sm text-critical">The PDF could not be displayed.</p>}
+        {failed && <p className="text-sm text-critical-ink">The PDF could not be displayed.</p>}
         {pdf && pages.map((pg, i) => (
           <div key={i} className="relative overflow-hidden rounded-lg border border-border bg-white" style={{ aspectRatio: `${pg.width} / ${pg.height}` }}>
             <canvas ref={(el) => void (canvases.current[i] = el)} className="absolute inset-0 size-full" aria-label={`Page ${i + 1}`} />
@@ -126,7 +126,7 @@ export function Review({ fileId, pages, txns, mime, full }: { fileId: string; pa
                   {t.category_hint ? ` · ${t.category_hint}` : ""}
                 </span>
               </span>
-              <span className={`shrink-0 tabular-nums ${Number(t.amount) > 0 ? "text-good" : ""}`}>{money(t.amount)}</span>
+              <span className={`shrink-0 tabular-nums ${Number(t.amount) > 0 ? "text-good-ink" : ""}`}>{money(t.amount)}</span>
             </button>
           </li>
         ))}

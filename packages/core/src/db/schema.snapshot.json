@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "8ec00e64-045a-4f12-b529-17e1060f8750",
+  "id": "a4381f17-10af-4fa8-b083-0c1f1d84d645",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -78,8 +78,7 @@
         "e|tbl|public.fees",
         "n|rel|public.fees",
         "n|type|public.fees",
-        "n|rel|public.fees_pkey",
-        "n|rel|public.fees_household_id_dedupe_key_key"
+        "n|rel|public.fees_pkey"
       ],
       "reads": [
         "n|sch|public"
@@ -137,8 +136,7 @@
         "e|tbl|public.holdings",
         "n|rel|public.holdings",
         "n|type|public.holdings",
-        "n|rel|public.holdings_pkey",
-        "n|rel|public.holdings_household_id_as_of_isin_key"
+        "n|rel|public.holdings_pkey"
       ],
       "reads": [
         "n|sch|public"
@@ -369,8 +367,7 @@
         "e|tbl|public.trades",
         "n|rel|public.trades",
         "n|type|public.trades",
-        "n|rel|public.trades_pkey",
-        "n|rel|public.trades_household_id_dedupe_key_key"
+        "n|rel|public.trades_pkey"
       ],
       "reads": [
         "n|sch|public"
@@ -422,6 +419,48 @@
         "index",
         "public",
         "fees",
+        "fees_depot_key"
+      ],
+      "writes": [
+        "s|idx|public.fees_depot_key",
+        "n|idx|public.fees_depot_key",
+        "e|idx|public.fees_depot_key",
+        "n|rel|public.fees_depot_key"
+      ],
+      "reads": [
+        "n|tbl|public.fees",
+        "n|sch|public",
+        "n|col|public.fees.household_id",
+        "n|col|public.fees.dedupe_key"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "fees",
+        "fees_dedupe"
+      ],
+      "writes": [
+        "s|idx|public.fees_dedupe",
+        "n|idx|public.fees_dedupe",
+        "e|idx|public.fees_dedupe",
+        "n|rel|public.fees_dedupe"
+      ],
+      "reads": [
+        "n|tbl|public.fees",
+        "n|sch|public",
+        "n|col|public.fees.household_id",
+        "n|col|public.fees.dedupe_key"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "fees",
         "fees_household_date"
       ],
       "writes": [
@@ -435,6 +474,51 @@
         "n|sch|public",
         "n|col|public.fees.household_id",
         "n|col|public.fees.fee_date"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "holdings",
+        "holdings_depot_key"
+      ],
+      "writes": [
+        "s|idx|public.holdings_depot_key",
+        "n|idx|public.holdings_depot_key",
+        "e|idx|public.holdings_depot_key",
+        "n|rel|public.holdings_depot_key"
+      ],
+      "reads": [
+        "n|tbl|public.holdings",
+        "n|sch|public",
+        "n|col|public.holdings.household_id",
+        "n|col|public.holdings.as_of",
+        "n|col|public.holdings.isin",
+        "n|col|public.holdings.account"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "holdings",
+        "holdings_position"
+      ],
+      "writes": [
+        "s|idx|public.holdings_position",
+        "n|idx|public.holdings_position",
+        "e|idx|public.holdings_position",
+        "n|rel|public.holdings_position"
+      ],
+      "reads": [
+        "n|tbl|public.holdings",
+        "n|sch|public",
+        "n|col|public.holdings.household_id",
+        "n|col|public.holdings.as_of",
+        "n|col|public.holdings.isin"
       ]
     },
     {
@@ -559,6 +643,49 @@
         "n|col|public.settings.household_id",
         "n|col|public.settings.user_id",
         "n|col|public.settings.key"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "trades",
+        "trades_depot_key"
+      ],
+      "writes": [
+        "s|idx|public.trades_depot_key",
+        "n|idx|public.trades_depot_key",
+        "e|idx|public.trades_depot_key",
+        "n|rel|public.trades_depot_key"
+      ],
+      "reads": [
+        "n|tbl|public.trades",
+        "n|sch|public",
+        "n|col|public.trades.household_id",
+        "n|col|public.trades.dedupe_key",
+        "n|col|public.trades.account"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "trades",
+        "trades_dedupe"
+      ],
+      "writes": [
+        "s|idx|public.trades_dedupe",
+        "n|idx|public.trades_dedupe",
+        "e|idx|public.trades_dedupe",
+        "n|rel|public.trades_dedupe"
+      ],
+      "reads": [
+        "n|tbl|public.trades",
+        "n|sch|public",
+        "n|col|public.trades.household_id",
+        "n|col|public.trades.dedupe_key"
       ]
     },
     {
@@ -2311,6 +2438,97 @@
     {
       "schema": "public",
       "table": "files",
+      "name": "source",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'web'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "hint",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "doc_type",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "detection",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "state",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'queued'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "csv_mapping",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "fee_depots",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'{}'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
       "name": "ocr_confirmed",
       "type": "text",
       "typeSchema": null,
@@ -2586,6 +2804,19 @@
       "table": "holdings",
       "name": "private_to",
       "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "holdings",
+      "name": "account",
+      "type": "text",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -3831,6 +4062,19 @@
     },
     {
       "schema": "public",
+      "table": "trades",
+      "name": "account",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "transactions",
       "name": "id",
       "type": "uuid",
@@ -4209,6 +4453,60 @@
     {
       "schema": "public",
       "table": "fees",
+      "name": "fees_depot_key",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "household_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "dedupe_key",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"account\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "fees",
+      "name": "fees_dedupe",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "household_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "dedupe_key",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "fees",
       "name": "fees_household_date",
       "nameExplicit": true,
       "columns": [
@@ -4221,6 +4519,81 @@
         },
         {
           "value": "fee_date",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "holdings",
+      "name": "holdings_depot_key",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "household_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "as_of",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "isin",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "account",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"account\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "holdings",
+      "name": "holdings_position",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "household_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "as_of",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "isin",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -4377,6 +4750,67 @@
       ],
       "isUnique": true,
       "where": "\"user_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "trades",
+      "name": "trades_depot_key",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "household_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "dedupe_key",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "account",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"account\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "trades",
+      "name": "trades_dedupe",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "household_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "dedupe_key",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
       "with": "",
       "method": "btree",
       "entityType": "indexes"
@@ -5450,37 +5884,12 @@
     },
     {
       "schema": "public",
-      "table": "fees",
-      "name": "fees_household_id_dedupe_key_key",
-      "nameExplicit": true,
-      "columns": [
-        "household_id",
-        "dedupe_key"
-      ],
-      "nullsNotDistinct": false,
-      "entityType": "uniques"
-    },
-    {
-      "schema": "public",
       "table": "files",
       "name": "files_household_id_sha256_key",
       "nameExplicit": true,
       "columns": [
         "household_id",
         "sha256"
-      ],
-      "nullsNotDistinct": false,
-      "entityType": "uniques"
-    },
-    {
-      "schema": "public",
-      "table": "holdings",
-      "name": "holdings_household_id_as_of_isin_key",
-      "nameExplicit": true,
-      "columns": [
-        "household_id",
-        "as_of",
-        "isin"
       ],
       "nullsNotDistinct": false,
       "entityType": "uniques"
@@ -5527,18 +5936,6 @@
         "household_id",
         "field",
         "pattern"
-      ],
-      "nullsNotDistinct": false,
-      "entityType": "uniques"
-    },
-    {
-      "schema": "public",
-      "table": "trades",
-      "name": "trades_household_id_dedupe_key_key",
-      "nameExplicit": true,
-      "columns": [
-        "household_id",
-        "dedupe_key"
       ],
       "nullsNotDistinct": false,
       "entityType": "uniques"
@@ -5600,6 +5997,20 @@
       "table": "fees",
       "name": "fees_amount_check",
       "value": "\"amount\" > 0",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "files_source_check",
+      "value": "\"source\" in ('web', 'share', 'zip')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "files_state_check",
+      "value": "\"state\" in ('queued', 'parsed', 'review', 'unrecognised', 'held', 'archived')",
       "entityType": "checks"
     },
     {
