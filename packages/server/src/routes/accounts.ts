@@ -5,7 +5,7 @@ import { ctxOf, dbOf, lockPrivacy, txOf, visible, type Ctx } from "../scope";
 import { fail } from "./errors";
 
 const { and, asc, eq, inArray, isNull, sql: q } = orm;
-const { accounts, files, fees, holdings, statements, trades, transactions } = schema;
+const { accounts, files, fees, holdings, receipts, statements, trades, transactions } = schema;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Whether the caller is an admin of the request's household (the policy shows a member only their own membership). */
@@ -53,7 +53,8 @@ export function accountRoutes() {
    * becomes private only if EVERY account it feeds is private to the same person (a definer function
    * answers that, since the caller cannot see other members' private accounts); on making shared, a
    * file goes back to shared only when NO account it feeds is still private to anyone. Trades, holdings
-   * and fees have no account: they follow their file. Rows and files of other accounts are not touched.
+   * and fees have no account: they follow their file. A receipt applied to one of the account's bookings
+   * moves with it, and so does its photo. Rows and files of other accounts are not touched.
    */
   app.patch("/accounts/:id/privacy", async (c) => {
     const ctx = ctxOf(c);
@@ -83,6 +84,16 @@ export function accountRoutes() {
       const candidates = [...new Set([...fed, ...fedT].map((x) => x.f))];
       await d.update(statements).set({ privateTo: to }).where(and(eq(statements.accountId, id), visible(statements, ctx)));
       await d.update(transactions).set({ privateTo: to }).where(and(eq(transactions.accountId, id), visible(transactions, ctx)));
+      // Receipts applied to this account say what was bought, so they are as private as it, also while
+      // their booking is gone (a re-parse that could not place them, a deleted statement).
+      const split = await d
+        .select({ id: receipts.id, file: receipts.fileId })
+        .from(receipts)
+        .where(and(eq(receipts.accountId, id), eq(receipts.status, "applied"), visible(receipts, ctx)));
+      if (split.length) {
+        await d.update(receipts).set({ privateTo: to }).where(and(inArray(receipts.id, split.map((r) => r.id)), visible(receipts, ctx)));
+        await d.update(files).set({ privateTo: to }).where(and(inArray(files.id, split.map((r) => r.file)), visible(files, ctx)));
+      }
       if (candidates.length) {
       // Making private: the files whose accounts are ALL private to the caller. Making shared: the files
       // that feed no private account any more (the owner null asks for "every account shared").

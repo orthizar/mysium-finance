@@ -5,7 +5,7 @@ is restoring the backup.
 
 ## From 0.4.0
 
-The first release after 0.4.0 adds two database roles, row-level security (migrations 008 to 011)
+The first release after 0.4.0 adds two database roles, row-level security (migrations 008 to 010) and further migrations up to 024,
 and a one-shot `migrate` service. You do the steps below once. Later starts need only
 `docker compose pull && docker compose up -d`.
 

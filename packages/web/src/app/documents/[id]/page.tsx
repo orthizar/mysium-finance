@@ -2,11 +2,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { KIND, StatusChip, type FileRow } from "@/components/doc-meta";
 import { backend, backendJson } from "@/lib/api";
+import { categories } from "@/lib/categories";
 import { day, money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
+import type { Data } from "@/lib/receipt";
 import { PrivateBadge } from "@/components/private-badge";
 import { Actions, type DocActions } from "./actions";
 import { DeleteDocument } from "./delete";
+import { Receipt } from "./receipt";
 import { Review, type ReviewTxn } from "./review";
 import { Reading, Replace, Scan, type ScanInfo } from "./scan";
 
@@ -44,6 +47,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
   if (r.status === 404) notFound();
   const d = (await r.json()) as Detail;
   const p = d.parse;
+  const receipt = d.file.kind === "receipt" ? await Promise.all([backendJson<Data>(`/v1/files/${d.file.id}/receipt`), categories()]) : undefined;
   const job = (await backendJson<{ files: FileRow[] }>("/v1/files")).files.find((f) => f.id === d.file.id)?.job ?? null;
   const reading = job === "queued" || job === "running";
   const scan = p?.summary.scan;
@@ -94,6 +98,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
           ))}
         </ul>
       )}
+      {receipt && <Receipt fileId={d.file.id} data={receipt[0]} categories={receipt[1].categories} />}
       {d.actions && <Actions fileId={d.file.id} actions={d.actions} />}
       {!!p?.summary.replaces?.length && !reading && <Replace fileId={d.file.id} scans={p.summary.replaces} />}
       {p && scan && !reading && (

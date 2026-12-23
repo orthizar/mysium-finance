@@ -273,6 +273,27 @@ async function withTmp<T>(fn: (dir: string) => Promise<T>): Promise<T> {
   }
 }
 
+/** `file` (HEIC) decoded to a PNG in `dir`, under the memory, time and pixel limits. */
+async function convertHeic(file: string, dir: string, deadline: number): Promise<string> {
+  if (!(await have("heif-convert"))) throw new Error("HEIC needs heif-convert (libheif) in the image");
+  const png = join(dir, "heic.png");
+  const r = await run(limited(["heif-convert", file, png]), timeLeft(deadline));
+  if (r.code !== 0) throw new Error("heif-convert failed" + (r.code === 125 ? ": " + r.err.slice(0, 100) : ""));
+  // The header check before decoding read the primary item's ispe; check what was decoded, too.
+  const out = await pngSize(png);
+  if (out.width * out.height > MAX_IMAGE_PIXELS) throw new Error(`decoded HEIC is ${out.width} x ${out.height} pixels, over the limit`);
+  return png;
+}
+
+/** A HEIC photo as PNG bytes, for a model that reads PNG and JPEG only. Check `refuseImage` first. */
+export async function heicToPng(bytes: Uint8Array, deadline = Date.now() + OCR_TIMEOUT_MS): Promise<Uint8Array> {
+  return withTmp(async (dir) => {
+    const file = join(dir, "in.heic");
+    await writeFile(file, bytes);
+    return new Uint8Array(await Bun.file(await convertHeic(file, dir, deadline)).arrayBuffer());
+  });
+}
+
 /** Parse Tesseract's TSV output (level 5 rows are words; level 1 carries the page size). */
 export function parseTsv(tsv: string): OcrPage {
   const page: OcrPage = { width: 0, height: 0, words: [] };
@@ -332,14 +353,7 @@ export class TesseractEngine implements OcrEngine {
       let file = join(dir, `in.${ext}`);
       await writeFile(file, image);
       if (/^(heic|heif)$/i.test(ext)) {
-        if (!(await have("heif-convert"))) throw new Error("HEIC needs heif-convert (libheif) in the image");
-        const png = join(dir, "heic.png");
-        const r = await run(limited(["heif-convert", file, png]), timeLeft(deadline));
-        if (r.code !== 0) throw new Error("heif-convert failed" + (r.code === 125 ? ": " + r.err.slice(0, 100) : ""));
-        // The header check before OCR read the primary item's ispe; check what was decoded, too.
-        const out = await pngSize(png);
-        if (out.width * out.height > MAX_IMAGE_PIXELS) throw new Error(`decoded HEIC is ${out.width} x ${out.height} pixels, over the limit`);
-        file = png;
+        file = await convertHeic(file, dir, deadline);
       }
       const r = await run(["tesseract", file, "stdout", "-l", this.langs, "--psm", "3", "tsv"], timeLeft(deadline));
       if (r.code !== 0) throw new Error("tesseract failed");

@@ -6,7 +6,7 @@ import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights
 import { categoriesOf, ctxOf, dbOf, netsSpending, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
 
 const { and, count, desc, eq, gt, inArray, isNull, lt, notInArray, or, sql: q } = orm;
-const { budgets, categories, fees, files, goals, reimbursements, rules, settings, transactions } = schema;
+const { budgets, categories, fees, files, goals, receiptParts, receipts, reimbursements, rules, settings, transactions } = schema;
 
 import type { Env } from "../identity";
 
@@ -18,6 +18,8 @@ const asDate = (s: string | null): Date | null => (s === null ? null : new Date(
  * netted against their expenses, for what the caller may see and the months `from` to `to` (`YYYY-MM`).
  * Uncategorised money in is dropped too (`netsSpending`).
  * A payback the caller may not see (a private income) nets nothing: the aggregate must not carry it.
+ * A booking split by a receipt appears once per category, the parts adding up to its net amount to
+ * the Rappen (rounded cumulatively): count bookings with `count(distinct id)`.
  */
 function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
   const t = alias(transactions, "t");
@@ -28,16 +30,20 @@ function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
     .innerJoin(i, eq(i.id, reimbursements.incomeId))
     .where(and(eq(reimbursements.expenseId, t.id), visible(reimbursements, ctx), visible(i, ctx)));
   const incomeIds = visibleIncomeIds(d, ctx);
+  const net = q`${t.amount} + coalesce((${paidBack}), 0)`;
+  const p = receiptParts;
+  const share = (upTo: typeof p.upto | typeof p.before) => q`round((${net}) * ${upTo}::numeric / ${p.total})`;
   return d.$with("net").as(
     d
       .select({
         id: t.id,
         booking_date: t.bookingDate,
-        category_id: t.categoryId,
+        category_id: q<string | null>`coalesce(${p.categoryId}, ${t.categoryId})`.as("category_id"),
         merchant: t.merchant,
-        amount: q<string>`${t.amount} + coalesce((${paidBack}), 0)`.as("amount"),
+        amount: q<string>`case when ${p.total} is null then ${net} else ${share(p.upto)} - ${share(p.before)} end`.as("amount"),
       })
       .from(t)
+      .leftJoin(p, eq(p.transactionId, t.id))
       .where(and(visible(t, ctx), notInArray(t.id, incomeIds), netsSpending(t), q`to_char(${t.bookingDate}, 'YYYY-MM') between ${from} and ${to}`)),
   );
 }
@@ -133,7 +139,7 @@ export function money() {
         month: q<string>`to_char(date_trunc('month', ${net.booking_date}), 'YYYY-MM')`,
         category: q<string>`coalesce(${net.category_id}, 'other.uncategorised')`,
         amount: q<string>`sum(${net.amount})::bigint`,
-        n: q<number>`count(*)::int`,
+        n: q<number>`count(distinct ${net.id})::int`,
       })
       .from(net)
       .groupBy(q`1`, q`2`)
@@ -335,7 +341,13 @@ export function money() {
             .limit(30)
         : [];
     const dated = (rows: { booking_date: string }[]) => rows.map((x) => ({ ...x, booking_date: asDate(x.booking_date) }));
-    return c.json(bigintsToStrings({ transaction: t, linked: dated(linked), candidates: dated(candidates) }));
+    // The receipt split of this booking, if the caller may see it and it counts in spending.
+    const [receipt] = await d
+      .select({ fileId: receipts.fileId, items: receipts.items })
+      .from(receipts)
+      .innerJoin(files, and(eq(files.id, receipts.fileId), visible(files, ctx)))
+      .where(and(visible(receipts, ctx), eq(receipts.transactionId, r.id), eq(receipts.status, "applied"), q`exists (select 1 from ${receiptParts} where ${receiptParts.transactionId} = ${r.id})`));
+    return c.json(bigintsToStrings({ transaction: t, linked: dated(linked), candidates: dated(candidates), ...(receipt && { receipt }) }));
   });
   app.post("/transactions/:id/reimbursements", async (c) => {
     const d = dbOf(c);

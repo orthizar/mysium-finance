@@ -4,6 +4,7 @@ import { categoriseHousehold, enqueueCategorise, householdOfJob, type Categorise
 import { openDatabase } from "./database";
 import { runLlmJob, type LlmHandler } from "./llm";
 import { parseFile } from "./parse-job";
+import { readReceipt } from "./receipts";
 import { refreshCryptoPrices } from "./prices-job";
 import { enqueueScrubIfDue, runScrubJob } from "./scrub";
 import { workerRun, type Run } from "./scope";
@@ -38,8 +39,8 @@ const handlers: Record<string, (run: Run, job: jobs.Job<any>) => Promise<void>> 
   },
 };
 
-/** Jobs that need a model (`jobs.requires = 'llm'`). None yet: #23 and #24. */
-const llmHandlers: Record<string, LlmHandler> = {};
+/** Jobs that need a model (`jobs.requires = 'llm'`). #24 adds the layout fallback. */
+const llmHandlers: Record<string, LlmHandler> = { receipt: readReceipt };
 
 let stopping = false;
 process.on("SIGTERM", () => (stopping = true));

@@ -201,6 +201,20 @@ integration("statements from scans", (database) => {
     }
   });
 
+  test("a receipt split on a scanned booking moves to the original that replaces it", async () => {
+    const owner = "s-receipt";
+    const s = await file(owner, "scan.pdf");
+    await book(owner, s, doc(JAN));
+    const photo = await file(owner, "beleg.png", "receipt", "image/png");
+    await sql()`insert into receipts (household_id, file_id, transaction_id, account_id, status, total, provider, model, prompt_version)
+      select household_id, ${photo}, id, account_id, 'applied', -amount, 'p', 'm', 'v' from transactions where file_id = ${s} and booking_date = '2025-01-10'`;
+    const o = await file(owner, "konto.pdf");
+    await replacing(owner, o, doc(JAN));
+    const [r] = await sql()`select t.file_id, r.status from receipts r join transactions t on t.id = r.transaction_id where r.file_id = ${photo}`;
+    expect({ ...r }).toEqual({ file_id: o, status: "applied" });
+    expect((await sql()`select count(*)::int as n from reparse_carry where household_id = ${hid(sql(), owner)}`)[0]!.n).toBe(0);
+  });
+
   test("two scans of one month, also concurrently: only one books", async () => {
     const owner = "s-two";
     const a = await file(owner, "a.jpg", "rep", "image/jpeg");

@@ -16,7 +16,7 @@ export { MAX_UPLOAD };
 
 import type { Env } from "../identity";
 const { and, asc, desc, eq, ilike, inArray, isNull, notInArray, or, sql: q } = orm;
-const { accounts, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, transactions } = schema;
+const { accounts, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, transactions, receipts } = schema;
 
 /** The state of a file's latest parse job. */
 const latestJob = q<string | null>`(select ${jobsTable.status} from ${jobsTable} where ${jobsTable.kind} = 'parse' and ${jobsTable.payload}->>'fileId' = ${files.id}::text order by ${jobsTable.id} desc limit 1)`;
@@ -40,7 +40,9 @@ async function hasRecords(c: Context<Env>, fileId: string) {
     const [row] = await dbOf(c).select({ id: t.id }).from(t).where(and(eq(t.fileId, fileId), visible(t, ctxOf(c)))).limit(1);
     if (row) return true;
   }
-  return false;
+  // A receipt's applied split counts in spending, and its document must stay a receipt to take it back.
+  const [split] = await dbOf(c).select({ id: receipts.id }).from(receipts).where(and(eq(receipts.fileId, fileId), eq(receipts.status, "applied"), visible(receipts, ctxOf(c)))).limit(1);
+  return !!split;
 }
 
 /** Remove the trades and holdings that never reconciled, once the user decides what the document is. */

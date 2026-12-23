@@ -24,12 +24,13 @@ interface Mini { id: string; booking_date: string; amount: string; counterparty:
 export default async function Transaction({ params }: { params: Promise<{ id: string }> }) {
   const r = await backend(`/v1/transactions/${encodeURIComponent((await params).id)}`);
   if (r.status === 404) notFound();
-  const { transaction: t, linked, candidates } = (await r.json()) as {
+  const { transaction: t, linked, candidates, receipt } = (await r.json()) as {
     transaction: Record<string, any>;
     linked: Mini[];
     candidates: Mini[];
+    receipt?: { fileId: string; items: { name: string; amount: number; categoryId: string | null }[] };
   };
-  const { categories: cats } = await categories();
+  const { categories: cats, label } = await categories();
   const amount = Number(t.amount);
   const back = linked.reduce((a, l) => a + Number(l.amount), 0);
   return (
@@ -54,6 +55,21 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
           </p>
         )}
       </section>
+      {receipt && (
+        <section className="rounded-xl border border-border bg-card p-4 text-sm">
+          <h2 className="font-medium">Split by receipt</h2>
+          <p className="mb-2 text-muted-foreground">Spending counts these lines under their categories.</p>
+          <ul className="space-y-1">
+            {receipt.items.map((i, n) => (
+              <li key={n} className="flex justify-between gap-2">
+                <span className="min-w-0 truncate">{i.name} <span className="text-muted-foreground">· {label(i.categoryId ?? t.category_id)}</span></span>
+                <span className="shrink-0 tabular-nums">{money(i.amount)}</span>
+              </li>
+            ))}
+          </ul>
+          <Link href={`/documents/${receipt.fileId}`} className="inline-flex min-h-11 items-center text-brand-ink">Show the receipt</Link>
+        </section>
+      )}
       {amount < 0 && <Reimburse id={t.id} linked={linked} candidates={candidates} />}
       <section className="rounded-xl border border-border bg-card p-4 text-sm">
         <h2 className="mb-2 font-medium">From the statement</h2>

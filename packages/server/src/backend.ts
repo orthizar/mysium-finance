@@ -9,6 +9,7 @@ import { fileRoutes, MAX_UPLOAD } from "./routes/files";
 import { householdRoutes } from "./routes/household";
 import { money } from "./routes/money";
 import { priceRoutes } from "./routes/prices";
+import { receiptRoutes } from "./routes/receipts";
 import { ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
 import { blobs } from "./store";
 
@@ -38,6 +39,7 @@ app.route("/", ingestRoute(sqlDeps(sql)));
 app.route("/v1", tokenRoutes());
 app.route("/v1", fileRoutes());
 app.route("/v1", money());
+app.route("/v1", receiptRoutes(llm));
 app.route("/v1", csvRoutes());
 app.route("/v1", householdRoutes(llm));
 app.route("/v1", accountRoutes());
