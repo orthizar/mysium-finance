@@ -646,8 +646,8 @@ exports[`categoriseHousehold: labels, user labels kept, evaluation stored, house
   "again": {
     "applied": 0,
     "at": "<ts>",
-    "holdout": 0,
-    "labelled": 9,
+    "holdout": 1,
+    "labelled": 5,
     "precision": null,
     "threshold": 0.9,
     "total": 10,
@@ -665,7 +665,7 @@ exports[`categoriseHousehold: labels, user labels kept, evaluation stored, house
     "applied": 0,
     "at": "<ts>",
     "holdout": 0,
-    "labelled": 9,
+    "labelled": 5,
     "precision": null,
     "threshold": 0.9,
     "total": 10,
@@ -674,13 +674,13 @@ exports[`categoriseHousehold: labels, user labels kept, evaluation stored, house
     {
       "category_confidence": 1,
       "category_id": "food.restaurants",
-      "category_source": "model",
+      "category_source": "user",
       "counterparty": "Pizzeria Roma",
       "merchant": "PIZZERIA ROMA",
       "text": "Pizzeria Roma",
     },
     {
-      "category_confidence": 1,
+      "category_confidence": 0.96050787,
       "category_id": "food.restaurants",
       "category_source": "model",
       "counterparty": "Pizzeria Roma",
@@ -688,7 +688,7 @@ exports[`categoriseHousehold: labels, user labels kept, evaluation stored, house
       "text": "Pizzeria Roma",
     },
     {
-      "category_confidence": 1,
+      "category_confidence": 0.96050787,
       "category_id": "food.restaurants",
       "category_source": "model",
       "counterparty": "Pizzeria Roma",
@@ -696,7 +696,7 @@ exports[`categoriseHousehold: labels, user labels kept, evaluation stored, house
       "text": "Pizzeria Roma",
     },
     {
-      "category_confidence": 1,
+      "category_confidence": 0.96050787,
       "category_id": "food.restaurants",
       "category_source": "model",
       "counterparty": "Pizzeria Roma",
@@ -712,9 +712,9 @@ exports[`categoriseHousehold: labels, user labels kept, evaluation stored, house
       "text": "MUSTER ANNA",
     },
     {
-      "category_confidence": 1,
-      "category_id": "food.restaurants",
-      "category_source": "model",
+      "category_confidence": null,
+      "category_id": "other.uncategorised",
+      "category_source": null,
       "counterparty": "Refund",
       "merchant": "REFUND",
       "text": "Refund",
@@ -736,17 +736,17 @@ exports[`categoriseHousehold: labels, user labels kept, evaluation stored, house
       "text": "Kiosk Süd",
     },
     {
-      "category_confidence": 1,
-      "category_id": "food.restaurants",
-      "category_source": "model",
+      "category_confidence": null,
+      "category_id": "other.uncategorised",
+      "category_source": null,
       "counterparty": "Big rent",
       "merchant": "BIG RENT",
       "text": "Big rent",
     },
     {
       "category_confidence": 1,
-      "category_id": "food.restaurants",
-      "category_source": "model",
+      "category_id": "income.salary",
+      "category_source": "user",
       "counterparty": "Lohn",
       "merchant": "LOHN",
       "text": "Lohn",
@@ -755,7 +755,7 @@ exports[`categoriseHousehold: labels, user labels kept, evaluation stored, house
   "rows2": [
     {
       "category_id": "food.restaurants",
-      "category_source": "model",
+      "category_source": "user",
       "text": "Pizzeria Roma",
     },
     {
@@ -779,8 +779,8 @@ exports[`categoriseHousehold: labels, user labels kept, evaluation stored, house
       "text": "MUSTER ANNA",
     },
     {
-      "category_id": "food.restaurants",
-      "category_source": "model",
+      "category_id": "other.uncategorised",
+      "category_source": null,
       "text": "Refund",
     },
     {
@@ -794,13 +794,13 @@ exports[`categoriseHousehold: labels, user labels kept, evaluation stored, house
       "text": "Kiosk Süd",
     },
     {
-      "category_id": "food.restaurants",
-      "category_source": "model",
+      "category_id": "other.uncategorised",
+      "category_source": null,
       "text": "Big rent",
     },
     {
-      "category_id": "food.restaurants",
-      "category_source": "model",
+      "category_id": "income.salary",
+      "category_source": "user",
       "text": "Lohn",
     },
   ],

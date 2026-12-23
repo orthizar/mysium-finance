@@ -49,13 +49,17 @@ You need Docker, a reverse proxy with TLS, and an OpenID Connect provider (Authe
 Keycloak, Authelia, Zitadel, …).
 
 1. Register an OIDC client with redirect URI `https://<your-host>/api/auth/callback/oidc`.
-2. Copy [`compose.yaml`](compose.yaml) and [`.env.example`](.env.example) to `.env`, then fill
-   it in. `FINANCE_ALLOWED_USERS` is required: with it empty, nobody can sign in. It lists usernames
+2. Copy [`compose.yaml`](compose.yaml),
+   [`scripts/postgres-init/10-finance-roles.sh`](scripts/postgres-init/10-finance-roles.sh) (keep its path; it
+   creates the database roles) and [`.env.example`](.env.example) as `.env`, all from the same release, then fill
+   in `.env`. `FINANCE_ALLOWED_USERS` is required: with it empty, nobody can sign in. It lists usernames
    or `sub:<subject>` entries; the username is display-only, the OIDC subject is the identity.
    On upgrade, existing data is claimed once by the matching username's first sign-in (the
    issuer must equal `OIDC_ISSUER`).
 3. `docker compose up -d`, then point your proxy at the `web` service on port 8080. Route
    `POST /api/ingest` to `backend:8080` only if you want share-sheet uploads.
+
+Upgrading an existing install: [docs/upgrading.md](docs/upgrading.md).
 
 Images: `ghcr.io/orthizar/mysium-finance-web` and `ghcr.io/orthizar/mysium-finance-server`.
 
