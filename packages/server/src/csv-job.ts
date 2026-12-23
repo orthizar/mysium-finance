@@ -1,5 +1,6 @@
 import { db, decodeCsv, orm, parseCsv, schema, validateMapping, versionOf, type Check, type CsvMapping, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull } = orm;
+import { stillWanted } from "./choice";
 import { keepingUserData, lockReparse } from "./keep-user-data";
 import { accountRegistered, coverageOf, foreignAccount, storeStatement } from "./statements";
 import { type Run } from "./scope";
@@ -52,7 +53,7 @@ export function pickMapping(text: string, mappings: CsvMapping[]): Pick {
 const rawText = async (sha256: string) => decodeCsv(await blobs().get({ sha256 }));
 
 /** Parse a stored CSV by the household's mappings and replace its statement and bookings. Idempotent. */
-export async function parseCsvFile(run: Run, file: { id: string; householdId: string; privateTo: string | null; uploadedBy: string | null; sha256: string }) {
+export async function parseCsvFile(run: Run, file: { id: string; householdId: string; privateTo: string | null; uploadedBy: string | null; sha256: string; detection: unknown }) {
   const fileId = file.id;
   // A short read, then the file is read and matched with no connection held, then one short write transaction.
   const mappings = await run((sql) => loadMappings(sql, file.householdId));
@@ -61,6 +62,9 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
     // Existing bookings are replaced only by a parse that reconciles and is not already covered:
     // a deleted or edited mapping must not wipe good data, so otherwise they stay and only a review parse is recorded.
     const hid = file.householdId;
+    // Before the file row and before coverageOf's statement lock: the same order as in parse-job, or two jobs deadlock.
+    await lockReparse(tx, hid);
+    if (!(await stillWanted(tx, file))) return;
     const state = (to: "parsed" | "review" | "held") => tx.update(files).set({ state: to }).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
     const review = async (checks: Check[], error: string | null, summary: object = {}, parser = "csv") => {
       await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
@@ -75,7 +79,6 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
       }
       return review(pick.checks, pick.reason);
     }
-    await lockReparse(tx, hid); // before coverageOf takes the statement lock, as in parse-job
     const r = pick.statement;
     const cover = (await foreignAccount(tx, file, r.account))
       ? accountRegistered()

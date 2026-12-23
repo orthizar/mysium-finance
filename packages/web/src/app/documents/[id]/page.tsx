@@ -5,11 +5,12 @@ import { backend } from "@/lib/api";
 import { money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
 import { PrivateBadge } from "@/components/private-badge";
+import { Actions, type DocActions } from "./actions";
 import { DeleteDocument } from "./delete";
 import { Review, type ReviewTxn } from "./review";
 
 interface Detail {
-  file: { id: string; name: string; kind: string; mime: string; private?: boolean };
+  file: { id: string; name: string; kind: string; mime: string; state: string; private?: boolean };
   parse: {
     status: "ok" | "review" | "failed";
     parser_version: string;
@@ -20,6 +21,7 @@ interface Detail {
   } | null;
   transactions: ReviewTxn[];
   parserVersion: string;
+  actions?: DocActions;
 }
 
 export const metadata = { title: "Document" };
@@ -35,7 +37,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">{KIND[d.file.kind] ?? d.file.kind}</h1>
         {isPrivate(d.file) && <PrivateBadge />}
-        {p && <StatusChip f={{ status: p.status, job: null }} />}
+        {(p || d.file.state === "archived") && <StatusChip f={{ status: p?.status ?? null, job: null, state: d.file.state }} />}
       </div>
       <p className="break-all text-xs text-muted-foreground">
         {d.file.name}
@@ -52,6 +54,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
           ))}
         </ul>
       )}
+      {d.actions && <Actions fileId={d.file.id} actions={d.actions} />}
       <Review fileId={d.file.id} pages={p?.pages ?? []} txns={d.transactions} mime={d.file.mime} />
       <DeleteDocument id={d.file.id} name={d.file.name} />
     </div>
