@@ -1,5 +1,7 @@
 import { CATEGORIES, HINTS, SEEDS, UNCATEGORISED } from "./categories";
 
+const EXPENSE = new Set(CATEGORIES.filter((c) => c.kind === "expense").map((c) => c.id));
+
 export interface TxnIn {
   id: string;
   amount: number;
@@ -105,12 +107,15 @@ export class Classifier {
   private totals = new Map<string, number>();
   private docs = new Map<string, number>();
   private vocab = new Set<string>();
+  private merchants = new Map<string, Set<string>>();
   private n = 0;
 
   train(t: TxnIn, category: string) {
     this.n++;
     this.docs.set(category, (this.docs.get(category) ?? 0) + 1);
     const c = this.counts.get(category) ?? this.counts.set(category, new Map()).get(category)!;
+    const m = this.merchants.get(category) ?? this.merchants.set(category, new Set()).get(category)!;
+    m.add(merchantKey(t.counterparty));
     for (const w of tokens(t)) {
       this.vocab.add(w);
       c.set(w, (c.get(w) ?? 0) + 1);
@@ -119,7 +124,8 @@ export class Classifier {
   }
 
   predict(t: TxnIn): { category: string; confidence: number } | undefined {
-    if (!this.n) return undefined;
+    // With one category the probability is 1 whatever the booking says: that is no evidence.
+    if (this.docs.size < 2) return undefined;
     const ws = tokens(t);
     const V = this.vocab.size;
     const scores: [string, number][] = [];
@@ -133,6 +139,10 @@ export class Classifier {
     const max = Math.max(...scores.map((x) => x[1]));
     const z = scores.reduce((a, [, s]) => a + Math.exp(s - max), 0);
     const [best, bs] = scores.reduce((a, b) => (b[1] > a[1] ? b : a));
+    // Money in under an expense category is netted against spending as a refund. Words alone do not
+    // show that: an unknown salary lands on whichever category has the fewest words. A refund comes
+    // from a merchant already booked in that category.
+    if (t.amount > 0 && EXPENSE.has(best) && !this.merchants.get(best)!.has(merchantKey(t.counterparty))) return undefined;
     return { category: best, confidence: Math.exp(bs - max) / z };
   }
 }
