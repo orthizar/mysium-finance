@@ -60,9 +60,9 @@ services:
   # Applies the migrations and seeds the category preset, then exits. The ONLY holder of the schema
   # owner's login: the backend and the worker never migrate and have no owner credentials, so code
   # running in them cannot change policies or read what row-level security hides. An existing install
-  # runs it once with the old superuser: docs/architecture.md, Row-level security.
+  # runs it once with the old superuser: docs/upgrading.md.
   migrate:
-    image: ghcr.io/orthizar/mysium-finance-server:0.3.0 # x-release-please-version
+    image: ghcr.io/orthizar/mysium-finance-server:0.4.0 # x-release-please-version
     command: ["migrate"]
     restart: "no"
     environment:
@@ -81,7 +81,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - db:/var/lib/postgresql/data
-      # Creates finance_owner and finance_app on a new data directory (an existing one: docs/architecture.md, Row-level security).
+      # Creates finance_owner and finance_app on a new data directory (an existing one: docs/upgrading.md).
       - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
     secrets: [finance_owner_password, finance_app_password]
     healthcheck:

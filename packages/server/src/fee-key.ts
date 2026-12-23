@@ -38,6 +38,69 @@ export function feeRows(r: Pick<ParsedEvidence, "reconciled" | "trades" | "accou
   );
 }
 
+/** What a depot number may look like when a member types it: digits joined by single "." or "-", as the parser reads it. */
+export const DEPOT_NUMBER = /^(?=.{1,30}$)\d+(?:[.-]\d+)*$/;
+
+/** Depot numbers compare without punctuation, so "123.456" and "123456" are one depot. */
+export const depotId = (a: string) => a.replace(/[.\-\s]/g, "");
+
+interface DepotRow {
+  /** The depot the document prints. */
+  account: string | null;
+  /** The depot a member chose. */
+  assigned: string | null;
+}
+
+/** The one spelling shown and stored per depot: a printed one if there is one. */
+export function depotLabels(rows: DepotRow[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const spellings of [rows.map((r) => r.account), rows.map((r) => r.assigned)])
+    for (const a of spellings.filter((a) => a !== null).sort()) if (!labels.has(depotId(a))) labels.set(depotId(a), a);
+  return labels;
+}
+
+/** Depot numbers to choose from: all the caller sees, and those a shared row already shows the household. */
+export function depotLists(rows: (DepotRow & { private: boolean })[]): { depots: string[]; sharedDepots: string[] } {
+  const list = (r: DepotRow[]) => [...depotLabels(r).values()].sort();
+  return { depots: list(rows), sharedDepots: list(rows.filter((r) => !r.private)) };
+}
+
+/** A fee's key without its depot: the trade, the kind and the sequence number. */
+function depotless(dedupeKey: string): string {
+  const p = dedupeKey.split("|");
+  p[p.length - 3] = "";
+  return p.join("|");
+}
+
+/**
+ * Which rows count. A row without a printed depot may have a twin: the same trade, kind and sequence
+ * number with a printed one. It can be the same fee, or another depot's (a flat custody fee), so it
+ * is only left out when a member assigned it to the twin's depot (`countedUnder`). Unassigned, it
+ * counts and is flagged (`possibleDuplicate`). `depot` is the label of the printed or chosen depot.
+ * Pass only rows the caller may see.
+ */
+export function resolveFees<R extends DepotRow & { dedupeKey: string }>(rows: R[]): (R & { depot: string | null; countedUnder: string | null; possibleDuplicate: string | null })[] {
+  const labels = depotLabels(rows);
+  const label = (a: string) => labels.get(depotId(a))!;
+  const printed = new Map<string, string[]>();
+  for (const r of rows) {
+    if (r.account === null) continue;
+    const k = depotless(r.dedupeKey);
+    printed.set(k, [...(printed.get(k) ?? []), label(r.account)].sort());
+  }
+  return rows.map((r) => {
+    const raw = r.account ?? r.assigned;
+    const depot = raw === null ? null : label(raw);
+    const twins = r.account === null ? (printed.get(depotless(r.dedupeKey)) ?? []) : [];
+    return {
+      ...r,
+      depot,
+      countedUnder: r.assigned !== null && depot !== null && twins.includes(depot) ? depot : null,
+      possibleDuplicate: r.assigned === null ? (twins[0] ?? null) : null,
+    };
+  });
+}
+
 export interface FeeTotal {
   year: number;
   kind: ParsedFee["kind"];

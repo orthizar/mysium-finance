@@ -34,6 +34,8 @@ export interface BlobStore {
   stream(ref: BlobRef): Promise<ReadableStream<Uint8Array>>;
   has(ref: BlobRef): Promise<boolean>;
   delete(ref: BlobRef): Promise<void>;
+  /** For startup: the directory is writable, or the bucket can be listed. */
+  check(): Promise<void>;
   /** For the scrubber: every blob. */
   list(): AsyncIterable<BlobRef>;
 }
@@ -71,7 +73,9 @@ New in 0.3: deleting a file row (UI action) removes its bookings
 (already `on delete cascade`) and then the row, in a transaction. The blob is deleted after
 commit only if no `files` row of any household still references that hash (checked as a system
 role, since RLS hides other households' rows). A crash in between leaves an orphan, never a
-dangling row; the scrubber deletes blobs with no `files` row older than a day. Deleting a
+dangling row; the scrubber reports blobs with no `files` row older than a day. It does not delete them
+(amended during implementation): a shared bucket or a restored database would make live originals look
+like orphans. A bucket and prefix, or a directory, belongs to exactly one instance. Deleting a
 whole household's originals is not part of 0.3.
 
 ### Encryption at rest

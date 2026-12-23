@@ -1,6 +1,9 @@
 import type { Extracted, ParsedDoc, ParsedTrade, Sql } from "@finance/core";
 import { expect, test } from "bun:test";
-import { addFile, hid, integration, routes, parseFile } from "./int-support";
+import { Hono } from "hono";
+import type { Env } from "./identity";
+import { fileRoutes } from "./routes/files";
+import { addFile, asOwner, hid, integration, ownerMiddleware, routes, parseFile } from "./int-support";
 
 
 // Synthetic data only.
@@ -94,6 +97,112 @@ integration("fee ledger and spending views", (db) => {
   });
 });
 
+integration("fee depot assignment", (db) => {
+  const rows = async (call: Awaited<ReturnType<typeof routes>>, owner: string) => (await call(owner, "GET", "/fees")).json;
+
+  test("an assigned depot survives a re-parse, adds no row, and another household can neither see nor set it", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const doc = evidence([buy("2025-03-14", 150)], { account: undefined });
+    const file = await addFile(sql, "as-a", "dep.pdf", "dep", "application/pdf", "as-a");
+    await parseFile(sql, file, extract, parseWith(doc));
+    const id = (await rows(call, "as-a")).items[0].id;
+    expect((await call("as-b", "PUT", `/fees/${id}/account`, { account: "123.456" })).status).toBe(404);
+    expect((await call("as-a", "PUT", `/fees/${id}/account`, { account: "not a depot" })).status).toBe(400);
+    expect((await call("as-a", "PUT", `/fees/${id}/account`, {})).status).toBe(400);
+    expect((await call("as-a", "PUT", `/fees/${id}/account`, { account: "123.456" })).status).toBe(200);
+    await parseFile(sql, file, extract, parseWith(doc));
+    const after = await rows(call, "as-a");
+    expect(after.items).toHaveLength(1);
+    expect(after.items[0]).toMatchObject({ account: null, assigned: "123.456", countedUnder: null });
+    expect(after.depots).toEqual(["123.456"]);
+    expect((await rows(call, "as-b")).items).toEqual([]);
+    expect((await call("as-a", "PUT", `/fees/${after.items[0].id}/account`, { account: null })).status).toBe(200);
+    expect((await rows(call, "as-a")).items[0].assigned).toBeNull();
+  });
+
+  type Item = { id: string; account: string | null; assigned: string | null; countedUnder: string | null; possibleDuplicate: string | null };
+  const flat = (owner: string, sql: Sql) => async (name: string, account: string | undefined) =>
+    parseFile(sql, await addFile(sql, owner, `${owner}-${name}`, "dep", "application/pdf", `${owner}-${name}`), extract, parseWith(evidence([custody("2025-03-31", 500)], { account })));
+
+  test("an unnumbered same-day custody fee after a numbered one counts and is flagged", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    await flat("as-c", sql)("a", "111");
+    await flat("as-c", sql)("b", undefined);
+    const got = await rows(call, "as-c");
+    expect(got.fees).toEqual([{ year: 2025, kind: "custody", amount: "1000", n: 2 }]);
+    expect(got.items.find((f: Item) => f.account === null)).toMatchObject({ countedUnder: null, possibleDuplicate: "111" });
+  });
+
+  test("in the other order both count and the unnumbered one is flagged", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    await flat("as-d", sql)("a", undefined);
+    await flat("as-d", sql)("b", "111");
+    const got = await rows(call, "as-d");
+    expect(got.fees).toEqual([{ year: 2025, kind: "custody", amount: "1000", n: 2 }]);
+    expect(got.items.find((f: Item) => f.account === null)).toMatchObject({ countedUnder: null, possibleDuplicate: "111" });
+  });
+
+  test("only a member's assignment to the twin's depot leaves a fee out; another depot keeps both", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    await flat("as-e", sql)("a", "111");
+    await flat("as-e", sql)("b", undefined);
+    const items: Item[] = (await rows(call, "as-e")).items;
+    const open = items.find((f) => f.account === null)!;
+    expect((await call("as-e", "PUT", `/fees/${items.find((f) => f.account)!.id}/account`, { account: "222" })).status).toBe(409);
+    await call("as-e", "PUT", `/fees/${open.id}/account`, { account: "111" });
+    expect((await rows(call, "as-e")).fees).toEqual([{ year: 2025, kind: "custody", amount: "500", n: 1 }]);
+    await call("as-e", "PUT", `/fees/${open.id}/account`, { account: "222" });
+    expect((await rows(call, "as-e")).fees).toEqual([{ year: 2025, kind: "custody", amount: "1000", n: 2 }]);
+    // Depot 222's own document arrives: the assigned row stays but is left out, so the fee counts once.
+    await flat("as-e", sql)("c", "222");
+    const got = await rows(call, "as-e");
+    expect(got.fees).toEqual([{ year: 2025, kind: "custody", amount: "1000", n: 2 }]);
+    expect(got.items.filter((f: Item) => f.countedUnder === null).map((f: Item) => f.account).sort()).toEqual(["111", "222"]);
+  });
+
+  test("an assignment survives a re-parse that fails reconciliation or yields no fees", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const doc = evidence([buy("2025-03-14", 150)], { account: undefined });
+    const file = await addFile(sql, "as-f", "dep.pdf", "dep", "application/pdf", "as-f");
+    await parseFile(sql, file, extract, parseWith(doc));
+    await call("as-f", "PUT", `/fees/${(await rows(call, "as-f")).items[0].id}/account`, { account: "123" });
+    for (const broken of [evidence([buy("2025-03-14", 150)], { account: undefined, reconciled: false }), evidence([], { account: undefined })]) {
+      await parseFile(sql, file, extract, parseWith(broken));
+      expect((await rows(call, "as-f")).items).toEqual([]);
+      await parseFile(sql, file, extract, parseWith(doc));
+      expect((await rows(call, "as-f")).items[0].assigned).toBe("123");
+    }
+  });
+
+  test("one depot written with and without dots is listed and stored once", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    await flat("as-g", sql)("a", "123.456");
+    await parseFile(sql, await addFile(sql, "as-g", "u.pdf", "dep", "application/pdf", "as-g-u"), extract, parseWith(evidence([buy("2025-03-14", 150)], { account: undefined })));
+    const open = (await rows(call, "as-g")).items.find((f: Item) => f.account === null);
+    expect((await call("as-g", "PUT", `/fees/${open.id}/account`, { account: "123456" })).status).toBe(200);
+    expect((await rows(call, "as-g")).depots).toEqual(["123.456"]);
+    expect((await sql`select v.value from files f, jsonb_each_text(f.fee_depots) v where f.household_id = ${hid(sql, "as-g")}`).map((r) => r.value)).toEqual(["123.456"]);
+  });
+
+  test("a fee private to one person is neither listed for nor assignable by another", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const file = await addFile(sql, "as-p", "dep.pdf", "dep", "application/pdf", "as-p");
+    await parseFile(sql, file, extract, parseWith(evidence([buy("2025-03-14", 150)], { account: undefined })));
+    const id = (await rows(call, "as-p")).items[0].id;
+    const other = await asOwner(sql, "as-p-other");
+    await sql`update fees set private_to = ${other.userId} where id = ${id}`;
+    expect(await rows(call, "as-p")).toEqual({ fees: [], items: [], depots: [], sharedDepots: [] });
+    expect((await call("as-p", "PUT", `/fees/${id}/account`, { account: "1" })).status).toBe(404);
+  });
+});
+
 /** An account with one file, ready for direct booking inserts. */
 async function ledger(sql: Sql, owner: string) {
   const file = await addFile(sql, owner, "konto.pdf", "rep", "application/pdf", `ledger-${owner}`);
@@ -156,6 +265,57 @@ integration("spending and insights netting", (db) => {
     expect(rows).toContainEqual({ month: "2025-03", category: "food.groceries", amount: "-10000", n: 1 });
     expect((await call(b, "GET", "/spending?from=2025-03&to=2025-03")).json.rows).toEqual([{ month: "2025-03", category: "food.groceries", amount: "-777", n: 1 }]);
     expect((await call("net-nobody", "GET", "/insights?month=2025-03")).json.facts).toEqual([]);
+  });
+});
+
+integration("money in and spending", (db) => {
+  test("uncategorised money in is not netted against spending; a refund in an expense category is", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const owner = "in-a";
+    const book = await ledger(sql, owner);
+    await book("2025-03-10", -10000, "food.groceries");
+    await book("2025-03-11", 1500, "food.groceries", "Refund");
+    await book("2025-03-12", -2000, "other.uncategorised", "Kiosk Nord");
+    await book("2025-03-13", 250000, "other.uncategorised", "MUSTER ANNA");
+    const uncategorised = await book("2025-03-14", 40000, "other.uncategorised", "MUSTER ANNA");
+    await sql`update transactions set category_id = null where id = ${uncategorised}`;
+    // A month with only unknown money in still is a month, with nothing spent.
+    await book("2025-04-02", 9000, "other.uncategorised", "MUSTER ANNA");
+
+    const app = new Hono<Env>();
+    app.use("*", ownerMiddleware(sql));
+    app.route("/v1", fileRoutes());
+    const summary = (await (await app.request("/v1/summary/monthly", { headers: { "x-owner": owner } })).json()) as { months: unknown[] };
+    expect(summary.months).toEqual([
+      { month: "2025-03", income: null, spending: "10500", saved: null },
+      { month: "2025-04", income: null, spending: "0", saved: null },
+    ]);
+    expect((await call(owner, "GET", "/spending?from=2025-03&to=2025-04")).json.rows).toEqual([
+      { month: "2025-03", category: "food.groceries", amount: "-8500", n: 2 },
+      { month: "2025-03", category: "other.uncategorised", amount: "-2000", n: 1 },
+    ]);
+    const facts = (await call(owner, "GET", "/insights?month=2025-03")).json.facts as { id: string; statement: string }[];
+    expect(facts.find((f) => f.id === "spend.total")?.statement).toBe("Spending in 2025-03 was CHF 105.00.");
+  });
+});
+
+integration("paybacks in the monthly summary", (db) => {
+  test("a payback of a booking that is not spending does not lower money out", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const owner = "back-a";
+    const book = await ledger(sql, owner);
+    await book("2025-03-10", -10000, "food.groceries");
+    const transfer = await book("2025-03-11", -50000, "transfer.own", "MUSTER ANNA");
+    const payback = await book("2025-03-12", 40000, "other.uncategorised", "MUSTER ANNA");
+    await call(owner, "POST", `/transactions/${transfer}/reimbursements`, { incomeId: payback });
+
+    const app = new Hono<Env>();
+    app.use("*", ownerMiddleware(sql));
+    app.route("/v1", fileRoutes());
+    const summary = (await (await app.request("/v1/summary/monthly", { headers: { "x-owner": owner } })).json()) as { months: unknown[] };
+    expect(summary.months).toEqual([{ month: "2025-03", income: null, spending: "10000", saved: null }]);
   });
 });
 
