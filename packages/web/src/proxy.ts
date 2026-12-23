@@ -10,4 +10,8 @@ export function proxy(request: NextRequest) {
   return NextResponse.redirect(new URL("/signin", request.nextUrl), 307);
 }
 
-export const config = { matcher: ["/((?!api/auth|_next|signin|.*\\..*).*)"] };
+/**
+ * `/api/files` (the upload) is left out: Next buffers the body of a matched request and cuts it off
+ * at 10 MB. Its handler refuses cross-site and signed-out requests itself, before reading the body.
+ */
+export const config = { matcher: ["/((?!api/auth|api/files$|_next|signin|.*\\..*).*)"] };
