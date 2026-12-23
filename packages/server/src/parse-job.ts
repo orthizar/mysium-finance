@@ -1,6 +1,7 @@
-import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedStatement, type Scoped } from "@finance/core";
-const { and, eq, isNull } = orm;
+import { db, extractDocument, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedEvidence, type ParsedStatement, type Scoped } from "@finance/core";
+const { and, eq, isNull, or, sql: q } = orm;
 import { chosen, stillWanted, userParser } from "./choice";
+type SQL = NonNullable<ReturnType<typeof and>>;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
 import { keepingUserData } from "./keep-user-data";
@@ -106,6 +107,9 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   // 3. A second short transaction writes everything; the reconcile, overlap and foreign-account decisions are made inside it.
   await run((sql) => db(sql).transaction((tx) => keepingUserData(tx, file, async () => {
     const hid = file.householdId;
+    // Trades, fees and holdings without a depot number have no unique key: parses of one household
+    // take turns, from before this file's rows are deleted until its new ones are committed.
+    await tx.execute(q`select pg_advisory_xact_lock(hashtextextended(${`evidence|${hid}`}, 0))`);
     if (!(await stillWanted(tx, file))) return;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
     // Nothing parsed, nothing to replace the rows with: what the file booked before stays.
@@ -150,44 +154,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       });
       // A document that does not reconcile may be misread, or read by the wrong parser: no rows from it.
       if (!r.reconciled) return;
-      for (const t of r.trades) {
-        await tx
-          .insert(trades)
-          .values({
-            householdId: file.householdId,
-            privateTo: file.privateTo,
-            fileId,
-            kind: t.kind,
-            tradeDate: t.date,
-            isin: t.isin ?? null,
-            name: t.name ?? null,
-            units: t.units == null ? null : String(t.units),
-            price: t.price == null ? null : String(t.price),
-            gross: BigInt(t.gross),
-            commission: BigInt(t.commission),
-            tax: BigInt(t.tax),
-            total: BigInt(t.total),
-            box: t.box ?? null,
-            dedupeKey: tradeKey(t),
-          })
-          .onConflictDoNothing({ target: [trades.householdId, trades.dedupeKey] });
-      }
-      // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
-      // Only reconciled documents write fees; the key is the document's, not the file's, so the same document twice adds its fees once.
-      for (const f of feeRows(r)) {
-        // A row stored without a depot (006 backfill, or an older parse) is the same fee: drop it, or /fees counts it twice.
-        if (f.account) await tx.delete(fees).where(and(visibleTo(fees, hid, viewerOf(file)), eq(fees.dedupeKey, f.legacyKey), isNull(fees.account)));
-        await tx
-          .insert(fees)
-          .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, account: f.account ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
-          .onConflictDoNothing({ target: [fees.householdId, fees.dedupeKey] });
-      }
-      for (const h of r.holdings) {
-        await tx
-          .insert(holdings)
-          .values({ householdId: file.householdId, privateTo: file.privateTo, fileId, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
-          .onConflictDoNothing({ target: [holdings.householdId, holdings.asOf, holdings.isin] });
-      }
+      await storeEvidence(tx, file, r);
       return;
     }
     // A booking confirmation duplicates a statement row and is kept as evidence only. A document
@@ -212,6 +179,88 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     });
     if (books && !taken && (cover?.ok ?? true)) await storeStatement(tx, file, r);
   })));
+}
+
+/**
+ * Trades and holdings, never counted twice for anybody (fees differ, see below). Two rows are kept
+ * apart only when both name a depot and the numbers differ, or neither is visible to the same person (two members'
+ * private documents). Otherwise the row already stored wins. Without a number, a trade is the same
+ * row when its content is, a holding when date and security are.
+ *
+ * A new shared row is compared with every row of the household, private ones included: their owner
+ * would see both. A new private row is compared with shared rows and its owner's. A skip says
+ * nothing to the uploader. A numbered row replaces the unnumbered one of identical content in the
+ * same scope, but only when no row of its depot exists anywhere in the household, so the insert
+ * that follows cannot fail and leave nothing behind.
+ */
+async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow, r: ParsedEvidence) {
+  const hid = file.householdId;
+  const account = r.account ?? null;
+  const own = { householdId: hid, privateTo: file.privateTo, fileId: file.id, account };
+
+  type Table = typeof trades | typeof fees | typeof holdings;
+  /** The rows somebody who sees the new one may see too. */
+  const comparable = (table: Table) => (file.privateTo ? visibleTo(table, hid, file.privateTo) : eq(table.householdId, hid));
+  const exists = async (table: Table, where: SQL) => (await tx.select({ id: table.id }).from(table).where(where).limit(1)).length > 0;
+
+  /**
+   * Whether the trade or holding is already stored, after replacing an unnumbered one. `content`
+   * matches an identical row, `position` the rows that are the same when a number is missing or both
+   * name this depot.
+   */
+  const stored = async (table: typeof trades | typeof holdings, content: SQL, position: SQL = content) => {
+    if (!account) return exists(table, and(comparable(table), position)!);
+    if (await exists(table, and(eq(table.householdId, hid), eq(table.account, account), position)!)) return true;
+    const scope = file.privateTo ? eq(table.privateTo, file.privateTo) : isNull(table.privateTo);
+    await tx.delete(table).where(and(eq(table.householdId, hid), scope, isNull(table.account), content));
+    return exists(table, and(comparable(table), isNull(table.account), position)!);
+  };
+
+  for (const t of r.trades) {
+    const dedupeKey = tradeKey(t);
+    if (await stored(trades, eq(trades.dedupeKey, dedupeKey))) continue;
+    await tx
+      .insert(trades)
+      .values({
+        ...own,
+        kind: t.kind,
+        tradeDate: t.date,
+        isin: t.isin ?? null,
+        name: t.name ?? null,
+        units: t.units == null ? null : String(t.units),
+        price: t.price == null ? null : String(t.price),
+        gross: BigInt(t.gross),
+        commission: BigInt(t.commission),
+        tax: BigInt(t.tax),
+        total: BigInt(t.total),
+        box: t.box ?? null,
+        dedupeKey,
+      })
+      .onConflictDoNothing();
+  }
+  // Fees are a separate ledger: the cash is already a statement booking, so no booking is made here.
+  // Only reconciled documents write fees; the key is the document's, not the file's.
+  for (const f of feeRows(r)) {
+    // Unlike trades, a numbered and an unnumbered fee of the same key are both kept, so that they
+    // can be flagged as a possible duplicate. Each only meets its own kind.
+    const same = account
+      ? and(eq(fees.householdId, hid), eq(fees.dedupeKey, f.dedupeKey))!
+      : and(comparable(fees), isNull(fees.account), eq(fees.dedupeKey, f.dedupeKey))!;
+    if (await exists(fees, same)) continue;
+    await tx
+      .insert(fees)
+      .values({ ...own, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
+      .onConflictDoNothing();
+  }
+  for (const h of r.holdings) {
+    const position = and(eq(holdings.asOf, h.date), eq(holdings.isin, h.isin))!;
+    const content = and(position, eq(holdings.units, String(h.units)), eq(holdings.value, BigInt(h.value)))!;
+    if (await stored(holdings, content, position)) continue;
+    await tx
+      .insert(holdings)
+      .values({ ...own, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
+      .onConflictDoNothing();
+  }
 }
 
 interface FileRow {

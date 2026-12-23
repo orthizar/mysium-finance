@@ -6,6 +6,7 @@ import { money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
 import { PrivateBadge } from "@/components/private-badge";
 import { Actions, type DocActions } from "./actions";
+import { DeleteDocument } from "./delete";
 import { Review, type ReviewTxn } from "./review";
 
 interface Detail {
@@ -32,7 +33,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
   const p = d.parse;
   return (
     <div className="space-y-4">
-      <Link href="/documents" className="text-sm text-brand-ink">← Documents</Link>
+      <Link href="/documents" className="inline-flex min-h-11 items-center text-sm text-brand-ink">← Documents</Link>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">{KIND[d.file.kind] ?? d.file.kind}</h1>
         {isPrivate(d.file) && <PrivateBadge />}
@@ -46,7 +47,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
       {p && p.checks.length > 0 && (
         <ul className="grid gap-1 text-sm">
           {p.checks.map((c, i) => (
-            <li key={`${i}-${c.name}`} className={c.ok ? "text-good" : "text-critical"}>
+            <li key={`${i}-${c.name}`} className={c.ok ? "text-good-ink" : "text-critical-ink"}>
               {c.ok ? "✓" : "✗"} {c.name}
               {!c.ok && ` — expected ${money(c.expected)}, parsed ${money(c.actual)}`}
             </li>
@@ -55,6 +56,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
       )}
       {d.actions && <Actions fileId={d.file.id} actions={d.actions} />}
       <Review fileId={d.file.id} pages={p?.pages ?? []} txns={d.transactions} mime={d.file.mime} />
+      <DeleteDocument id={d.file.id} name={d.file.name} />
     </div>
   );
 }

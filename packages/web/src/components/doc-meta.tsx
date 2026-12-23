@@ -34,10 +34,10 @@ export function StatusChip({ f }: { f: Pick<FileRow, "status" | "job" | "state">
       : f.job === "queued" || f.job === "running"
       ? ["Parsing", "bg-muted text-muted-foreground"]
       : f.status === "ok"
-        ? ["Reconciled", "bg-good/15 text-good"]
+        ? ["Reconciled", "bg-good/15 text-good-ink"]
         : f.status === "review"
-          ? ["Needs review", "bg-warning/15 text-warning"]
-          : ["Failed", "bg-critical/15 text-critical"];
+          ? ["Needs review", "bg-warning/15 text-warning-ink"]
+          : ["Failed", "bg-critical/15 text-critical-ink"];
   return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${cls}`}>{label}</span>;
 }
 
