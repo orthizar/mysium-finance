@@ -43,6 +43,12 @@ test("compose: a one-shot migrate service is the only holder of the owner secret
   }
 });
 
+// release-please rewrites these lines at a release; until then a stale one names an image without the service's command.
+test("compose: every server service runs the same image", () => {
+  const { migrate, backend, worker } = compose.services as Record<string, { image?: string }>;
+  expect(new Set([migrate!.image, backend!.image, worker!.image]).size).toBe(1);
+});
+
 test("the init script applies exactly the hardening the integration harness tests against", async () => {
   const { HARDENING } = await import("./int-support");
   const script = read("../../../scripts/postgres-init/10-finance-roles.sh").replace(/\s+/g, " ");
