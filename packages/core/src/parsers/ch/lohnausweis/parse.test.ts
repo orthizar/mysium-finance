@@ -279,3 +279,47 @@ test("a certificate that does not reconcile is evidence for review and creates n
   expect(good.reconciled).toBe(true);
   expect(good.txns).toEqual([]);
 });
+
+const onPage = (page: number, y1: number, ws: [number, string][]): Word[] =>
+  ws.map(([x0, t]) => ({ page, text: t, x0, x1: x0 + 20, y0: y1 - 8, y1 }));
+const yearCert = (page: number, year: string): Word[] => [
+  ...onPage(page, 30, [[40, "Zeitraum"], [100, `01.01.${year}`], [160, "bis"], [200, `31.12.${year}`]]),
+  ...onPage(page, 302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]),
+  ...onPage(page, 471, [[67, "8"], [74, "Bruttolohn"], [520, "1'000.00"]]),
+  ...onPage(page, 533, [[64, "11."], [77, "Nettolohn"], [520, "1'000.00"]]),
+];
+const twoPages = [{ width: 595, height: 842 }, { width: 595, height: 842 }];
+
+test("certificates for two periods with equal totals are not reconciled", () => {
+  const r = parseLohnausweis({ pages: twoPages, words: [...yearCert(1, "2024"), ...yearCert(2, "2025")] });
+  expect(r.reconciled).toBe(false);
+});
+
+test("a second certificate cut off before Ziffer 11 is not silently dropped", () => {
+  const cut = [
+    ...onPage(2, 302, [[66, "1."], [76, "Lohn"], [520, "2'000.00"]]),
+    ...onPage(2, 471, [[67, "8"], [74, "Bruttolohn"], [520, "2'000.00"]]),
+  ];
+  const r = parseLohnausweis({ pages: twoPages, words: [...yearCert(1, "2025"), ...cut] });
+  expect(r.reconciled).toBe(false);
+});
+
+test("a second certificate cut off before Ziffer 8 is told by its Ziffer 1", () => {
+  const second = (label: string, amt: string) =>
+    parseLohnausweis({ pages: twoPages, words: [...yearCert(1, "2025"), ...onPage(2, 302, [[66, "1."], [76, label], [520, amt]])] });
+  expect(second("Lohn", "2'000.00").reconciled).toBe(false);
+  expect(second("Salaire", "2'000.00").reconciled).toBe(false);
+  expect(second("Lohn", "1'000.00").reconciled).toBe(true);
+  // An attachment's numbered list is not a certificate.
+  expect(second("Spesenpauschale", "500.00").reconciled).toBe(true);
+});
+
+test("a repeated page with an unreadable year row is not another period", () => {
+  const page = (n: number, yearRow: boolean): Word[] => [
+    ...(yearRow ? onPage(n, 114, [[112, "E"], [126, "01.01.2025"], [190, "31.12.2025"]]) : []),
+    ...yearCert(n, "2025").filter((w) => w.y1 > 130),
+    ...onPage(n, 700, [[76, "Ferien"], [120, "01.07.2025"], [180, "-"], [210, "31.07.2025"]]),
+  ];
+  const r = parseLohnausweis({ pages: twoPages, words: [...page(1, true), ...page(2, false)] });
+  expect(r.reconciled).toBe(true);
+});
