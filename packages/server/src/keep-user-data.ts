@@ -7,7 +7,7 @@ import { orm, schema, type Db, type Tx } from "@finance/core";
 import { visible, type Ctx } from "./scope";
 
 const { and, desc, eq, inArray, isNull, ne, or, sql } = orm;
-const { accounts, categories, parses, reimbursements, reparseCarry, transactions } = schema;
+const { accounts, categories, parses, receipts, reimbursements, reparseCarry, transactions } = schema;
 
 /** A booking as it was, with what it takes to recognise it among new ones. */
 export interface Mark {
@@ -31,7 +31,7 @@ export interface Mark {
   detailsRank: number;
 }
 
-export type Carried = { category: string; booking: Mark } | { expense: Mark; income: Mark };
+export type Carried = { category: string; booking: Mark } | { expense: Mark; income: Mark } | { receipt: string; matched: Mark };
 
 export interface Row {
   id: string;
@@ -124,7 +124,11 @@ async function setAside(tx: Tx, householdId: string, fileId: string) {
     .from(reimbursements)
     .where(and(eq(reimbursements.householdId, householdId), or(inArray(reimbursements.expenseId, ids), inArray(reimbursements.incomeId, ids))));
   const labelled = locked.filter((r) => r.source === "user" && r.category);
-  if (!labelled.length && !links.length) return;
+  const split = await tx
+    .select({ id: receipts.id, booking: receipts.transactionId })
+    .from(receipts)
+    .where(and(eq(receipts.householdId, householdId), eq(receipts.status, "applied"), inArray(receipts.transactionId, ids)));
+  if (!labelled.length && !links.length && !split.length) return;
   const own = await bookings(tx).where(and(eq(transactions.householdId, householdId), eq(transactions.fileId, fileId)));
   const marks = new Map(own.map((r) => [r.id, markOf(r, own)]));
   const elsewhere = links.flatMap((l) => [l.expense, l.income]).filter((id) => !marks.has(id));
@@ -137,6 +141,10 @@ async function setAside(tx: Tx, householdId: string, fileId: string) {
   }
   for (const r of labelled) {
     const data: Carried = { category: r.category!, booking: marks.get(r.id)! };
+    await tx.insert(reparseCarry).values({ householdId, fileId, data });
+  }
+  for (const s of split) {
+    const data: Carried = { receipt: s.id, matched: marks.get(s.booking!)! };
     await tx.insert(reparseCarry).values({ householdId, fileId, data });
   }
   for (const l of links) {
@@ -160,7 +168,7 @@ async function current(tx: Tx, householdId: string, m: Mark): Promise<Row | unde
 
 /** Put back whatever can now be placed with certainty; newest first, and newer input wins. */
 async function putBack(tx: Tx, householdId: string) {
-  const entries = await tx.select({ id: reparseCarry.id, data: reparseCarry.data }).from(reparseCarry).where(eq(reparseCarry.householdId, householdId)).orderBy(desc(reparseCarry.createdAt));
+  const entries = await tx.select({ id: reparseCarry.id, data: reparseCarry.data, at: reparseCarry.createdAt }).from(reparseCarry).where(eq(reparseCarry.householdId, householdId)).orderBy(desc(reparseCarry.createdAt));
   for (const e of entries) {
     const c = e.data as Carried;
     if ("category" in c) {
@@ -177,6 +185,18 @@ async function putBack(tx: Tx, householdId: string) {
       if (!expense || !income) continue;
       // An income pays back one expense only: a link made since then stays.
       await tx.insert(reimbursements).values({ householdId, expenseId: expense.id, incomeId: income.id }).onConflictDoNothing({ target: reimbursements.incomeId });
+    } else if ("receipt" in c) {
+      const [r] = await tx
+        .select({ status: receipts.status, booking: receipts.transactionId, changed: receipts.updatedAt })
+        .from(receipts)
+        .where(and(eq(receipts.id, c.receipt), eq(receipts.householdId, householdId)));
+      // Removed, linked again or changed by a person since: what was set aside is out of date.
+      if (r && r.status === "applied" && !r.booking && r.changed <= e.at) {
+        const t = await current(tx, householdId, c.matched);
+        const [taken] = t ? await tx.select({ id: receipts.id }).from(receipts).where(and(eq(receipts.householdId, householdId), eq(receipts.transactionId, t.id), eq(receipts.status, "applied"))) : [];
+        if (!t || taken) continue;
+        await tx.update(receipts).set({ transactionId: t.id }).where(and(eq(receipts.id, c.receipt), eq(receipts.householdId, householdId)));
+      }
     } else continue;
     await tx.delete(reparseCarry).where(and(eq(reparseCarry.id, e.id), eq(reparseCarry.householdId, householdId)));
   }

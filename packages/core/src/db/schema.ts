@@ -19,6 +19,7 @@ import {
   numeric,
   pgRole,
   pgTable,
+  pgView,
   primaryKey,
   real,
   text,
@@ -422,6 +423,54 @@ export const settings = pgTable(
     foreignKey({ name: "settings_user_id_fkey", columns: [t.userId], foreignColumns: [users.id] }),uniqueIndex("settings_household_key").on(t.householdId, t.key).where(sql`${t.userId} is null`),
     uniqueIndex("settings_household_user_key").on(t.householdId, t.userId, t.key).where(sql`${t.userId} is not null`),],
 );
+
+// 024_receipts: what a model read from a receipt photo, and the split a person made of it
+export const receipts = pgTable(
+  "receipts",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    householdId: uuid("household_id").notNull(),
+    privateTo: uuid("private_to"),
+    fileId: uuid("file_id").notNull(),
+    transactionId: uuid("transaction_id"),
+    status: text().$type<"review" | "applied">().notNull().default("review"),
+    merchant: text().notNull().default(""),
+    receiptDate: date("receipt_date", { mode: "string" }),
+    currency: text().notNull().default("CHF"),
+    total: rappen("total").notNull(),
+    items: jsonb().$type<ReceiptItem[]>().notNull().default(sql`'[]'`),
+    provider: text().notNull(),
+    model: text().notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({ name: "receipts_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "receipts_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
+    foreignKey({ name: "receipts_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
+    foreignKey({ name: "receipts_transaction_id_fkey", columns: [t.transactionId], foreignColumns: [transactions.id] }).onDelete("set null"),
+    check("receipts_status_check", sql`${t.status} in ('review', 'applied')`),
+    unique("receipts_file_id_key").on(t.fileId),
+    uniqueIndex("receipts_transaction_key").on(t.transactionId).where(sql`${t.status} = 'applied'`),
+    index("receipts_household").on(t.householdId),
+  ],
+);
+
+/** One line of a receipt. `amount` is integer Rappen; `categoryId` null means "the booking's category". */
+export interface ReceiptItem {
+  name: string;
+  amount: number;
+  categoryId: string | null;
+}
+
+/** 024: the splits that count, per booking and category (a security_invoker view: RLS applies). */
+export const receiptParts = pgView("receipt_parts", {
+  transactionId: uuid("transaction_id").notNull(),
+  categoryId: text("category_id").notNull(),
+  total: rappen("total").notNull(),
+  upto: rappen("upto").notNull(),
+  before: rappen("before").notNull(),
+}).existing();
 
 // 004_ingest_tokens
 export const ingestTokens = pgTable(

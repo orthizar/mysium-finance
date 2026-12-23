@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { KIND, StatusChip } from "@/components/doc-meta";
-import { backend } from "@/lib/api";
+import { backend, backendJson } from "@/lib/api";
+import { categories } from "@/lib/categories";
+import type { Data } from "@/lib/receipt";
 import { money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
 import { PrivateBadge } from "@/components/private-badge";
+import { Receipt } from "./receipt";
 import { Review, type ReviewTxn } from "./review";
 
 interface Detail {
@@ -28,6 +31,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
   if (r.status === 404) notFound();
   const d = (await r.json()) as Detail;
   const p = d.parse;
+  const receipt = d.file.kind === "receipt" ? await Promise.all([backendJson<Data>(`/v1/files/${d.file.id}/receipt`), categories()]) : undefined;
   return (
     <div className="space-y-4">
       <Link href="/documents" className="text-sm text-brand-ink">← Documents</Link>
@@ -51,6 +55,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
           ))}
         </ul>
       )}
+      {receipt && <Receipt fileId={d.file.id} data={receipt[0]} categories={receipt[1].categories} />}
       <Review fileId={d.file.id} pages={p?.pages ?? []} txns={d.transactions} mime={d.file.mime} />
     </div>
   );

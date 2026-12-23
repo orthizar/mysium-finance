@@ -1,4 +1,4 @@
-import { Busy, inferenceTargetFromEnv, jobs, Unavailable, type Gate, type Inference, type Sql } from "@finance/core";
+import { Busy, inferenceTargetFromEnv, jobs, Unavailable, type Gate, type Inference, type Runner, type Sql } from "@finance/core";
 import { workerRun, type Run } from "./scope";
 
 /**
@@ -28,7 +28,7 @@ export class NotOptedIn extends Error {
   }
 }
 
-export async function mayProcess(sql: Sql, householdId: string, fileId: string): Promise<boolean> {
+export async function mayProcess(sql: Runner, householdId: string, fileId: string): Promise<boolean> {
   const [r] = await sql`select llm_file_allowed(${householdId}, ${fileId}) as ok`;
   return r?.ok === true;
 }
@@ -48,7 +48,7 @@ export function consented(inference: Inference, allowed: () => Promise<boolean>)
 }
 
 /**
- * A job that needs a model. None exists yet: receipts (#23) and the layout fallback (#24) add theirs.
+ * A job that needs a model: receipts (./receipts.ts), later the layout fallback (#24).
  * Its payload names one document, `fileId`, and it sends the model nothing but that document: the
  * opt-ins are checked for that file.
  */
