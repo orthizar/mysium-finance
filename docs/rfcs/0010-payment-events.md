@@ -1,4 +1,4 @@
-# RFC 0010: Pending payments from phone notifications
+# RFC 0010: Payments from phone notifications, and bookings with several sources
 
 - Status: Draft
 - Author: @orthizar
@@ -8,9 +8,10 @@
 
 ## Summary
 
-An iPhone Shortcuts automation sends a payment event to Mysium Finance when a card is used or a
-banking or TWINT app notifies. The event is shown as a **pending payment** and matched to the
-statement booking when that arrives. An event is never a booking.
+An iPhone Shortcuts automation sends a payment event when a card is used or a banking or TWINT
+app notifies. The event creates a **booking** that lists and totals treat like any other. When the
+statement arrives, both are kept as **sources** of one booking, which is shown and counted once.
+The same model applies to every source of a booking.
 
 ## Motivation
 
@@ -54,53 +55,91 @@ One small, fixed parser per source, tested with invented samples. No model. A no
 parser does not recognise is **discarded and not stored**; only a per-source counter of
 discarded events is kept, so a changed app wording is noticed.
 
-### Storage
+### One booking, several sources
 
-A new table `payment_events`: household, member, `private_to`, source, time, amount in Rappen,
-currency, merchant, an idempotency key, and the matched transaction. Raw text is never stored.
-Events are private to the sending member by default, and row-level security applies.
+A new table `booking_sources` holds every sighting of a payment: the booking it belongs to, the
+kind (statement, camt.053, CSV, receipt, confirmation, wallet, notification), the file or event,
+and what that source said (amount in Rappen, currency, date and time, merchant text). Nothing a
+source said is overwritten. `private_to` and row-level security apply. Raw notification text is
+never stored.
 
-### No double counting
+`transactions` stays the single row that lists and totals read, so nothing has to deduplicate at
+query time. Its fields are chosen from its sources:
+
+| Field | Taken from, first that has it |
+|---|---|
+| Anything the user set | the user |
+| Amount, currency, booking date, account | statement, camt.053, CSV; else the event |
+| Time of purchase, merchant name | wallet, notification; else the statement text |
+| Items | receipt |
+
+A booking with no statement, camt.053 or CSV source is **unconfirmed** and is marked as such.
+
+The list shows one row with a badge per source; opening it shows what each source recorded and
+where they differ.
+
+### Matching
 
 - A retried request has the same idempotency key and is stored once.
-- Events with the same member, amount and currency within a few minutes from **different**
-  sources are one payment (Wallet and the bank both notify). From the same source they stay two.
-- A booking matches an event by amount, currency and a date window. A match hides the event.
-  An ambiguous match is left for a person to decide.
+- Events from **different** phone sources with the same member, amount and currency within a few
+  minutes are one payment. From the same source they stay two.
+- A statement line joins an unconfirmed booking with the same account, amount and currency within
+  a date window. Each line and each event is used once, so two equal purchases stay two bookings.
+- An ambiguous match is not guessed: both stay, flagged as a possible duplicate, and the user
+  merges or splits them. Every automatic match can be undone.
+- A foreign-currency event may differ from the CHF booking; it is matched only by the user.
 
-### In totals
+The user assigns each card and app to an account once, so events carry an account.
 
-Pending payments are listed and summed **separately**. They are not part of balances, budgets,
-"Money out", insights or exports. An event still unmatched after 45 days is marked as such and
-can be dismissed. Incoming money and refunds are out of scope for the first version.
+### Totals and balances
+
+Unconfirmed bookings count in lists, "Money out", budgets and insights, and totals say how much
+of them is unconfirmed. Balances and reconciliation use statement sources only.
+
+Deleting or re-reading a statement removes its sources. A booking with other sources falls back to
+unconfirmed; one without any is removed. User-set data stays with the booking.
+
+### Rules this changes
+
+AGENTS.md says a parse that does not reconcile creates no bookings. That stays for documents.
+Accepting this RFC adds one exception: a phone event creates an unconfirmed booking, which never
+enters a balance or a reconciliation.
 
 ## Security and privacy
 
 Banking notifications can contain balances, names, messages and one-time codes. The user
-chooses which apps the automation forwards; the server keeps only the parsed fields above and
-never logs request bodies. The endpoint is the second public route after `/api/ingest`: it needs
-TLS, a size limit of a few kilobytes and a rate limit. A stolen `events` token can add false
-pending entries, which touch no totals and can be deleted by revoking the token.
+chooses which apps the automation forwards; the server keeps only the parsed fields and never
+logs request bodies. The endpoint is the second public route after `/api/ingest`: it needs TLS,
+a size limit of a few kilobytes and a rate limit. A stolen `events` token can add false
+unconfirmed bookings, which now do appear in totals: revoking a token offers to remove
+everything it created.
 
 No real notification may be committed: samples are invented.
 
 ## Alternatives considered
 
-- **Booking directly from events.** Rejected: no document total can check them.
+- **Keep events apart from bookings as "pending".** The first draft. Rejected by the maintainer:
+  they should behave like bookings.
+- **One booking row per source, hidden at query time.** Rejected: every total, export and budget
+  would have to deduplicate, and one missed query counts money twice.
+- **Overwrite the event when the statement arrives.** Rejected: loses where it was recorded and
+  the richer data.
 - **Bank APIs or screen scraping.** A non-goal: no stored bank credentials.
-- **Forwarding bank e-mail or SMS alerts.** Works on older iOS, but few banks send per-payment
-  alerts and mail carries far more than a payment.
 - **A model to read notification text.** Rejected for now: fixed formats, private content.
 
 ## Rollout and compatibility
 
-One migration (next free number) and a new route; nothing changes for existing instances until a
-user creates an `events` token. First the Wallet source, then one notification source at a time
-after its text has been verified on a device. An Android sender can use the same endpoint later.
+1. `booking_sources`, filled from existing bookings and evidence; no visible change.
+2. The list and detail views show sources.
+3. The `events` token and endpoint, with the Wallet source.
+4. One notification source at a time, after its text has been captured on a device.
+
+An Android sender can use the same endpoint later.
 
 ## Open questions
 
-1. Private to the sender by default (proposed), or shared when the matched account is shared?
-2. Which apps first?
-3. Is 45 days the right age for an unmatched event?
-4. Should pending payments appear in budgets, clearly marked (proposed: no)?
+1. An unconfirmed booking that a later statement covers but does not contain (declined, refunded
+   or misread): keep counting it and flag it, or stop counting it until the user decides
+   (proposed)?
+2. Private to the sending member by default (proposed), or the privacy of the assigned account?
+3. Which banking apps first?
