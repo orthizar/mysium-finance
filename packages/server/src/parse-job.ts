@@ -19,6 +19,13 @@ async function readAndExtract(file: { sha256: string; mime: string }): Promise<E
 /** Whose rows a parse of this file may compare with: the person the file is private to, else its uploader (nobody for a legacy shared file). */
 export const viewerOf = (f: { privateTo: string | null; uploadedBy: string | null }) => f.privateTo ?? f.uploadedBy;
 
+/**
+ * The account a document names when nothing is booked from it (a scan, evidence). Not `account`,
+ * which means bookings: `llm_file_allowed` asks a private account's owner before the file goes to a
+ * model. Every parse written sets `consentKeys`, which says these keys were recorded.
+ */
+const readAccount = (r: { account?: string }) => (r.account ? { readAccount: r.account } : {});
+
 /** Whether a parse may create an account, a statement and bookings. */
 export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: string }): boolean {
   return r.reconciled && !r.proof && !!r.account;
@@ -77,7 +84,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
     await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
     await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
-    const base = { fileId, householdId: file.householdId, parser: parserId(file.kind), parserVersion: versionOf(parserId(file.kind)) };
+    const base = { fileId, householdId: file.householdId, parser: parserId(file.kind), parserVersion: versionOf(parserId(file.kind)), consentKeys: true };
     if (!r) {
       await tx.insert(parses).values({ ...base, status: "review", pages: pdf.pages, error: note ?? (ocr ? "read by OCR; no parser for this document type yet" : "no parser for this document type yet") });
       return;
@@ -88,9 +95,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       // and a single misread character in a booking text changes its dedupe key, so the same
       // money would be booked twice; a misread amount can also cancel out in the totals. The
       // parse is kept, in review, so the user sees what was read and can upload the original.
-      // `ocrAccount`, not `account`: nothing is booked, but that account's owner is asked before this goes to a model.
-      const read = r.kind !== "evidence" && r.account ? { ocrAccount: r.account } : {};
-      await tx.insert(parses).values({ ...base, status: "review", checks: r.checks, pages: pdf.pages, summary: { kind: r.kind, ocr: true, count: 0, ...read }, error: OCR_NOT_BOOKED });
+      await tx.insert(parses).values({ ...base, status: "review", checks: r.checks, pages: pdf.pages, summary: { kind: r.kind, ocr: true, count: 0, ...readAccount(r) }, error: OCR_NOT_BOOKED });
       return;
     }
     const status = r.reconciled ? "ok" : "review";
@@ -101,7 +106,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
         status,
         checks: r.checks,
         pages: pdf.pages,
-        summary: { kind: "evidence", doc: r.doc, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0 },
+        summary: { kind: "evidence", doc: r.doc, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0, ...readAccount(r) },
       });
       for (const t of r.trades) {
         await tx
@@ -208,6 +213,7 @@ async function parseCamtFile(run: Run, file: FileRow) {
       householdId: file.householdId,
       parser: "camt053",
       parserVersion: versionOf("camt053"),
+      consentKeys: true,
       status: ok ? "ok" : error ? "failed" : "review",
       checks,
       pages: [],

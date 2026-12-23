@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "0dc46fca-7f47-4c0c-9611-a09bc4f5a36d",
+  "id": "24ebfc9e-f375-41a0-bbf9-6a9b9e7d9334",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -3092,6 +3092,19 @@
     },
     {
       "schema": "public",
+      "table": "jobs",
+      "name": "busy_count",
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "0",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "memberships",
       "name": "household_id",
       "type": "uuid",
@@ -3294,6 +3307,19 @@
       "notNull": true,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "parses",
+      "name": "consent_keys",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
       "generated": null,
       "identity": null,
       "entityType": "columns"

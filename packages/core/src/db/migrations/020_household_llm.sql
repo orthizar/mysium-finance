@@ -6,6 +6,9 @@
 
 alter table households add column if not exists llm_enabled boolean default false not null;
 alter table memberships add column if not exists llm_enabled boolean default false not null;
+-- Parses from before this column did not record every account they read: false until parsed again.
+alter table parses add column if not exists consent_keys boolean default false not null;
+alter table jobs add column if not exists busy_count integer default 0 not null;
 
 -- The switch: an admin of the household in context.
 create or replace function set_household_llm(p_enabled boolean)
@@ -44,6 +47,7 @@ end $$;
 --  * the owner of everything private it holds: the file, its statements and bookings, the accounts
 --    they belong to (a shared file can feed a private account), and any account whose number a parse
 --    of it read, booked or not;
+--  * nothing while a current parse predates `consent_keys`: it may name an account nobody recorded;
 --  * the uploader, unless a clean parse booked it: a scan, an unknown layout or a parse in review can
 --    concern anyone's account, and its uploader is the one to ask. No known uploader: no.
 create or replace function llm_file_allowed(p_household uuid, p_file uuid)
@@ -62,7 +66,7 @@ create or replace function llm_file_allowed(p_household uuid, p_file uuid)
       select upper(regexp_replace(n.number, '\s', '', 'g')) as number
       from public.parses p
       cross join lateral (
-        select p.summary->>'account' union all select p.summary->>'ocrAccount'
+        select p.summary->>'account' union all select p.summary->>'readAccount'
         union all select jsonb_array_elements_text(case when jsonb_typeof(p.summary->'accounts') = 'array' then p.summary->'accounts' else '[]' end)
       ) n(number)
       where p.file_id = p_file and n.number <> ''
@@ -75,6 +79,7 @@ create or replace function llm_file_allowed(p_household uuid, p_file uuid)
     )
     select exists (select 1 from public.households h where h.id = p_household and h.llm_enabled)
       and exists (select 1 from f)
+      and not exists (select 1 from public.parses p where p.file_id = p_file and p.current and not p.consent_keys)
       and not exists (select 1 from owners o where o.owner is not null and o.owner not in (select user_id from opted))
       and (
         (exists (select 1 from public.parses p where p.file_id = p_file and p.current and p.status = 'ok') and exists (select 1 from booked))
