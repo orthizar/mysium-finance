@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { registry, versionOf } from "./index";
 import { hashSources, parserSources } from "./version";
 
-const ids = [...registry.map((p) => p.id), "camt053", "csv"];
+const ids = registry.map((p) => p.id);
 const names = (id: string) => parserSources(id).map((f) => f.slice(f.indexOf("/src/") + 5));
 
 test("each version is a short hash that stays the same between calls", () => {
@@ -18,6 +18,8 @@ test("each version is a short hash that stays the same between calls", () => {
 
 test("a parser's version covers its module, the shared code and the host rules, not other parsers", () => {
   expect(names("postfinance.rep")).toEqual(["parsers/common.ts", "parsers/contract.ts", "parsers/host.ts", "parsers/postfinance/rep/index.ts", "pdf.ts"]);
+  expect(names("camt053")).toEqual(["parsers/camt053.ts", "parsers/common.ts", "parsers/host.ts", "parsers/xml.ts"]);
+  expect(names("csv")).toEqual(["parsers/common.ts", "parsers/csv.ts", "parsers/host.ts"]);
   expect(names("postfinance.tax")).toContain("parsers/postfinance/interest-table.ts");
 });
 
