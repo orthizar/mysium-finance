@@ -45,7 +45,9 @@ Run the commands in `packages/core`.
 - [ ] `bun scripts/check.ts <dir>` over as many of your statements as you have: all reconcile. It
       only reads files whose names `detect` claims. Report the counts in the PR ("47/47").
 
-camt.053 and CSV are not plug-ins yet: they live directly in `parsers/`.
+camt.053 and CSV are plug-ins too, for text documents (`input: "text"`): the modules are
+`parsers/camt053.ts` and `parsers/csv.ts`, and their fixtures are `<case>.input.json` with the
+content as `data` (CSV: also `mapping`), expecting a list of statements.
 
 ### Worked example: Musterbank
 

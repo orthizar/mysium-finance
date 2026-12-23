@@ -168,10 +168,11 @@ Where the code differs from the text above:
 - **Versions stay derived, per parser.** `PARSER_VERSION` had become a source hash before
   implementation, so there is no hand-bumped `version` field and no "bump it" rule in CI.
   `versionOf(id)` hashes the parser's module, everything it imports at run time (shared helpers,
-  `pdf.ts`) and `host.ts`. `camt053` and `csv` hash their module and imports. A document without a
+  `pdf.ts`) and `host.ts`. A document without a
   parser hashes all sources, so it shows as outdated when a parser appears or changes.
-- **Seven parsers** moved: the six listed and `ch.lohnausweis`. `camt053` and `csv` do not fit
-  `parse(doc) -> ParseResult` (several statements, a user mapping) and are not plug-ins yet.
+- **Nine parsers**: the six listed, `ch.lohnausweis`, `camt053` and `csv`. The last two read text
+  (`input: "text"`, `DocInput.data`, `DocInput.mapping`); `ParseResult` may be a list of
+  statements (camt.053), and the host gates each. They keep their ids, so no migration.
 - **Host rules** live in `host.ts` and are applied by `parse()`, the only way `parse-job.ts` runs a
   parser. A `total` check is required for statements that may book and for evidence with trades or
   holdings. Single-booking proofs and evidence with fields only (card interest, e-tax statement)
