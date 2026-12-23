@@ -2,12 +2,16 @@ import { existsSync } from "node:fs";
 import Link from "next/link";
 import { backendJson } from "@/lib/api";
 import { SHORTCUT_PATH } from "@/lib/shortcut";
+import { StorageCheck, type StorageReport } from "./storage-check";
 import { Tokens, type Token } from "./tokens";
 
 export const metadata = { title: "Settings" };
 
 export default async function Settings() {
-  const { tokens } = await backendJson<{ tokens: Token[] }>("/v1/tokens");
+  const [{ tokens }, { storage }] = await Promise.all([
+    backendJson<{ tokens: Token[] }>("/v1/tokens"),
+    backendJson<{ storage?: StorageReport | null }>("/v1/status"),
+  ]);
   const signed = existsSync(SHORTCUT_PATH);
   return (
     <div className="space-y-6">
@@ -23,7 +27,20 @@ export default async function Settings() {
           <Link href="/accounts" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4">
             Accounts
           </Link>
+          <Link href="/investments" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4">
+            Investments and prices
+          </Link>
         </div>
+      </section>
+
+      {storage !== undefined && <StorageCheck report={storage} />}
+
+      <section className="space-y-2 rounded-xl border border-border bg-card p-4">
+        <h2 className="font-medium">CSV imports</h2>
+        <p className="text-sm text-muted-foreground">Describe your bank’s CSV export once, so that uploads of it can be read and checked.</p>
+        <Link href="/settings/csv" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4 text-sm">
+          CSV mappings
+        </Link>
       </section>
 
       <section className="space-y-3 rounded-xl border border-border bg-card p-4">

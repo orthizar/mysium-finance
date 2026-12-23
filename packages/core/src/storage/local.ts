@@ -1,14 +1,49 @@
-import { access, constants, mkdir, open, readdir, readFile, rename, stat, unlink } from "node:fs/promises";
+import { access, constants, mkdir, open, readdir, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import { BlobNotFoundError, keyOf, sha256Of, type BlobRef, type BlobStore } from "./types";
 
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
 
 /** Blobs as files: `<root>/<ab>/<sha256>`. */
 export class LocalStore implements BlobStore {
-  constructor(readonly root: string) {}
+  /**
+   * `volumeDir` is set in a container image (FINANCE_VOLUME_DIR): originals outside a mount are lost
+   * with the container. That directory itself must be on one; another one only gets a warning.
+   */
+  constructor(
+    readonly root: string,
+    private readonly container: { volumeDir?: string; mountinfo?: string } = {},
+  ) {}
 
   private path(sha256: string) {
     return `${this.root}/${keyOf(sha256)}`;
+  }
+
+  /** Creates the directory when it is missing, as `put` would, and writes and removes a file in it. */
+  async check() {
+    await this.checkWritable();
+    await this.checkMounted();
+  }
+
+  private async checkMounted() {
+    const { volumeDir, mountinfo = "/proc/self/mountinfo" } = this.container;
+    if (!volumeDir) return;
+    const root = await realpath(this.root);
+    if (onMount(root, await readFile(mountinfo, "utf8"))) return;
+    const why = `FINANCE_FILES_DIR "${this.root}" is not on a mounted volume: originals would be lost when the container is replaced`;
+    if (root === volumeDir) throw new Error(`${why}. Mount a volume there (compose.yaml: files:${volumeDir})`);
+    console.warn(`WARNING: ${why}`);
+  }
+
+  private async checkWritable() {
+    const probe = `${this.root}/.check-${crypto.randomUUID()}`;
+    try {
+      await mkdir(this.root, { recursive: true });
+      await (await open(probe, "wx")).close();
+      await unlink(probe);
+    } catch (e) {
+      const { code, message } = e as NodeJS.ErrnoException;
+      throw new Error(`cannot store originals in FINANCE_FILES_DIR "${this.root}" (${code ?? message}): it must be a directory this process (uid ${process.getuid?.() ?? "?"}) can write to`);
+    }
   }
 
   async put(bytes: Uint8Array) {
@@ -73,15 +108,27 @@ export class LocalStore implements BlobStore {
       if (!/^[0-9a-f]{2}$/.test(dir)) continue;
       for (const name of await entries(`${this.root}/${dir}`)) {
         // Temporary files and anything somebody else put there are not blobs.
-        if (/^[0-9a-f]{64}$/.test(name) && name.startsWith(dir)) yield { sha256: name };
+        if (!/^[0-9a-f]{64}$/.test(name) || !name.startsWith(dir)) continue;
+        const modified = (await statOf(`${this.root}/${dir}/${name}`))?.mtime;
+        if (modified) yield { sha256: name, modified }; // else deleted since the directory was read
       }
     }
   }
 }
 
-async function sizeOf(path: string): Promise<number | undefined> {
+/** Whether `path` or a directory above it, other than `/`, is a mount point (`/proc/self/mountinfo`, field 5). */
+function onMount(path: string, mountinfo: string): boolean {
+  return mountinfo.split("\n").some((line) => {
+    const point = line.split(" ")[4]?.replace(/\\([0-7]{3})/g, (_, o) => String.fromCharCode(parseInt(o, 8)));
+    return !!point && point !== "/" && (path === point || path.startsWith(`${point}/`));
+  });
+}
+
+const sizeOf = async (path: string) => (await statOf(path))?.size;
+
+async function statOf(path: string) {
   try {
-    return (await stat(path)).size;
+    return await stat(path);
   } catch (e) {
     if (missing(e)) return undefined;
     throw e;

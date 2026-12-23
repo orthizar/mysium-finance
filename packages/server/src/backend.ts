@@ -1,3 +1,4 @@
+import { cryptoSetting } from "@finance/core";
 import { Hono } from "hono";
 import { openDatabase } from "./database";
 import { authMiddleware, requiredIssuer, type Env } from "./identity";
@@ -7,6 +8,7 @@ import { csvRoutes } from "./routes/csv";
 import { fileRoutes, MAX_UPLOAD } from "./routes/files";
 import { householdRoutes } from "./routes/household";
 import { money } from "./routes/money";
+import { priceRoutes } from "./routes/prices";
 import { receiptRoutes } from "./routes/receipts";
 import { ingestRoute, sqlDeps, tokenRoutes } from "./routes/tokens";
 import { blobs } from "./store";
@@ -17,7 +19,8 @@ import { blobs } from "./store";
  * here directly: POST /api/ingest, authenticated by a per-device ingest token.
  */
 const ISSUER = requiredIssuer(process.env.OIDC_ISSUER); // before anything touches the database
-blobs(); // a misconfigured store stops the start, not the first upload
+await blobs().check(); // a misconfigured or unusable store stops the start, not the first upload
+cryptoSetting(); // so does a misspelled price source
 const llm = providerInfo(); // so does a half-set inference configuration
 const sql = await openDatabase();
 const INTERNAL = (await Bun.file(process.env.FINANCE_INTERNAL_TOKEN_FILE ?? "/run/secrets/internal_token").text()).trim();
@@ -40,5 +43,6 @@ app.route("/v1", receiptRoutes(llm));
 app.route("/v1", csvRoutes());
 app.route("/v1", householdRoutes(llm));
 app.route("/v1", accountRoutes());
+app.route("/v1", priceRoutes());
 
 export default { port: Number(process.env.PORT ?? 8080), fetch: app.fetch, maxRequestBodySize: MAX_UPLOAD };

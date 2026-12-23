@@ -3,6 +3,7 @@
  * reviewable). Order matters only for a file name two parsers both claim: the first wins.
  */
 import { parser as camt053 } from "./camt053";
+import { parser as ech0196 } from "./ch/ech0196";
 import { parser as lohnausweis } from "./ch/lohnausweis";
 import type { DocInput, Parser } from "./contract";
 import { parser as csv } from "./csv";
@@ -21,7 +22,8 @@ export function register(p: Parser): void {
   list.push(p);
 }
 
-for (const p of [rep, kk, kkInterest, dep, tax, cre, lohnausweis, camt053, csv]) register(p);
+// ech0196 first: it detects by content, which wins a tie with a file name.
+for (const p of [ech0196, rep, kk, kkInterest, dep, tax, cre, lohnausweis, camt053, csv]) register(p);
 
 export const byKind = (kind: string): Parser | undefined => list.find((p) => p.kind === kind);
 

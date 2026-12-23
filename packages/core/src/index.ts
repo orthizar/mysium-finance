@@ -1,5 +1,6 @@
 export * from "./pdf";
 export * from "./ocr";
+export * from "./iban";
 export * from "./strip-metadata";
 export * from "./parsers";
 export * from "./counterparty";
@@ -16,4 +17,5 @@ export * from "./categories";
 export * from "./categorise";
 export * from "./insights";
 export * from "./storage";
+export * from "./prices";
 export * from "./inference";

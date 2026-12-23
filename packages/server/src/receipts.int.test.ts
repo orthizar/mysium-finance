@@ -134,14 +134,16 @@ integration("receipts (migration 024)", (database) => {
     expect(await apply("bruno", id, t, [{ ...LINES[0], categoryId: "transfer.internal" }, LINES[1]])).toMatchObject({ status: 400 });
     expect(await spending("bruno")).toEqual(before);
     expect((await apply("bruno", id, t)).status).toBe(200);
-    expect(await spending("bruno")).toMatchObject({ "food.groceries": [-333, 1], "other.uncategorised": [-667 - 999 + 100, 3] });
-    expect((await app()("bruno", "GET", "/summary/monthly")).json.months[0].spending).toBe("1899");
+    expect(await spending("bruno")).toMatchObject({ "food.groceries": [-333, 1], "other.uncategorised": [-667 - 999, 2] }); // uncategorised money in is no spending
+    expect((await app()("bruno", "GET", "/summary/monthly")).json.months[0].spending).toBe("1999");
     expect((await app()("bruno", "GET", `/transactions/${t}`)).json.receipt).toMatchObject({ fileId: id, items: LINES });
 
     // A second receipt cannot take the same booking.
     const other = await scan("bruno");
     expect((await view("bruno", other)).candidates).toEqual([]);
     expect(await apply("bruno", other, t)).toMatchObject({ status: 409, json: { code: "taken" } });
+    // It stays a receipt while its split counts: the review inbox actions refuse it.
+    expect(await app()("bruno", "POST", `/files/${id}/archive`)).toMatchObject({ status: 409, json: { code: "already_parsed" } });
     // An applied receipt is not read again.
     expect(await app()("bruno", "POST", `/files/${id}/receipt/read`)).toMatchObject({ status: 409, json: { code: "applied" } });
 

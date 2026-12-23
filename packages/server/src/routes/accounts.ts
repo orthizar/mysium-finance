@@ -1,7 +1,7 @@
 import { orm, schema } from "@finance/core";
 import { Hono } from "hono";
 import type { Env } from "../identity";
-import { ctxOf, dbOf, txOf, visible, type Ctx } from "../scope";
+import { ctxOf, dbOf, lockPrivacy, txOf, visible, type Ctx } from "../scope";
 import { fail } from "./errors";
 
 const { and, asc, eq, inArray, isNull, sql: q } = orm;
@@ -67,6 +67,7 @@ export function accountRoutes() {
     }
     if (typeof want !== "boolean") return fail(c, "invalid");
     if (!UUID.test(id)) return fail(c, "not_found");
+    await lockPrivacy(txOf(c), ctx.householdId);
     const d = dbOf(c);
     const [a] = await d.select({ id: accounts.id, number: accounts.number, kind: accounts.kind, privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.id, id), visible(accounts, ctx))).for("update");
     if (!a) return fail(c, "not_found");

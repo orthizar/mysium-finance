@@ -58,7 +58,7 @@ dbTest("008 on a seeded database: stragglers of an old backend are tagged, NOT N
     await sql`insert into categories (id, owner, name, kind) values ('anna.custom', 'anna', 'Mein Konto', 'expense')`;
     expect((await sql`select count(*)::int as n from files where household_id is null`)[0]!.n).toBe(2);
 
-    await migrate(sql); // 008
+    await migrateBefore(sql, "017"); // 008 to 016; 017 replaces a key that 008 adds
 
     for (const t of ENFORCED) expect({ t, untagged: (await sql.unsafe(`select 1 from ${t} where household_id is null`)).length }).toEqual({ t, untagged: 0 });
     // Every row sits in the household that carries its owner string, carl included (a household was made for him).
@@ -91,8 +91,9 @@ dbTest("008 on a seeded database: stragglers of an old backend are tagged, NOT N
     await sql.unsafe(SQL_008);
     expect(await snap()).toBe(rows);
     expect(await shape()).toBe(shapes);
-    await migrate(sql);
+    await migrateBefore(sql, "017");
     expect(await snap()).toBe(rows);
+    await migrate(sql);
 
     // The swapped keys: unique within a household, free across households.
     const [a] = await sql`select id from households where legacy_owner = 'anna'`;

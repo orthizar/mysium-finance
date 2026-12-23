@@ -1,9 +1,9 @@
 import { alias, bigintsToStrings, CATEGORIES, computeAggregates, jobs, merchantKey, orm, schema, VALID, type Db, } from "@finance/core";
 import { Hono, type Context } from "hono";
-import { totalFees } from "../fee-key";
+import { DEPOT_NUMBER, depotId, depotLabels, depotLists, resolveFees, totalFees } from "../fee-key";
 import { forgetHeld } from "../keep-user-data";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
-import { categoriesOf, ctxOf, dbOf, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
+import { categoriesOf, ctxOf, dbOf, netsSpending, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
 
 const { and, count, desc, eq, gt, inArray, isNull, lt, notInArray, or, sql: q } = orm;
 const { budgets, categories, fees, files, goals, receiptParts, receipts, reimbursements, rules, settings, transactions } = schema;
@@ -16,6 +16,7 @@ const asDate = (s: string | null): Date | null => (s === null ? null : new Date(
 /**
  * The `net` CTE shared by /spending and /insights: reimbursement income rows are dropped and
  * netted against their expenses, for what the caller may see and the months `from` to `to` (`YYYY-MM`).
+ * Uncategorised money in is dropped too (`netsSpending`).
  * A payback the caller may not see (a private income) nets nothing: the aggregate must not carry it.
  * A booking split by a receipt appears once per category, the parts adding up to its net amount to
  * the Rappen (rounded cumulatively): count bookings with `count(distinct id)`.
@@ -43,7 +44,7 @@ function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
       })
       .from(t)
       .leftJoin(p, eq(p.transactionId, t.id))
-      .where(and(visible(t, ctx), notInArray(t.id, incomeIds), q`to_char(${t.bookingDate}, 'YYYY-MM') between ${from} and ${to}`)),
+      .where(and(visible(t, ctx), notInArray(t.id, incomeIds), netsSpending(t), q`to_char(${t.bookingDate}, 'YYYY-MM') between ${from} and ${to}`)),
   );
 }
 
@@ -159,17 +160,56 @@ export function money() {
     return c.json({ from, to, rows: bigintsToStrings(rows), merchants: bigintsToStrings(merchants) });
   });
 
+  const feeRowsOf = (c: Context<Env>) =>
+    dbOf(c)
+      .select({
+        id: fees.id,
+        date: q<string>`${fees.feeDate}::text`,
+        kind: fees.kind,
+        isin: fees.isin,
+        account: fees.account,
+        // A printed depot wins; else the one a member chose (kept on the file, so it outlives the row).
+        assigned: q<string | null>`case when ${fees.account} is null then ${files.feeDepots} ->> ${fees.dedupeKey} end`,
+        amount: q<string>`${fees.amount}::text`,
+        private: q<boolean>`${fees.privateTo} is not null`,
+        dedupeKey: fees.dedupeKey,
+        fileId: fees.fileId,
+      })
+      .from(fees)
+      .leftJoin(files, and(eq(files.id, fees.fileId), visible(files, ctxOf(c))))
+      .where(visible(fees, ctxOf(c)))
+      .orderBy(desc(fees.feeDate), fees.dedupeKey);
+
   /**
-   * What investments cost, per year and kind. Reporting detail from fund documents; never added to bookings.
-   * `amount` is integer Rappen as a string (a bigint sum), like the totals of /summary/monthly.
+   * What investments cost. Reporting detail from fund documents; never added to bookings.
+   * `fees`: totals per year and kind. `items`: every fee; one with `countedUnder` was assigned to a
+   * depot that already has it and is in no total. Each `amount` is integer Rappen as a string.
+   * `depots`: the depot numbers the caller can see; `sharedDepots`: those to offer for a shared fee.
    */
   app.get("/fees", async (c) => {
-    const d = dbOf(c);
-    const rows = await d
-      .select({ date: q<string>`${fees.feeDate}::text`, kind: fees.kind, amount: q<string>`${fees.amount}::text` })
-      .from(fees)
-      .where(visible(fees, ctxOf(c)));
-    return c.json({ fees: totalFees(rows as never) });
+    const rows = resolveFees(await feeRowsOf(c));
+    const items = rows.map(({ dedupeKey: _, fileId: __, ...r }) => r);
+    return c.json({ fees: totalFees(rows.filter((r) => r.countedUnder === null) as never), items, ...depotLists(rows) });
+  });
+
+  /** Assign a depot to a fee whose document prints none (`account: null` removes the assignment). */
+  app.put("/fees/:id/account", async (c) => {
+    const body = await c.req.json<{ account?: unknown }>().catch(() => null);
+    const account = typeof body?.account === "string" ? body.account.trim() : body?.account;
+    if (account !== null && typeof account !== "string") return c.json({ error: "account must be a string or null", code: "invalid_depot" }, 400);
+    const rows = await feeRowsOf(c);
+    const row = rows.find((r) => r.id === c.req.param("id"));
+    if (!row) return c.json({ error: "not found" }, 404);
+    if (row.account !== null) return c.json({ error: "the document states the depot", code: "printed_depot" }, 409);
+    // Spelled like the depot already known, never taking a private spelling into a shared fee.
+    const known = account === null ? undefined : depotLabels(row.private ? rows : rows.filter((r) => !r.private)).get(depotId(account));
+    if (account !== null && !known && !DEPOT_NUMBER.test(account)) return c.json({ error: "not a depot number", code: "invalid_depot" }, 400);
+    const depots =
+      account === null
+        ? q`${files.feeDepots} - ${row.dedupeKey}::text`
+        : q`${files.feeDepots} || jsonb_build_object(${row.dedupeKey}::text, ${known ?? account}::text)`;
+    await dbOf(c).update(files).set({ feeDepots: depots }).where(and(eq(files.id, row.fileId), visible(files, ctxOf(c))));
+    return c.json({ ok: true });
   });
 
   /**

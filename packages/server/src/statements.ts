@@ -51,20 +51,25 @@ export function coverage(s: Period & { kind: string }, existing: Stored[]): Chec
   return check("period not already booked from another statement", 0, relevant.length);
 }
 
+/** One decision at a time per household and account number (normalised), until the transaction ends. */
+export async function lockStatements(tx: Tx, householdId: string, number: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`statement|${householdId}|${number}`}, 0))`);
+}
+
 /**
  * `coverage` against what the database holds for this household and account. Statements of
- * `exceptFile` are ignored. The per-account advisory lock serialises parses of the same
+ * `exceptFile` are ignored, and so are statements read from a scan: an original replaces them (scan.ts). The per-account advisory lock serialises parses of the same
  * account, so two files cannot both pass.
  */
 export async function coverageOf(tx: Tx, householdId: string, account: string, s: Period & { kind: string }, exceptFile: string, viewer: string | null): Promise<Check> {
   const number = normaliseAccount(account);
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`statement|${householdId}|${number}`}, 0))`);
+  await lockStatements(tx, householdId, number);
   const rows = await tx
     .select({ start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, kind: files.kind })
     .from(statements)
     .innerJoin(accounts, and(eq(accounts.id, statements.accountId), visibleTo(accounts, householdId, viewer)))
     .innerJoin(files, and(eq(files.id, statements.fileId), visibleTo(files, householdId, viewer)))
-    .where(and(visibleTo(statements, householdId, viewer), eq(accounts.number, number), ne(statements.fileId, exceptFile)));
+    .where(and(visibleTo(statements, householdId, viewer), eq(accounts.number, number), ne(statements.fileId, exceptFile), eq(statements.viaOcr, false)));
   return coverage(s, rows.map((x) => ({ ...x, opening: Number(x.opening), closing: Number(x.closing) })));
 }
 
@@ -104,7 +109,7 @@ export async function foreignAccountIds(tx: Tx, file: { householdId: string; upl
 export const outside = (col: Parameters<typeof notInArray>[0], ids: string[]) => (ids.length ? notInArray(col, ids) : undefined);
 
 /** Insert a statement with its bookings; shared by the PDF, XML and CSV parsers. The account is stored without whitespace, upper case. */
-export async function storeStatement(tx: Tx, file: { id: string; householdId: string; privateTo: string | null; uploadedBy: string | null }, r: ParsedStatement) {
+export async function storeStatement(tx: Tx, file: { id: string; householdId: string; privateTo: string | null; uploadedBy: string | null }, r: ParsedStatement, { viaOcr = false } = {}) {
   const { householdId } = file;
   const fileId = file.id;
   const account = normaliseAccount(r.account);
@@ -130,6 +135,7 @@ export async function storeStatement(tx: Tx, file: { id: string; householdId: st
     opening: BigInt(r.opening),
     closing: BigInt(r.closing),
     reconciled: r.reconciled,
+    viaOcr,
   });
   const seen = new Map<string, number>();
   for (const t of r.txns) {

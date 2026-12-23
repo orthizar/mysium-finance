@@ -1,0 +1,121 @@
+{
+ "synthetic": true,
+ "parser": "ch.ech0196",
+ "name": "steuerauszug.pdf",
+ "pages": [
+  {
+   "width": 595,
+   "height": 842
+  }
+ ],
+ "words": [
+  {
+   "page": 1,
+   "text": "Steuerauszug",
+   "x0": 50,
+   "y0": 80,
+   "x1": 116,
+   "y1": 90
+  },
+  {
+   "page": 1,
+   "text": "2025",
+   "x0": 128,
+   "y0": 80,
+   "x1": 150,
+   "y1": 90
+  },
+  {
+   "page": 1,
+   "text": "Kanton",
+   "x0": 162,
+   "y0": 80,
+   "x1": 195,
+   "y1": 90
+  },
+  {
+   "page": 1,
+   "text": "ZH",
+   "x0": 207,
+   "y0": 80,
+   "x1": 218,
+   "y1": 90
+  },
+  {
+   "page": 1,
+   "text": "Total",
+   "x0": 50,
+   "y0": 100,
+   "x1": 77.5,
+   "y1": 110
+  },
+  {
+   "page": 1,
+   "text": "Steuerwert",
+   "x0": 89.5,
+   "y0": 100,
+   "x1": 144.5,
+   "y1": 110
+  },
+  {
+   "page": 1,
+   "text": "13'456.80",
+   "x0": 156.5,
+   "y0": 100,
+   "x1": 206,
+   "y1": 110
+  },
+  {
+   "page": 1,
+   "text": "Bruttoertrag",
+   "x0": 50,
+   "y0": 120,
+   "x1": 116,
+   "y1": 130
+  },
+  {
+   "page": 1,
+   "text": "A",
+   "x0": 128,
+   "y0": 120,
+   "x1": 133.5,
+   "y1": 130
+  },
+  {
+   "page": 1,
+   "text": "350.00",
+   "x0": 145.5,
+   "y0": 120,
+   "x1": 178.5,
+   "y1": 130
+  },
+  {
+   "page": 1,
+   "text": "Bruttoertrag",
+   "x0": 50,
+   "y0": 140,
+   "x1": 116,
+   "y1": 150
+  },
+  {
+   "page": 1,
+   "text": "B",
+   "x0": 128,
+   "y0": 140,
+   "x1": 133.5,
+   "y1": 150
+  },
+  {
+   "page": 1,
+   "text": "40.13",
+   "x0": 145.5,
+   "y0": 140,
+   "x1": 173,
+   "y1": 150
+  }
+ ],
+ "ech": {
+  "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<taxStatement xmlns=\"http://www.ech.ch/xmlns/eCH-0196/2\" id=\"CH0000000000000000000000000000001\" creationDate=\"2026-01-15T08:00:00\" taxPeriod=\"2025\" periodFrom=\"2025-01-01\" periodTo=\"2025-12-31\" canton=\"ZH\" totalTaxValue=\"13456.80\" totalGrossRevenueA=\"350.00\" totalGrossRevenueB=\"40.13\" totalWithHoldingTaxClaim=\"122.50\" minorVersion=\"22\"><institution name=\"Muster Bank AG\"/><client clientNumber=\"000001\" firstName=\"Anna\" lastName=\"Muster\"/><listOfBankAccounts totalTaxValue=\"10000.00\" totalGrossRevenueA=\"250.00\" totalGrossRevenueB=\"0\" totalWithHoldingTaxClaim=\"87.50\"><bankAccount iban=\"CH9300762011623852957\" bankAccountName=\"Privatkonto\" bankAccountCountry=\"CH\" bankAccountCurrency=\"CHF\" totalTaxValue=\"10000.00\" totalGrossRevenueA=\"250.00\" totalGrossRevenueB=\"0\" totalWithHoldingTaxClaim=\"87.50\"><taxValue referenceDate=\"2025-12-31\" balanceCurrency=\"CHF\" balance=\"10000.00\" value=\"10000.00\"/><payment paymentDate=\"2025-12-31\" amountCurrency=\"CHF\" amount=\"250.00\" grossRevenueA=\"250.00\" grossRevenueB=\"0\" withHoldingTaxClaim=\"87.50\"/></bankAccount></listOfBankAccounts><listOfSecurities totalTaxValue=\"3456.81\" totalGrossRevenueA=\"100.00\" totalGrossRevenueB=\"40.13\" totalWithHoldingTaxClaim=\"35.00\" totalLumpSumTaxCredit=\"0\" totalNonRecoverableTax=\"0\" totalAdditionalWithHoldingTaxUSA=\"0\" totalGrossRevenueIUP=\"0\" totalGrossRevenueConversion=\"0\"><depot depotNumber=\"111.111\"><security positionId=\"1\" isin=\"CH0000000001\" country=\"CH\" currency=\"CHF\" quotationType=\"PIECE\" securityCategory=\"FUND\" securityName=\"Muster Fonds\"><taxValue referenceDate=\"2025-12-31\" quotationType=\"PIECE\" quantity=\"10\" balanceCurrency=\"CHF\" unitPrice=\"100.0005\" value=\"1000.005\"/><payment paymentDate=\"2025-06-30\" quotationType=\"PIECE\" quantity=\"10\" amountCurrency=\"CHF\" grossRevenueA=\"100.00\" grossRevenueB=\"0\" withHoldingTaxClaim=\"35.00\"/></security></depot><depot depotNumber=\"222.222\"><security positionId=\"2\" isin=\"CH0000000001\" country=\"CH\" currency=\"CHF\" quotationType=\"PIECE\" securityCategory=\"FUND\" securityName=\"Muster Fonds\"><taxValue referenceDate=\"2025-12-31\" quotationType=\"PIECE\" quantity=\"20\" balanceCurrency=\"CHF\" unitPrice=\"100\" value=\"2000.00\"/><payment paymentDate=\"2025-06-30\" quotationType=\"PIECE\" quantity=\"10\" amountCurrency=\"CHF\" grossRevenueB=\"40.125\"/></security><security positionId=\"3\" country=\"CH\" currency=\"CHF\" quotationType=\"PIECE\" securityCategory=\"FUND\" securityName=\"Genossenschaft Muster\"><taxValue referenceDate=\"2025-12-31\" quotationType=\"PIECE\" quantity=\"1\" balanceCurrency=\"CHF\" unitPrice=\"456.79\" value=\"456.79\"/><payment paymentDate=\"2025-06-30\" quotationType=\"PIECE\" quantity=\"10\" amountCurrency=\"CHF\" grossRevenueB=\"5.00\" retrocession=\"1\"/></security></depot></listOfSecurities></taxStatement>",
+  "from": "attachment"
+ }
+}

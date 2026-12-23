@@ -59,6 +59,9 @@ begin
   if exists (select from pg_roles where rolname = 'finance_owner') then
     alter table receipts owner to finance_owner;
     alter view receipt_parts owner to finance_owner;
+    -- FORCE binds the owner, which file_has_foreign_private_rows runs as.
+    drop policy if exists owner_read on receipts;
+    create policy owner_read on receipts for select to finance_owner using (true);
   end if;
   if exists (select from pg_roles where rolname = 'finance_app') then
     grant select, insert, update, delete on receipts to finance_app;
@@ -68,6 +71,35 @@ begin
     drop policy if exists worker on receipts;
     execute format('create policy worker on receipts for all to finance_app using (%s) with check (%s)', mine || worker, mine || worker);
   end if;
+end $$;
+
+-- 013's answer to "would deleting this file remove another member's private rows", now with receipts:
+-- their cascade, and the booking a re-parse set a receipt's link aside for.
+create or replace function file_has_foreign_private_rows(p_file uuid) returns boolean
+  language plpgsql stable security definer
+  set search_path = pg_catalog, public, pg_temp
+  as $$
+declare
+  h uuid := public.app_household();
+  me uuid := public.app_user();
+begin
+  if h is null or me is null or not exists (select 1 from public.memberships m where m.household_id = h and m.user_id = me) then
+    raise exception 'not_admin' using errcode = 'FH403';
+  end if;
+  perform public.finance_reads_all(array['public.statements', 'public.transactions', 'public.trades', 'public.holdings', 'public.fees', 'public.reimbursements', 'public.receipts']::regclass[]);
+  return exists (select 1 from public.statements x where x.household_id = h and x.file_id = p_file and x.private_to <> me)
+      or exists (select 1 from public.transactions x where x.household_id = h and x.file_id = p_file and x.private_to <> me)
+      or exists (select 1 from public.trades x where x.household_id = h and x.file_id = p_file and x.private_to <> me)
+      or exists (select 1 from public.holdings x where x.household_id = h and x.file_id = p_file and x.private_to <> me)
+      or exists (select 1 from public.fees x where x.household_id = h and x.file_id = p_file and x.private_to <> me)
+      or exists (select 1 from public.receipts x where x.household_id = h and x.file_id = p_file and x.private_to <> me)
+      or exists (select 1 from public.reimbursements r
+                 join public.transactions e on e.id = r.expense_id
+                 join public.transactions i on i.id = r.income_id
+                 where r.household_id = h and (e.file_id = p_file or i.file_id = p_file) and (e.private_to <> me or i.private_to <> me))
+      -- and what waits for a re-parse (reparse_carry, 018: resolved when this runs, not when it is created)
+      or exists (select 1 from public.reparse_carry c, unnest(array['booking', 'expense', 'income', 'matched']) side
+                 where c.household_id = h and (c.file_id = p_file or c.other_file_id = p_file) and c.data -> side ->> 'privateTo' <> me::text);
 end $$;
 
 reset client_min_messages;

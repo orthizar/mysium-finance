@@ -27,6 +27,9 @@ export function reclassify(kind: string, name: string): string {
   return kind === "unknown" ? kindFromName(name) : kind;
 }
 
+/** The kind that parses this document: a tax statement is known by its content, whatever the file is called. */
+export const kindFor = (kind: string, pdf: PdfText): string => (pdf.ech ? "ech0196" : kind);
+
 /** What parses.parser holds for a file of this kind: the parser's id, else the kind itself. */
 export const parserId = (kind: string): string => byKind(kind)?.id ?? kind;
 
