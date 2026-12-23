@@ -280,6 +280,20 @@ describe("storeFromEnv", () => {
       expect(() => storeFromEnv(env)).not.toThrow("test-secret");
     }
   });
+
+  test("a key pasted into a _FILE variable is not repeated by the read error", () => {
+    for (const pasted of ["pasted-key-0123456789", "k".repeat(5000)]) {
+      const env = { ...s3Env(""), FINANCE_S3_SECRET_ACCESS_KEY: "", FINANCE_S3_SECRET_ACCESS_KEY_FILE: pasted };
+      let thrown: Error | undefined;
+      try {
+        storeFromEnv(env);
+      } catch (e) {
+        thrown = e as Error;
+      }
+      expect(thrown?.message).toMatch(/^cannot read FINANCE_S3_SECRET_ACCESS_KEY_FILE: E[A-Z]+$/);
+      expect(Bun.inspect(thrown)).not.toContain(pasted);
+    }
+  });
 });
 
 describe("copyBlobs", () => {
