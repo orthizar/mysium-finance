@@ -38,6 +38,14 @@ numbers differ, or they are private to different members. Without a number, a tr
 same row when its content is, a holding when date and security are. A fee with a number and one
 without are two rows.
 
+## CSV exports
+
+A CSV export has no layout of its own, so the household describes it in a *mapping* (Settings, CSV
+mappings; `/v1/csv-mappings`): columns, formats, and the cells holding the opening balance, the closing
+balance and the account. The form tests a mapping against a sample that is not stored. At upload the
+file is kept only if a mapping reconciles it: the one picked in the upload form, else the only one
+that does. Exports without a running balance column are rejected.
+
 ## Storing originals
 
 The original documents sit behind the `BlobStore` interface (`packages/core/src/storage`,

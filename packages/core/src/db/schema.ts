@@ -98,6 +98,7 @@ export const files = pgTable(
     docType: text("doc_type"), // the parser id ("postfinance.rep"), or null
     detection: jsonb(), // [{ parser, confidence, reason }]
     state: text().notNull().default("queued"),
+    csvMapping: text("csv_mapping"), // the mapping the uploader picked for a CSV; null means automatic
   },
   (t) => [
     foreignKey({ name: "files_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),

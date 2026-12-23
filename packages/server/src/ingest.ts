@@ -3,12 +3,13 @@
  * `POST /api/ingest` (device token). Content is sniffed by its bytes, never by name or client
  * type; every file that is stored gets a parse job, so nothing disappears unnoticed.
  */
-import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, schema, sniffImage, type BlobStore, type Scoped } from "@finance/core";
+import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, orm, schema, sniffImage, type BlobStore, type Scoped } from "@finance/core";
 import { unzipSync, type UnzipFileInfo } from "fflate";
 import { prestoreBlob, putBlob } from "./blob-gc";
 import { loadMappings, MAX_CSV_BYTES } from "./csv-job";
 import type { DocTypeHint } from "./route";
-import type { Ctx } from "./scope";
+import { visible, type Ctx } from "./scope";
+const { and, eq, inArray } = orm;
 import { blobs } from "./store";
 
 export const MAX_FILE = 50 * 1024 * 1024;
@@ -22,6 +23,8 @@ export interface IngestInput {
   bytes: Uint8Array;
   source: Source;
   hint?: DocTypeHint;
+  /** The CSV mapping the uploader picked, if any. */
+  csvMapping?: string;
 }
 export type SkipReason = "unsupported-type" | "too-large" | "zip-limit" | "empty";
 export interface Ingested {
@@ -107,11 +110,24 @@ export async function ingest(sql: Scoped, who: Ctx, input: IngestInput, store: B
   const kind = found.type === "pdf" ? kindFromName(name) : found.type === "image" ? "receipt" : found.type === "csv" ? "csv" : isCamt053(bytes) ? "camt053" : "xml";
   const [row] = await db(sql)
     .insert(schema.files)
-    .values({ householdId: who.householdId, uploadedBy: who.userId, sha256, name, mime: found.mime, size: bytes.length, kind, source: input.source, hint: input.hint })
+    .values({ householdId: who.householdId, uploadedBy: who.userId, sha256, name, mime: found.mime, size: bytes.length, kind, source: input.source, hint: input.hint, csvMapping: found.type === "csv" ? input.csvMapping : undefined })
     .onConflictDoNothing({ target: [schema.files.householdId, schema.files.sha256] })
     .returning({ id: schema.files.id });
   // No id of the existing file: it may be private to another member, and the answer must not differ.
-  if (!row) return [{ name, duplicate: true }];
+  if (!row) {
+    // Every CSV is stored, so a mapping picked afterwards arrives as a second upload: take it while
+    // nothing is booked from a document the caller can see.
+    const [again] = kind === "csv" && input.csvMapping
+      ? await db(sql)
+          .update(schema.files)
+          .set({ csvMapping: input.csvMapping })
+          .where(and(visible(schema.files, who), eq(schema.files.sha256, sha256), inArray(schema.files.state, ["queued", "review", "held"])))
+          .returning({ id: schema.files.id })
+      : [];
+    if (!again) return [{ name, duplicate: true }];
+    await jobs.enqueue(sql, "parse", { fileId: again.id }, "cpu", who.householdId);
+    return [{ name, id: again.id }];
+  }
   await jobs.enqueue(sql, "parse", { fileId: row.id }, "cpu", who.householdId);
   return [{ name, id: row.id }];
 }
@@ -161,7 +177,7 @@ async function unzip(sql: Scoped, who: Ctx, input: IngestInput, store: BlobStore
   const out: Ingested[] = [];
   for (const e of entries(input.name, input.bytes)) {
     if ("skipped" in e) out.push(e);
-    else out.push(...(await ingest(sql, who, { name: e.name, bytes: e.bytes, source: "zip", hint: input.hint }, store)));
+    else out.push(...(await ingest(sql, who, { name: e.name, bytes: e.bytes, source: "zip", hint: input.hint, csvMapping: input.csvMapping }, store)));
   }
   return out;
 }

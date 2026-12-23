@@ -1,7 +1,7 @@
 import { BlobNotFoundError, registry, type CsvMapping, type Extracted, type ParsedDoc } from "@finance/core";
 import { expect, spyOn, test } from "bun:test";
 
-import { addFile, asOwner, hid, integration, routes, loadMappings, matchOnUpload, parseFile } from "./int-support";
+import { addFile, asOwner, hid, ingest, integration, routes, loadMappings, matchOnUpload, parseFile } from "./int-support";
 import { OCR_NOT_BOOKED } from "./parse-job";
 import { blobs } from "./store";
 
@@ -461,6 +461,28 @@ integration("parse job", (db) => {
     expect(await matchOnUpload(sql, hh, new TextEncoder().encode(csvJan))).toBeUndefined();
     const failing = await matchOnUpload(sql, hh, new TextEncoder().encode(csvJan.replace("Closing;805.25", "Closing;805.26")));
     expect(failing).toMatch(/^CSV skipped: no registered CSV mapping matches this file and reconciles \(failed: /);
+  });
+
+  test("a CSV mapping picked at upload is stored and decides between two that match", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const owner = "p-csv-pick";
+    await call(owner, "PUT", "/csv-mappings", csvMapping);
+    await call(owner, "PUT", "/csv-mappings", { ...csvMapping, name: "Copy / 2" });
+    const tried = await call(owner, "POST", "/csv-mappings/test", { sample: Buffer.from(csvJan).toString("base64"), delimiter: ";", mapping: csvMapping });
+    expect(tried.json.result).toMatchObject({ reconciled: true, count: 3 });
+    const who = await asOwner(sql, owner);
+    const bytes = new TextEncoder().encode(csvJan);
+    // Without a pick it is kept for review; picking a mapping on a second upload of it takes effect.
+    const [first] = await ingest(sql, who, "export.csv", bytes);
+    await parseFile(sql, first!.id!, extract);
+    expect(await currentParse(sql, first!.id!)).toMatchObject({ status: "review", error: expect.stringMatching(/ambiguous/) });
+    const [stored] = await ingest(sql, who, "export.csv", bytes, "Copy / 2");
+    expect(stored!.id).toBe(first!.id!);
+    await parseFile(sql, stored!.id!, extract);
+    expect(await currentParse(sql, stored!.id!)).toMatchObject({ status: "ok", parser: "csv:Copy / 2" });
+    expect((await call(owner, "DELETE", `/csv-mappings?name=${encodeURIComponent("Copy / 2")}`)).status).toBe(200);
+    expect((await call(owner, "GET", "/csv-mappings")).json.mappings.map((m: CsvMapping) => m.name)).toEqual(["Example Bank"]);
   });
 });
 

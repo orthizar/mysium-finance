@@ -64,9 +64,11 @@ export function fileRoutes() {
     const uploads = await uploadsOf(c);
     if (!uploads.length) return c.json({ error: "no file" }, 400);
     if (uploads.reduce((a, f) => a + f.size, 0) > MAX_UPLOAD) return c.json({ error: "too large" }, 413);
+    const body = await c.req.parseBody({ all: true });
+    const hint = asHint(body.hint);
+    const picked = typeof body.mapping === "string" && body.mapping ? body.mapping : undefined;
     const results = [];
-    const hint = asHint((await c.req.parseBody({ all: true })).hint);
-    for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), source: "web", hint })));
+    for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), source: "web", hint, csvMapping: picked })));
     return c.json({ results });
   });
 

@@ -9,7 +9,16 @@ interface Result {
   skipped?: string;
 }
 
-export function Uploader() {
+/** The backend's skip codes in words; an unknown one is shown as it is. */
+const SKIPPED: Record<string, string> = {
+  "unsupported-type": "this file type is not supported",
+  "too-large": "the file is too large",
+  "zip-limit": "the ZIP archive holds too much to expand",
+  empty: "the file is empty",
+};
+
+export function Uploader({ mappings }: { mappings: string[] }) {
+  const [mapping, setMapping] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -22,6 +31,7 @@ export function Uploader() {
     setError(undefined);
     const form = new FormData();
     for (const f of files) form.append("file", f);
+    if (mapping) form.append("mapping", mapping);
     try {
       const r = await fetch("/api/files", { method: "POST", body: form });
       if (!r.ok) throw new Error(`Upload failed (HTTP ${r.status})`);
@@ -37,6 +47,32 @@ export function Uploader() {
   const added = results.filter((r) => r.id).length;
   return (
     <div className="space-y-4">
+      <div className="space-y-1">
+        {mappings.length > 0 && (
+          <>
+            <label htmlFor="csv-mapping" className="block text-sm font-medium">
+              CSV mapping
+            </label>
+            <select
+              id="csv-mapping"
+              value={mapping}
+              disabled={busy}
+              onChange={(e) => setMapping(e.target.value)}
+              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base text-foreground sm:max-w-sm"
+            >
+              <option value="">Automatic (the one that reconciles)</option>
+              {mappings.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+        <Link href="/settings/csv" className="inline-flex min-h-11 items-center text-sm text-brand-ink underline">
+          {mappings.length ? "Manage CSV mappings" : "Set up a CSV mapping to upload CSV exports"}
+        </Link>
+      </div>
       <label
         onDragOver={(e) => (e.preventDefault(), setDrag(true))}
         onDragLeave={() => setDrag(false)}
@@ -65,6 +101,17 @@ export function Uploader() {
           </>
         )}
       </p>
+      {results.some((r) => r.skipped) && (
+        <ul aria-label="Skipped files" className="space-y-1 text-sm">
+          {results
+            .filter((r) => r.skipped)
+            .map((r, i) => (
+              <li key={i} className="break-words">
+                <span className="font-medium">{r.name}</span>: {SKIPPED[r.skipped!] ?? r.skipped}
+              </li>
+            ))}
+        </ul>
+      )}
     </div>
   );
 }
