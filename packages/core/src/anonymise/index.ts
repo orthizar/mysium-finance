@@ -1,5 +1,7 @@
 /**
- * Turns a real document into a shareable fixture (RFC 0005). Default deny: every word is replaced
+ * Turns a real document into a shareable fixture (RFC 0005). PDFs only: text parsers
+ * (`input: "text"`, camt.053 and CSV) have no anonymiser, and every other parser needs a rule in
+ * amounts.ts. Default deny: every word is replaced
  * unless it is punctuation, a currency code or boilerplate listed in the parser's README. Dates are
  * shifted and every figure is new. The output is rebuilt from nothing but page sizes and words, so
  * no metadata, image or hidden layer of the original can come along. It is returned only if it
@@ -45,6 +47,19 @@ const NAMES: Record<string, string> = {
   dep: "DEP_synthetic.pdf",
   lohnausweis: "Lohnausweis_synthetic.pdf",
 };
+
+/** The parsers this tool covers: all that read a PDF, so a new one needs a rule to pass the tests. */
+export const pdfParsers = () => registry.filter((p) => p.input !== "text");
+
+/** The PDF parser `id`, or why it cannot be used. */
+export function pdfParser(id: string) {
+  const parser = registry.find((p) => p.id === id);
+  if (parser?.input === "text")
+    fail(`${parser.id} reads a text export, not a PDF: the anonymiser handles PDFs only. Do not share the export; write a fixture by hand with invented values`);
+  if (!parser) fail(`unknown parser; use one of: ${pdfParsers().map((p) => p.id).join(", ")}`);
+  if (!RULES[parser.id]) fail(`${parser.id} has no anonymiser rule yet; add one to RULES in src/anonymise/amounts.ts`);
+  return parser;
+}
 
 /** The `boilerplate:` list in a parser README's front matter. */
 export function boilerplate(readme: string): string[] {
@@ -508,8 +523,7 @@ export function scan(words: Word[], expected: unknown, phrases: string[][], used
 const counts = (r: ParsedDoc) => (r.kind === "evidence" ? `${r.trades.length}/${r.holdings.length}` : `${r.txns.length}`);
 
 export function anonymise(pdf: PdfText, parserId: string, seed = crypto.getRandomValues(new Uint32Array(1))[0]!): Anonymised {
-  const parser = registry.find((p) => p.id === parserId);
-  if (!parser || !RULES[parserId]) fail(`unknown parser; use one of: ${Object.keys(RULES).join(", ")}`);
+  const parser = pdfParser(parserId);
   // A font may draw letters at private or unassigned code points: they cannot be judged.
   if (pdf.words.some((w) => /[\p{Co}\p{Cn}]/u.test(w.text))) fail("the document uses private-use or unassigned characters, which cannot be checked");
   const run = (input: PdfText): ParsedDoc | undefined => {

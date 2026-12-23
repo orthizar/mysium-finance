@@ -1,4 +1,4 @@
-// Turn your own document into a shareable fixture, locally and offline:
+// PDFs only (not camt.053 or CSV). Turn your own document into a shareable fixture, locally and offline:
 // `bun scripts/anonymise.ts <file.pdf> --parser <id> [--pdf]`. Writes next to the input, or nothing.
 import { basename } from "node:path";
 import { AnonymiseError } from "../src/anonymise";
@@ -10,7 +10,7 @@ const at = args.indexOf("--parser");
 const parser = at >= 0 ? args[at + 1] : undefined;
 const file = args.find((a, i) => !a.startsWith("--") && (at < 0 || i !== at + 1));
 if (!file || !parser) {
-  console.error("usage: bun scripts/anonymise.ts <file.pdf> --parser <id> [--pdf]");
+  console.error("usage: bun scripts/anonymise.ts <file.pdf> --parser <id> [--pdf]\nPDFs only: camt.053 XML and CSV exports cannot be anonymised.");
   process.exit(2);
 }
 try {

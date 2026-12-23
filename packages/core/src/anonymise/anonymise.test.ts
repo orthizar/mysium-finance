@@ -9,7 +9,7 @@ import { GENERATORS } from "../synth";
 import { SYNTHETIC_IBANS } from "../synthetic";
 import { drawPdf } from "../synthetic-pdf";
 import { RULES } from "./amounts";
-import { anonymise, AnonymiseError, boilerplate, scan } from "./index";
+import { anonymise, AnonymiseError, boilerplate, pdfParsers, scan } from "./index";
 import { anonymiseFile } from "./write";
 
 /** A valid Swiss IBAN that is not on the allow-list. */
@@ -221,9 +221,19 @@ test("the final scan catches what the replacement might miss", () => {
   expect(run([], { txns: [{ amount: -29917 }] })).toThrow("original amount");
 });
 
-test("every registered parser is supported, over many seeds", () => {
-  expect(Object.keys(RULES).sort()).toEqual(registry.map((p) => p.id).sort());
-  for (const p of registry) {
+test("text parsers are refused with the reason, before the file is read", async () => {
+  const text = registry.filter((p) => p.input === "text");
+  expect(text.map((p) => p.id).sort()).toEqual(["camt053", "csv"]);
+  for (const p of text) {
+    await expect(anonymiseFile(join(tmp(), "missing"), p.id)).rejects.toThrow("PDFs only");
+    expect(() => anonymise(statement(), p.id, 1)).toThrow("PDFs only");
+  }
+});
+
+test("every registered PDF parser is supported, over many seeds", () => {
+  // Everything not marked `input: "text"`: a new PDF parser without a rule fails here.
+  expect(Object.keys(RULES).sort()).toEqual(pdfParsers().map((p) => p.id).sort());
+  for (const p of pdfParsers()) {
     const dir = new URL(`../parsers/${p.id.replace(".", "/")}/`, import.meta.url).pathname;
     for (const f of readdirSync(`${dir}fixtures`).filter((f) => f.endsWith(".words.json") && !f.includes(".broken"))) {
       const original = JSON.parse(readFileSync(`${dir}fixtures/${f}`, "utf8")) as PdfText;
@@ -245,7 +255,7 @@ test("generated documents of every layout can be anonymised, as words and as ext
 });
 
 test("boilerplate lists hold single words only inside a whole line", () => {
-  for (const p of registry) {
+  for (const p of pdfParsers()) {
     const list = boilerplate(readFileSync(new URL(`../parsers/${p.id.replace(".", "/")}/README.md`, import.meta.url), "utf8"));
     expect(list.length).toBeGreaterThan(0);
     for (const entry of list) {

@@ -87,7 +87,8 @@ starts; [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-parser) has the checklist for
 Your statements never leave your server. The app makes no outbound calls, except to your
 identity provider and, once configured, an inference endpoint of your choice. Never attach
 real statements to issues: describe the layout, or make a sample with the
-[anonymiser](CONTRIBUTING.md#the-anonymiser), which runs on your machine.
+[anonymiser](CONTRIBUTING.md#the-anonymiser), which runs on your machine (PDFs only, not CSV or
+camt.053 exports).
 
 ## Community
 

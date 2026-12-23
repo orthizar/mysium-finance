@@ -11,7 +11,7 @@ A parser is a directory `packages/core/src/parsers/<institution>/<doc>/`
 | File | Content |
 |---|---|
 | `index.ts` | exports `parser: Parser` (`contract.ts`): `id` = `<institution>.<doc>`, `kind`, `detect`, `parse` |
-| `README.md` | what the document is, which printed totals are checked, every tolerance, and the `boilerplate` list for the anonymiser |
+| `README.md` | what the document is, which printed totals are checked, every tolerance, and (PDF parsers) the `boilerplate` list for the anonymiser |
 | `fixtures/<case>.words.json` | `{ "synthetic": true, "generator": "hand", "parser": "<id>", "name": "<file name>", "pages", "words" }` |
 | `fixtures/<case>.expected.json` | the result, amounts in Rappen |
 
@@ -31,12 +31,12 @@ Run the commands in `packages/core`.
       `tolerance: { rappen, reason }` and repeat the reason in the README.
 - [ ] The parser is imported in `parsers/registry.ts`, with a unique `kind`. `detect` claims files
       named `<kind>…`. Do not edit any version: it is derived from your sources.
-- [ ] `README.md` starts with the `boilerplate` list: headings and labels printed on every such
+- [ ] PDF parsers: `README.md` starts with the `boilerplate` list: headings and labels printed on every such
       document. Never a name, place or number of a person. A phrase of two or more words counts
       anywhere. A single word may also be a surname, so list it only as a whole line, `^ … $`, with
       `{d}` for a date, `{n}` a figure, `{i}` a token with a digit, `{b}` an IBAN, `{y}` a year and
       `{*}` anything.
-- [ ] `src/anonymise/amounts.ts` has a rule for your `id` that recomputes the figures your checks
+- [ ] PDF parsers: `src/anonymise/amounts.ts` has a rule for your `id` that recomputes the figures your checks
       derive (an empty rule if none are).
 - [ ] At least one reconciling fixture and one that must not reconcile (`<case>.broken`), made with
       the anonymiser or by hand with invented values (`MUSTER ANNA`, `Pizzeria Roma`, IBAN
@@ -47,7 +47,8 @@ Run the commands in `packages/core`.
 
 camt.053 and CSV are plug-ins too, for text documents (`input: "text"`): the modules are
 `parsers/camt053.ts` and `parsers/csv.ts`, and their fixtures are `<case>.input.json` with the
-content as `data` (CSV: also `mapping`), expecting a list of statements.
+content as `data` (CSV: also `mapping`), expecting a list of statements. The anonymiser does not
+cover them: write their fixtures by hand with invented values.
 
 ### Worked example: Musterbank
 
@@ -177,6 +178,9 @@ await Bun.write(f + ".expected.json", JSON.stringify(parse("musterbank_statement
 ### The anonymiser
 
 `bun scripts/anonymise.ts <file.pdf> --parser <id> [--pdf]` runs offline on your machine.
+
+**PDFs only.** It cannot anonymise camt.053 XML or CSV exports and refuses `--parser camt053` and
+`--parser csv`. Never share such an export; make a sample by hand with invented values.
 
 - Every word is replaced unless it is plain punctuation, a currency code or matches the parser's
   `boilerplate` list. Placeholders have their own shape, not the original's. Amounts and other

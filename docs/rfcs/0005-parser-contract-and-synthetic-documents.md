@@ -185,6 +185,8 @@ Where the code differs from the text above:
 
 Anonymiser and generator:
 
+- **The anonymiser handles PDFs only.** Text parsers (`input: "text"`) are refused; every other
+  registered parser needs a rule, which a test enforces.
 - **Words are merged as parsers read them** (`wordLines`); a fixture does not keep the extraction's
   word splits, so that no fragment of a name can slip through.
 - **Amounts are re-derived by a rule per parser** (`src/anonymise/amounts.ts`), outside the parser

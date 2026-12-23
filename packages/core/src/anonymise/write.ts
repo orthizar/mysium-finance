@@ -3,9 +3,10 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { extractWords, type PdfText } from "../pdf";
 import { drawPdf } from "../synthetic-pdf";
-import { anonymise, AnonymiseError, type Anonymised } from "./index";
+import { anonymise, AnonymiseError, pdfParser, type Anonymised } from "./index";
 
 export async function anonymiseFile(path: string, parserId: string, opts: { pdf?: boolean; seed?: number } = {}): Promise<Anonymised & { files: string[] }> {
+  pdfParser(parserId); // before reading: a CSV or XML file should hear why, not "cannot read"
   let text: PdfText;
   try {
     text = await extractWords(new Uint8Array(await Bun.file(path).arrayBuffer()));

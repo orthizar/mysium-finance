@@ -7,7 +7,7 @@ body:
       value: |
         **Never attach a real statement, not even redacted screenshots or PDFs.** Describe the layout with synthetic values only (placeholders such as `MUSTER ANNA`, `Pizzeria Roma`, invented amounts). You may paste an anonymised excerpt of `bun scripts/dump.ts` output after replacing every name, IBAN, address and amount.
 
-        Want to write it yourself? Follow the [checklist and worked example](https://github.com/orthizar/mysium-finance/blob/main/CONTRIBUTING.md#adding-a-parser). The [anonymiser](https://github.com/orthizar/mysium-finance/blob/main/CONTRIBUTING.md#the-anonymiser) turns your own statement into a shareable sample on your machine.
+        Want to write it yourself? Follow the [checklist and worked example](https://github.com/orthizar/mysium-finance/blob/main/CONTRIBUTING.md#adding-a-parser). The [anonymiser](https://github.com/orthizar/mysium-finance/blob/main/CONTRIBUTING.md#the-anonymiser) turns your own PDF statement into a shareable sample on your machine (PDFs only, not CSV or camt.053 exports).
   - type: input
     id: bank
     attributes:
