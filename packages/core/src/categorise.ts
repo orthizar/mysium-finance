@@ -74,7 +74,7 @@ export function ruleLabel(t: TxnIn, rules: Rule[], ownNames: string[], ownAccoun
 }
 
 const SALARY_MIN = 50000;
-const REFUNDER = /^(health\.insurance|finance\.taxes|shopping\.)/;
+const REFUNDER = /^(health\.(insurance|pharmacy)|finance\.taxes|shopping\.|food\.groceries|housing\.furnishing)/;
 // The word may end a compound (Monatslohn) but not start another one (Lohnsteuer).
 const PAY_TEXT = /(?:LOHN|SALÄR|SALAER|GEHALT|SALAIRE|STIPENDIO)(?:ZAHLUNG)?(?!\p{L})/iu;
 

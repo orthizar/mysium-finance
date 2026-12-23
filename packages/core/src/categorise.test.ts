@@ -56,7 +56,7 @@ test("salary detection leaves refunds, payments, cash, savings and user rules al
 });
 
 test("recurring insurer, tax office and shop refunds stay refunds unless the booking says it is pay", () => {
-  const cases = [["Helsana Versicherungen", "health.insurance"], ["Steueramt Musterdorf", "finance.taxes"], ["Galaxus", "shopping.general"]] as const;
+  const cases = [["Helsana Versicherungen", "health.insurance"], ["Steueramt Musterdorf", "finance.taxes"], ["Galaxus", "shopping.general"], ["Coop Bern", "food.groceries"], ["Migros Bern", "food.groceries"], ["IKEA", "housing.furnishing"], ["Jumbo", "housing.furnishing"], ["Apotheke Muster", "health.pharmacy"]] as const;
   for (const [counterparty, category] of cases) {
     const rows = ["01", "02", "03", "04"].map((m) => ({ amount: 90000, counterparty, month: `2025-${m}` }));
     const pay = salarySources(rows);
