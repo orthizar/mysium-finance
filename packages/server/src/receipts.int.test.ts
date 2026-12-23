@@ -1,4 +1,4 @@
-import { Gate, ollama, type Extracted, type ParsedDoc } from "@finance/core";
+import { Gate, jobs, ollama, type Extracted, type ParsedDoc } from "@finance/core";
 import { afterAll, expect, test } from "bun:test";
 import { Hono } from "hono";
 import type { Env } from "./identity";
@@ -6,6 +6,7 @@ import { addFile, appOf, asOwner, hid, integration, ownerMiddleware, parseFile }
 import { providerInfo, runLlmJob } from "./llm";
 import { readReceipt } from "./receipts";
 import { fileRoutes } from "./routes/files";
+import { accountRoutes } from "./routes/accounts";
 import { householdRoutes } from "./routes/household";
 import { money } from "./routes/money";
 import { receiptRoutes } from "./routes/receipts";
@@ -43,8 +44,9 @@ const doc = (txns: T[]) =>
     txns: txns.map(([date, amount, text]) => ({ date, amount, text, details: [], boxes: [] })),
   }) as unknown as ParsedDoc;
 
-/** A PNG header naming a 10 x 10 image: all that is checked before it is sent. */
-const png = (n: number) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 10, 0, 0, 0, 10, 8, 2, 0, 0, 0, n]);
+/** The smallest well-formed 10 x 10 PNG as far as anything here looks (no CRC is checked); `n` makes each file differ. */
+const chunk = (type: string, data: number[]) => [0, 0, 0, data.length, ...new TextEncoder().encode(type), ...data, 0, 0, 0, 0];
+const png = (n: number) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...chunk("IHDR", [0, 0, 0, 10, 0, 0, 0, 10, 8, 2, 0, 0, 0]), ...chunk("tEXt", [...new TextEncoder().encode("GPS=MUSTERORT")]), ...chunk("IDAT", [n]), ...chunk("IEND", [])]);
 
 const RECEIPT = { merchant: "Muster Markt", date: "2025-01-10", currency: "chf", total: 1000, items: [{ name: "Brot", amount: 333 }, { name: "Seife", amount: 667 }] };
 const LINES = [{ name: "Brot", amount: 333, categoryId: "food.groceries" }, { name: "Seife", amount: 667, categoryId: null }];
@@ -54,16 +56,23 @@ integration("receipts (migration 024)", (database) => {
   const app = () => {
     const hono = new Hono<Env>();
     hono.use("*", ownerMiddleware(sql()));
-    for (const r of [money(), fileRoutes(), receiptRoutes(providerInfo(env)), householdRoutes(providerInfo(env))]) hono.route("/v1", r);
+    for (const r of [money(), fileRoutes(), receiptRoutes(providerInfo(env)), householdRoutes(providerInfo(env)), accountRoutes()]) hono.route("/v1", r);
     return async (who: string, method: string, path: string, body?: unknown) => {
       const res = await hono.request(`/v1${path}`, { method, headers: { "x-owner": who, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
       return { status: res.status, json: (await res.json()) as any };
     };
   };
   let n = 0;
-  const photo = async (owner: string) => {
+  /** What the parse job makes of a photo: nothing to book, waiting in review. */
+  const parsePhoto = (id: string) => parseFile(sql(), id, extract, () => undefined);
+  const upload = async (owner: string) => {
     const id = await addFile(sql(), owner, `beleg${++n}.png`, "receipt", "image/png", png(n));
     await sql()`update files set uploaded_by = ${(await asOwner(sql(), owner)).userId} where id = ${id}`;
+    return id;
+  };
+  const photo = async (owner: string) => {
+    const id = await upload(owner);
+    await parsePhoto(id);
     return id;
   };
   const statement = async (owner: string, txns: T[]) => {
@@ -198,5 +207,117 @@ integration("receipts (migration 024)", (database) => {
     // A split whose privacy no longer matches its booking does not count.
     await sql()`update transactions set private_to = null where id = ${t}`;
     expect(await spending("dora")).toEqual(whole);
+  });
+
+  test("nothing is read before the parse has recorded what the photo names", async () => {
+    await optIn("gina");
+    const { householdId } = await asOwner(sql(), "gina");
+    const id = await upload("gina");
+    const before = sent.length;
+    expect((await view("gina", id)).canRead).toBe("not_parsed");
+    expect(await app()("gina", "POST", `/files/${id}/receipt/read`)).toMatchObject({ status: 409, json: { code: "not_parsed" } });
+    // A job queued anyway waits, unsent and without spending an attempt.
+    await jobs.enqueue(appOf(sql()), "receipt", { fileId: id }, "llm", householdId);
+    read = RECEIPT;
+    await work();
+    expect((await sql()`select status, attempts from jobs where payload->>'fileId' = ${id}`)[0]).toMatchObject({ status: "queued", attempts: 0 });
+    await parsePhoto(id);
+    // A re-parse on its way counts as not finished.
+    await jobs.enqueue(appOf(sql()), "parse", { fileId: id }, "cpu", householdId);
+    expect((await view("gina", id)).canRead).toBe("not_parsed");
+    expect(sent.length).toBe(before);
+    await sql()`update jobs set status = 'done' where kind = 'parse' and payload->>'fileId' = ${id}`;
+    await sql()`update jobs set run_after = now() where payload->>'fileId' = ${id}`;
+    expect(await work()).toBe(true);
+    expect(sent.length).toBe(before + 1);
+    // No metadata of the photo went with it.
+    const image = Buffer.from(JSON.parse(sent.at(-1)!).messages[1].images[0], "base64").toString("latin1");
+    expect(image).toContain("IDAT");
+    expect(image).not.toContain("MUSTERORT");
+  });
+
+  test("an account made private takes its receipts and photos along, and sharing it brings them back", async () => {
+    await optIn("hans");
+    await asOwner(sql(), "ida");
+    expect((await app()("hans", "POST", "/household/members", { username: "ida" })).status).toBe(201);
+    await statement("hans", [["2025-01-11", -1000, "Muster Markt"]]);
+    const id = await scan("hans");
+    await apply("hans", id, await booking("hans", "Muster Markt"));
+    const account = (await sql()`select id from accounts where household_id = ${hid(sql(), "hans")}`)[0]!.id as string;
+    const toggle = async (value: boolean) => expect((await app()("hans", "PATCH", `/accounts/${account}/privacy`, { private: value })).status).toBe(200);
+    const privacy = async () => ({ ...(await sql()`select r.private_to as receipt, f.private_to as photo from receipts r join files f on f.id = r.file_id where f.id = ${id}`)[0]! });
+    const hans = (await asOwner(sql(), "hans")).userId;
+
+    await toggle(true);
+    expect(await privacy()).toEqual({ receipt: hans, photo: hans });
+    expect((await app()("ida", "GET", `/files/${id}/receipt`)).status).toBe(404);
+    expect(await spending("hans")).toEqual(split);
+
+    await toggle(false);
+    expect(await privacy()).toEqual({ receipt: null, photo: null });
+    expect((await app()("ida", "GET", `/files/${id}/receipt`)).status).toBe(200);
+    expect(await spending("ida")).toEqual(split);
+
+    // Removed while private, then shared: the receipt can still be applied, and is shared with its booking.
+    await toggle(true);
+    await app()("hans", "DELETE", `/files/${id}/receipt/split`);
+    await toggle(false);
+    expect((await view("hans", id)).candidates).toHaveLength(1);
+    expect((await apply("hans", id, await booking("hans", "Muster Markt"))).status).toBe(200);
+    expect(await privacy()).toEqual({ receipt: null, photo: null });
+    expect(await spending("ida")).toEqual(split);
+  });
+
+  test("a wrong date can be corrected; an implausible one is never stored", async () => {
+    await optIn("jan");
+    await statement("jan", [["2025-01-11", -1000, "Muster Markt"]]);
+    const id = await scan("jan", { ...RECEIPT, date: "0000-01-01" });
+    expect((await view("jan", id)).receipt.date).toBeNull();
+    const wrong = await scan("jan", { ...RECEIPT, date: "2024-03-01" });
+    const t = await booking("jan", "Muster Markt");
+    const put = (date: string) => app()("jan", "PUT", `/files/${wrong}/receipt/split`, { transactionId: t, total: 1000, items: LINES, date });
+    expect((await view("jan", wrong)).candidates).toEqual([]);
+    for (const date of ["2025-01-10", ""]) expect((await app()("jan", "GET", `/files/${wrong}/receipt?date=${date}`)).json.candidates).toHaveLength(1);
+    expect((await put("0000-01-01")).status).toBe(400);
+    expect((await put("2025-01-10")).status).toBe(200);
+    expect((await view("jan", wrong)).receipt.date).toBe("2025-01-10");
+  });
+
+  test("a person's change and a re-parse cannot cross", async () => {
+    await optIn("kim");
+    const konto = await statement("kim", [["2025-01-11", -1000, "Muster Markt"]]);
+    const id = await scan("kim");
+    await apply("kim", id, await booking("kim", "Muster Markt"));
+    const { householdId } = await asOwner(sql(), "kim");
+
+    // While a parse holds the household's re-parse lock, the change waits.
+    let release = () => {};
+    let locked = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const taken = new Promise<void>((r) => (locked = r));
+    const parse = sql().begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtextextended(${`reparse|${householdId}`}, 0))`;
+      locked();
+      await held;
+    });
+    await taken;
+    let done = false;
+    const removal = app()("kim", "DELETE", `/files/${id}/receipt/split`).then((r) => ((done = true), r));
+    await Bun.sleep(300);
+    expect(done).toBe(false);
+    release();
+    await parse;
+    expect((await removal).status).toBe(200);
+
+    // A link set aside and then overtaken by a person's choice never comes back, whatever the clocks say.
+    await apply("kim", id, await booking("kim", "Muster Markt"));
+    await parseFile(sql(), konto, extract, () => doc([["2025-01-11", -1000, "Buchung A"], ["2025-01-11", -1000, "Buchung B"]]));
+    expect((await view("kim", id)).receipt.transactionId).toBeNull();
+    await app()("kim", "DELETE", `/files/${id}/receipt/split`);
+    await apply("kim", id, await booking("kim", "Buchung B"));
+    await sql()`update receipts set updated_at = '2000-01-01' where file_id = ${id}`;
+    await sql()`delete from transactions where id = ${await booking("kim", "Buchung B")}`;
+    await parseFile(sql(), konto, extract, () => doc([["2025-01-11", -1000, "Muster Markt"]]));
+    expect((await view("kim", id)).receipt).toMatchObject({ status: "applied", transactionId: null });
   });
 });

@@ -15,6 +15,7 @@ export function toText(rappen: number): string {
 
 export interface Data {
   receipt: null | {
+    private: boolean;
     status: "review" | "applied";
     transactionId: string | null;
     merchant: string;
@@ -25,13 +26,14 @@ export interface Data {
     model: string;
   };
   job: string | null;
-  canRead: "yes" | "not_configured" | "unsupported" | "not_allowed";
+  canRead: "yes" | "not_configured" | "unsupported" | "not_parsed" | "not_allowed";
   candidates: { id: string; booking_date: string; amount: string; counterparty: string | null; text: string; private: boolean }[];
 }
 
 export const CANNOT_READ: Record<Exclude<Data["canRead"], "yes">, string> = {
   not_configured: "No model that reads images is set up on this server.",
   unsupported: "Only PNG, JPEG and HEIC photos can be read.",
+  not_parsed: "This photo is still being processed. Check again in a moment.",
   not_allowed: "This photo may not be sent to the model. An admin turns that on for the household and whoever uploaded it for themself, under Settings, Household. A photo from before that was possible has to be parsed again first.",
 };
 
@@ -46,6 +48,7 @@ const ERRORS: Record<string, string> = {
   not_found: "That is no longer available. Reload the page.",
   not_configured: CANNOT_READ.not_configured,
   not_allowed: CANNOT_READ.not_allowed,
+  not_parsed: CANNOT_READ.not_parsed,
   unsupported: CANNOT_READ.unsupported,
 };
 

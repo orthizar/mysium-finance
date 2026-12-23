@@ -1,11 +1,11 @@
 // Reading a receipt photo with the model (issue #23, RFC 0006). The answer is stored as evidence that
 // waits for a person: it creates no booking, matches none and chooses no category.
-import { BadAnswer, CALL_TIMEOUT_MS, db, heicToPng, orm, refuseImage, schema, type Image, type JsonSchema, type ReceiptItem } from "@finance/core";
-import type { LlmHandler } from "./llm";
+import { BadAnswer, CALL_TIMEOUT_MS, db, heicToPng, orm, refuseImage, schema, stripMetadata, type Db, type Image, type JsonSchema, type ReceiptItem } from "@finance/core";
+import { NotOptedIn, type LlmHandler } from "./llm";
 import { blobs } from "./store";
 
 const { and, eq, sql } = orm;
-const { files, receipts } = schema;
+const { files, jobs, parses, receipts } = schema;
 
 /** Recorded with each answer, so it can be told apart from one of a later prompt and read again. */
 export const PROMPT_VERSION = "receipt-1";
@@ -44,17 +44,37 @@ export interface Read {
   items: ReceiptItem[];
 }
 
+/** A purchase date as YYYY-MM-DD from 2000 up to tomorrow, else null: not a misread year, not one Postgres refuses. */
+export function plausibleDate(s: unknown, now = Date.now()): string | null {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s)) || !new Date(s).toISOString().startsWith(s)) return null;
+  return s >= "2000-01-01" && s <= new Date(now + 864e5).toISOString().slice(0, 10) ? s : null;
+}
+
+/**
+ * Whether the parse of a file is through: it has a result and no other is on its way. Until then
+ * nobody has recorded which account the photo names, so whom to ask before sending it is not known.
+ */
+export async function parseFinished(d: Db, householdId: string, fileId: string): Promise<boolean> {
+  const [done] = await d.select({ id: parses.id }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.householdId, householdId), eq(parses.current, true))).limit(1);
+  if (!done) return false;
+  const [coming] = await d
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(and(eq(jobs.kind, "parse"), sql`${jobs.payload}->>'fileId' = ${fileId}`, sql`${jobs.status} in ('queued', 'running')`))
+    .limit(1);
+  return !coming;
+}
+
 /** The checks the schema cannot express. The lines need not add up here: a person fixes that in review. */
 export function toReceipt(json: unknown): Read {
   const a = json as { merchant: string; date: string; currency: string; total: number; items: { name: string; amount: number }[] };
   if (a.total <= 0) throw new BadAnswer("no positive total was read");
   if (a.items.length > MAX_ITEMS) throw new BadAnswer("too many lines");
-  const day = /^\d{4}-\d{2}-\d{2}$/.test(a.date) && !Number.isNaN(Date.parse(a.date)) && new Date(a.date).toISOString().startsWith(a.date) ? a.date : null;
   // Postgres text takes no NUL.
   const text = (s: string) => s.replaceAll("\u0000", "").trim().slice(0, 200);
   return {
     merchant: text(a.merchant),
-    receiptDate: day,
+    receiptDate: plausibleDate(a.date),
     currency: text(a.currency).toUpperCase().slice(0, 3) || "CHF",
     total: BigInt(a.total),
     items: a.items.map((i) => ({ name: text(i.name), amount: i.amount, categoryId: null })),
@@ -64,16 +84,24 @@ export function toReceipt(json: unknown): Read {
 async function asImage(bytes: Uint8Array, mime: string): Promise<Image> {
   const why = READABLE_MIMES.includes(mime) ? refuseImage(bytes, mime) : "not a PNG, JPEG or HEIC photo";
   if (why) throw new BadAnswer(why);
-  if (mime === "image/png" || mime === "image/jpeg") return { mime, bytes };
-  return { mime: "image/png", bytes: await heicToPng(bytes) };
+  // A HEIC photo is sent as the PNG made of it. Either way only the picture goes, no location or other metadata.
+  const type = mime === "image/jpeg" ? "image/jpeg" : "image/png";
+  const clean = stripMetadata(mime === "image/png" || mime === "image/jpeg" ? bytes : await heicToPng(bytes), type);
+  if (!clean) throw new BadAnswer("the photo's metadata cannot be removed; not sent");
+  return { mime: type, bytes: clean };
 }
 
 export const readReceipt: LlmHandler = async (run, job, inference) => {
   const fileId = job.payload.fileId as string;
   const [file] = await run((tx) => db(tx).select({ householdId: files.householdId, sha256: files.sha256, mime: files.mime, kind: files.kind }).from(files).where(eq(files.id, fileId)));
   if (!file || file.kind !== "receipt") return;
+  const ready = async () => {
+    if (!(await run((tx) => parseFinished(db(tx), file.householdId, fileId)))) throw new NotOptedIn("the document is not parsed yet");
+  };
+  await ready();
   if (!inference.vision) throw new BadAnswer("no vision model is configured");
   const image = await asImage(await blobs().get(file), file.mime);
+  await ready();
   const answer = await inference.vision({ system: SYSTEM, prompt: "Read this receipt.", schema: SCHEMA, maxTokens: 8000, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) }, [image]);
   const read = { ...toReceipt(answer.json), provider: inference.id, model: answer.model.slice(0, 200), promptVersion: PROMPT_VERSION };
   await run(async (tx) => {

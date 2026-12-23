@@ -23,8 +23,8 @@ export function providerInfo(env: Record<string, string | undefined> = process.e
 
 /** An opt-in was withdrawn: the job waits, and costs no attempt. */
 export class NotOptedIn extends Error {
-  constructor() {
-    super("no opt-in to model inference for this document");
+  constructor(why = "no opt-in to model inference for this document") {
+    super(why);
   }
 }
 

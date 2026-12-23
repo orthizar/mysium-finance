@@ -2,7 +2,8 @@ import { bigintsToStrings, CATEGORIES, jobs, orm, schema, type ReceiptItem } fro
 import { Hono, type Context } from "hono";
 import type { Env } from "../identity";
 import { mayProcess, type ProviderInfo } from "../llm";
-import { MAX_ITEMS, READABLE_MIMES } from "../receipts";
+import { lockReparse } from "../keep-user-data";
+import { MAX_ITEMS, parseFinished, plausibleDate, READABLE_MIMES } from "../receipts";
 import { categoriesOf, ctxOf, dbOf, txOf, visible } from "../scope";
 
 const { and, desc, eq, isNull, ne, or, sql: q } = orm;
@@ -18,6 +19,8 @@ export interface Split {
   transactionId: string;
   total: number;
   items: ReceiptItem[];
+  /** The purchase date as the person has it; undefined keeps what was read. */
+  date?: string | null;
 }
 
 /** A person's split as sent, or the code that says why it is refused. All amounts are integer Rappen. */
@@ -34,7 +37,9 @@ export function parseSplit(b: unknown): Split | "invalid" | "items_sum" {
     sum += i.amount!;
   }
   if (sum !== o.total) return "items_sum";
-  return { transactionId: o.transactionId, total: o.total!, items };
+  const date = o.date === undefined ? undefined : o.date ? plausibleDate(o.date) : null;
+  if (o.date && !date) return "invalid";
+  return { transactionId: o.transactionId, total: o.total!, items, date };
 }
 
 /**
@@ -57,6 +62,14 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
   /** The file's receipt, locked for this request. */
   const locked = async (c: Context<Env>, fileId: string) =>
     (await dbOf(c).select().from(receipts).where(and(eq(receipts.fileId, fileId), visible(receipts, ctxOf(c)))).for("update"))[0];
+  /**
+   * The same for a change of the split: not while a parse of the household replaces bookings, which
+   * would drop or undo it. That lock is taken first, as the parse does.
+   */
+  const toChange = async (c: Context<Env>, fileId: string) => {
+    await lockReparse(dbOf(c), ctxOf(c).householdId);
+    return locked(c, fileId);
+  };
   const jobsOf = (c: Context<Env>, fileId: string) => and(visible(jobsTable, ctxOf(c)), eq(jobsTable.kind, "receipt"), q`${jobsTable.payload}->>'fileId' = ${fileId}`);
 
   app.get("/files/:id/receipt", async (c) => {
@@ -66,13 +79,22 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
     const ctx = ctxOf(c);
     const [receipt] = await d.select().from(receipts).where(and(eq(receipts.fileId, file.id), visible(receipts, ctx)));
     const [job] = await d.select({ status: jobsTable.status }).from(jobsTable).where(jobsOf(c, file.id)).orderBy(desc(jobsTable.id)).limit(1);
-    const canRead = !provider?.visionModel ? "not_configured" : !READABLE_MIMES.includes(file.mime) ? "unsupported" : !(await mayProcess(txOf(c), ctx.householdId, file.id)) ? "not_allowed" : "yes";
+    const canRead = !provider?.visionModel
+      ? "not_configured"
+      : !READABLE_MIMES.includes(file.mime)
+        ? "unsupported"
+        : !(await parseFinished(d, ctx.householdId, file.id))
+          ? "not_parsed"
+          : !(await mayProcess(txOf(c), ctx.householdId, file.id))
+            ? "not_allowed"
+            : "yes";
 
-    // Bookings this could be: the same amount to the Rappen, spending, not split yet. `total` previews a corrected one.
+    // Bookings this could be: the same amount to the Rappen, spending, not split yet. `total` and `date` preview corrected ones.
     const asked = Number(c.req.query("total"));
     const total = Number.isSafeInteger(asked) && asked > 0 ? BigInt(asked) : receipt?.total;
     const bought = q`coalesce(${transactions.purchaseDate}, ${transactions.bookingDate})`;
-    const day = receipt?.receiptDate;
+    const date = c.req.query("date");
+    const day = date === undefined ? receipt?.receiptDate : plausibleDate(date);
     const candidates =
       receipt && total
         ? await d
@@ -91,8 +113,6 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
                 visible(transactions, ctx),
                 q`${transactions.amount} = ${String(-total)}::bigint`,
                 or(isNull(categories.kind), eq(categories.kind, "expense")),
-                // A private receipt goes with a private booking only.
-                receipt.privateTo ? eq(transactions.privateTo, receipt.privateTo) : undefined,
                 day ? q`${bought} between ${day}::date - ${DAYS_BEFORE}::int and ${day}::date + ${DAYS_AFTER}::int` : undefined,
                 q`not exists (select 1 from ${receipts} where ${receipts.transactionId} = ${transactions.id} and ${receipts.status} = 'applied' and ${receipts.fileId} <> ${file.id})`,
               ),
@@ -103,7 +123,7 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
     return c.json(
       bigintsToStrings({
         receipt: receipt
-          ? { status: receipt.status, transactionId: receipt.transactionId, merchant: receipt.merchant, date: receipt.receiptDate, currency: receipt.currency, total: receipt.total, items: receipt.items, model: receipt.model }
+          ? { private: receipt.privateTo !== null, status: receipt.status, transactionId: receipt.transactionId, merchant: receipt.merchant, date: receipt.receiptDate, currency: receipt.currency, total: receipt.total, items: receipt.items, model: receipt.model }
           : null,
         job: job?.status ?? null,
         canRead,
@@ -118,6 +138,7 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
     const { householdId } = ctxOf(c);
     if (!provider?.visionModel) return refuse(c, 409, "not_configured");
     if (!READABLE_MIMES.includes(file.mime)) return refuse(c, 409, "unsupported");
+    if (!(await parseFinished(dbOf(c), householdId, file.id))) return refuse(c, 409, "not_parsed");
     // The worker asks again before it claims and before it sends; this only avoids queueing in vain.
     if (!(await mayProcess(txOf(c), householdId, file.id))) return refuse(c, 409, "not_allowed");
     if ((await locked(c, file.id))?.status === "applied") return refuse(c, 409, "applied");
@@ -134,7 +155,7 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
     const split = parseSplit(await c.req.json().catch(() => null));
     if (typeof split === "string") return refuse(c, 400, split);
     const file = await receiptFile(c);
-    const receipt = file && (await locked(c, file.id));
+    const receipt = file && (await toChange(c, file.id));
     if (!file || !receipt) return refuse(c, 404, "not_found");
     const d = dbOf(c);
     const ctx = ctxOf(c);
@@ -147,8 +168,10 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
     if (t.amount !== BigInt(-split.total)) return refuse(c, 409, "amount");
     const [kind] = t.category ? await d.select({ kind: categories.kind }).from(categories).where(and(eq(categories.id, t.category), categoriesOf(ctx.householdId))) : [];
     if (kind && kind.kind !== "expense") return refuse(c, 409, "not_spending");
-    // A split is as private as its booking. A shared receipt of my own upload follows a private booking; nothing else moves.
-    if (t.privateTo !== receipt.privateTo && !(receipt.privateTo === null && file.privateTo === null && file.uploadedBy === ctx.userId)) return refuse(c, 409, "privacy");
+    // A split is as private as its booking, so the receipt and its photo follow it: a shared one of my
+    // own upload to my private booking, and a private one of mine back to a shared booking.
+    const follows = receipt.privateTo === null ? file.privateTo === null && file.uploadedBy === ctx.userId : receipt.privateTo === ctx.userId && t.privateTo === null;
+    if (t.privateTo !== receipt.privateTo && !follows) return refuse(c, 409, "privacy");
     const [taken] = await d
       .select({ id: receipts.id })
       .from(receipts)
@@ -157,18 +180,18 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
     if (t.privateTo !== receipt.privateTo) await d.update(files).set({ privateTo: t.privateTo }).where(and(eq(files.id, file.id), visible(files, ctx)));
     await d
       .update(receipts)
-      .set({ status: "applied", transactionId: split.transactionId, total: BigInt(split.total), items: split.items, privateTo: t.privateTo, updatedAt: q`now()` })
+      .set({ status: "applied", transactionId: split.transactionId, total: BigInt(split.total), items: split.items, privateTo: t.privateTo, receiptDate: split.date, updatedAt: q`clock_timestamp()` })
       .where(and(eq(receipts.id, receipt.id), visible(receipts, ctx)));
     return c.json({ ok: true });
   });
 
   app.delete("/files/:id/receipt/split", async (c) => {
     const file = await receiptFile(c);
-    const receipt = file && (await locked(c, file.id));
+    const receipt = file && (await toChange(c, file.id));
     if (!receipt) return refuse(c, 404, "not_found");
     await dbOf(c)
       .update(receipts)
-      .set({ status: "review", transactionId: null, updatedAt: q`now()` })
+      .set({ status: "review", transactionId: null, updatedAt: q`clock_timestamp()` })
       .where(and(eq(receipts.id, receipt.id), visible(receipts, ctxOf(c))));
     return c.json({ ok: true });
   });

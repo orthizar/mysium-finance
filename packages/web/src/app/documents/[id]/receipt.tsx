@@ -43,7 +43,10 @@ export function Receipt({ fileId, data, categories }: { fileId: string; data: Da
         data.canRead === "yes" ? (
           <button type="button" disabled={busy} onClick={() => send("POST", "/read")} className={button}>{r ? "Read again" : "Read this receipt"}</button>
         ) : (
-          <p className="text-sm text-muted-foreground">{CANNOT_READ[data.canRead]}</p>
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">{CANNOT_READ[data.canRead]}</p>
+            {data.canRead === "not_parsed" && <button type="button" onClick={() => router.refresh()} className={button}>Check again</button>}
+          </div>
         )
       ) : null}
       {error && <p role="alert" className="rounded-lg bg-critical/15 p-3 text-sm">{error}</p>}
@@ -57,6 +60,7 @@ function Split({ fileId, data, categories, busy, send }: { fileId: string; data:
   const r = data.receipt!;
   const applied = r.status === "applied";
   const [total, setTotal] = useState(toText(Number(r.total)));
+  const [date, setDate] = useState(r.date ?? "");
   const [lines, setLines] = useState(() => r.items.map((i, key) => ({ key, name: i.name, amount: toText(i.amount), categoryId: i.categoryId ?? "" })));
   const [candidates, setCandidates] = useState(data.candidates);
   const [chosen, setChosen] = useState(r.transactionId ?? (data.candidates.length === 1 ? data.candidates[0]!.id : ""));
@@ -68,9 +72,9 @@ function Split({ fileId, data, categories, busy, send }: { fileId: string; data:
   const match = candidates.find((c) => c.id === chosen && totalRappen !== null && Number(c.amount) === -totalRappen);
   const set = (key: number, patch: Partial<(typeof lines)[number]>) => setLines((all) => all.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
-  async function lookUp() {
+  async function lookUp(day = date) {
     if (totalRappen === null || totalRappen <= 0) return;
-    const res = await fetch(`/api/v1/files/${fileId}/receipt?total=${totalRappen}`).catch(() => null);
+    const res = await fetch(`/api/v1/files/${fileId}/receipt?total=${totalRappen}&date=${encodeURIComponent(day)}`).catch(() => null);
     if (res?.ok) setCandidates(((await res.json()) as Data).candidates);
   }
 
@@ -79,7 +83,6 @@ function Split({ fileId, data, categories, busy, send }: { fileId: string; data:
     <div className="space-y-3">
       <p className="text-sm">
         {r.merchant || "Unknown shop"}
-        {r.date && ` · ${day(r.date)}`}
         {r.currency !== "CHF" && ` · ${r.currency}`}
         <span className="block text-xs text-muted-foreground">Read by {r.model}. Compare with the photo.</span>
       </p>
@@ -107,13 +110,25 @@ function Split({ fileId, data, categories, busy, send }: { fileId: string; data:
         )}
         <label className="flex items-center justify-between gap-2 text-sm font-medium">
           Total paid
-          <input inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} onBlur={lookUp} className={`${field} w-32 text-right tabular-nums`} />
+          <input inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} onBlur={() => lookUp()} className={`${field} w-32 text-right tabular-nums`} />
+        </label>
+        <label className="flex items-center justify-between gap-2 text-sm font-medium">
+          Date
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => {
+              setDate(e.target.value);
+              void lookUp(e.target.value);
+            }}
+            className={`${field} w-44`}
+          />
         </label>
         {!adds && <p role="status" className="text-sm text-critical">Lines add up to {money(sum)}{totalRappen !== null && `, the total is ${money(totalRappen)}`}.</p>}
         {!applied && (
           <div className="space-y-1">
             <p id="booking-label" className="text-sm font-medium">Booking</p>
-            {candidates.length === 0 && <p className="text-sm text-muted-foreground">No booking of this amount around that date. Upload the statement it is on, or correct the total.</p>}
+            {candidates.length === 0 && <p className="text-sm text-muted-foreground">No booking of this amount around that date. Upload the statement it is on, or correct the total or the date (an empty date shows every booking of this amount).</p>}
             <div role="radiogroup" aria-labelledby="booking-label">
               {candidates.map((c) => (
                 <label key={c.id} className="flex min-h-11 items-center gap-3 text-sm">
@@ -123,7 +138,11 @@ function Split({ fileId, data, categories, busy, send }: { fileId: string; data:
                 </label>
               ))}
             </div>
-            {match?.private && <p className="text-sm text-muted-foreground">The booking is private, so this receipt becomes private to you.</p>}
+            {match && match.private !== r.private && (
+              <p className="text-sm text-muted-foreground">
+                {match.private ? "The booking is private, so this receipt and its photo become private to you." : "The booking is shared, so everyone in the household will see this receipt and its photo."}
+              </p>
+            )}
           </div>
         )}
       </fieldset>
@@ -144,7 +163,7 @@ function Split({ fileId, data, categories, busy, send }: { fileId: string; data:
         <button
           type="button"
           disabled={busy || !adds || !match || r.currency !== "CHF"}
-          onClick={() => send("PUT", "/split", { transactionId: match!.id, total: totalRappen, items: lines.map((l) => ({ name: l.name, amount: toRappen(l.amount), categoryId: l.categoryId || null })) })}
+          onClick={() => send("PUT", "/split", { transactionId: match!.id, total: totalRappen, date, items: lines.map((l) => ({ name: l.name, amount: toRappen(l.amount), categoryId: l.categoryId || null })) })}
           className="min-h-11 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60"
         >
           Apply split

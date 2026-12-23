@@ -7,7 +7,7 @@ import { orm, schema, type Db, type Tx } from "@finance/core";
 import { visible, type Ctx } from "./scope";
 
 const { and, desc, eq, inArray, isNull, ne, or, sql } = orm;
-const { accounts, categories, parses, receipts, reimbursements, reparseCarry, transactions } = schema;
+const { accounts, categories, files, parses, receipts, reimbursements, reparseCarry, transactions } = schema;
 
 /** A booking as it was, with what it takes to recognise it among new ones. */
 export interface Mark {
@@ -31,7 +31,7 @@ export interface Mark {
   detailsRank: number;
 }
 
-export type Carried = { category: string; booking: Mark } | { expense: Mark; income: Mark } | { receipt: string; matched: Mark };
+export type Carried = { category: string; booking: Mark } | { expense: Mark; income: Mark } | { receipt: string; matched: Mark; changed: string };
 
 export interface Row {
   id: string;
@@ -125,7 +125,7 @@ async function setAside(tx: Tx, householdId: string, fileId: string) {
     .where(and(eq(reimbursements.householdId, householdId), or(inArray(reimbursements.expenseId, ids), inArray(reimbursements.incomeId, ids))));
   const labelled = locked.filter((r) => r.source === "user" && r.category);
   const split = await tx
-    .select({ id: receipts.id, booking: receipts.transactionId })
+    .select({ id: receipts.id, booking: receipts.transactionId, changed: sql<string>`${receipts.updatedAt}::text` })
     .from(receipts)
     .where(and(eq(receipts.householdId, householdId), eq(receipts.status, "applied"), inArray(receipts.transactionId, ids)));
   if (!labelled.length && !links.length && !split.length) return;
@@ -144,7 +144,7 @@ async function setAside(tx: Tx, householdId: string, fileId: string) {
     await tx.insert(reparseCarry).values({ householdId, fileId, data });
   }
   for (const s of split) {
-    const data: Carried = { receipt: s.id, matched: marks.get(s.booking!)! };
+    const data: Carried = { receipt: s.id, matched: marks.get(s.booking!)!, changed: s.changed };
     await tx.insert(reparseCarry).values({ householdId, fileId, data });
   }
   for (const l of links) {
@@ -168,7 +168,7 @@ async function current(tx: Tx, householdId: string, m: Mark): Promise<Row | unde
 
 /** Put back whatever can now be placed with certainty; newest first, and newer input wins. */
 async function putBack(tx: Tx, householdId: string) {
-  const entries = await tx.select({ id: reparseCarry.id, data: reparseCarry.data, at: reparseCarry.createdAt }).from(reparseCarry).where(eq(reparseCarry.householdId, householdId)).orderBy(desc(reparseCarry.createdAt));
+  const entries = await tx.select({ id: reparseCarry.id, data: reparseCarry.data }).from(reparseCarry).where(eq(reparseCarry.householdId, householdId)).orderBy(desc(reparseCarry.createdAt));
   for (const e of entries) {
     const c = e.data as Carried;
     if ("category" in c) {
@@ -187,15 +187,17 @@ async function putBack(tx: Tx, householdId: string) {
       await tx.insert(reimbursements).values({ householdId, expenseId: expense.id, incomeId: income.id }).onConflictDoNothing({ target: reimbursements.incomeId });
     } else if ("receipt" in c) {
       const [r] = await tx
-        .select({ status: receipts.status, booking: receipts.transactionId, changed: receipts.updatedAt })
+        .select({ status: receipts.status, booking: receipts.transactionId, file: receipts.fileId, privateTo: receipts.privateTo, changed: sql<string>`${receipts.updatedAt}::text` })
         .from(receipts)
         .where(and(eq(receipts.id, c.receipt), eq(receipts.householdId, householdId)));
       // Removed, linked again or changed by a person since: what was set aside is out of date.
-      if (r && r.status === "applied" && !r.booking && r.changed <= e.at) {
+      if (r && r.status === "applied" && !r.booking && r.changed === c.changed) {
         const t = await current(tx, householdId, c.matched);
         const [taken] = t ? await tx.select({ id: receipts.id }).from(receipts).where(and(eq(receipts.householdId, householdId), eq(receipts.transactionId, t.id), eq(receipts.status, "applied"))) : [];
         if (!t || taken) continue;
-        await tx.update(receipts).set({ transactionId: t.id }).where(and(eq(receipts.id, c.receipt), eq(receipts.householdId, householdId)));
+        // The booking's account may have changed its privacy meanwhile: the receipt and its photo follow.
+        await tx.update(receipts).set({ transactionId: t.id, privateTo: t.privateTo }).where(and(eq(receipts.id, c.receipt), eq(receipts.householdId, householdId)));
+        if (t.privateTo !== r.privateTo) await tx.update(files).set({ privateTo: t.privateTo }).where(and(eq(files.id, r.file), eq(files.householdId, householdId)));
       }
     } else continue;
     await tx.delete(reparseCarry).where(and(eq(reparseCarry.id, e.id), eq(reparseCarry.householdId, householdId)));
@@ -207,7 +209,7 @@ async function putBack(tx: Tx, householdId: string) {
  * A parse job takes this before any other lock (the statement lock of `coverageOf`), or two jobs
  * deadlock. Taking it again in the same transaction is free.
  */
-export async function lockReparse(tx: Tx, householdId: string) {
+export async function lockReparse(tx: Pick<Tx, "execute">, householdId: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`reparse|${householdId}`}, 0))`);
 }
 

@@ -195,11 +195,14 @@ what `schema.ts` produces; it runs only when `packages/core/src/db/**` changes.
 ## Receipts
 
 A PNG, JPEG or HEIC photo is read when a person asks for it on its document page (an `llm` job of kind `receipt`,
-`packages/server/src/receipts.ts`; the consent rules above apply). The answer is stored in `receipts` (migration 024) as
+`packages/server/src/receipts.ts`; the consent rules above apply, and the file's parse must be
+finished, so that any account it names is known). Only the picture is sent: EXIF, GPS and other metadata are removed from JPEG and
+PNG, HEIC is sent as such a stripped PNG, and a file that cannot be walked through is not sent. The answer is stored in `receipts` (migration 024) as
 evidence that waits for review: it creates no booking, matches none and chooses no category. The person checks the lines, picks
 their categories and picks a booking of exactly the total. Applying it requires, in integer Rappen, lines summing to the total
 and the total equal to the booking's amount; the booking must be spending, in CHF, and visible to the same people (a shared
-photo of one's own upload becomes private with a private booking). A booking takes one split.
+photo of one's own upload becomes private with a private booking, a private one of one's own shared with a shared booking). A
+booking takes one split. Making an account private or shared moves the receipts applied to its bookings, and their photos.
 
 Spending and insights read the split through the view `receipt_parts`, which counts it only while amount, privacy and kind still
 match; a payback is shared over the lines without losing a Rappen. The booking and its category stay as they are. A re-parse
