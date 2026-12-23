@@ -36,7 +36,7 @@ export function PrivacyToggle({ account }: { account: Account }) {
         <span className="sr-only"> for the account {numberLabel(account.number)}</span>
       </button>
       {error && (
-        <p role="alert" className="text-sm text-critical">
+        <p role="alert" className="text-sm text-critical-ink">
           {error}
           {signedOut && (
             <>

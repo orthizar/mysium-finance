@@ -8,7 +8,7 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
     <div className="mx-auto mt-24 max-w-sm rounded-xl border border-border bg-card p-6 text-center">
       <span aria-hidden className="mx-auto mb-4 block size-12 bg-brand [mask:url(/brand/mysium-mask.png)_center/contain_no-repeat]" />
       <h1 className="text-xl font-semibold">Mysium Finance</h1>
-      {error && <p role="alert" className="mt-3 text-sm text-critical">Sign-in failed or this account has no access.</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-critical-ink">Sign-in failed or this account has no access.</p>}
       <form
         className="mt-6"
         action={async () => {

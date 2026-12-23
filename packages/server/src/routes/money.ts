@@ -1,6 +1,7 @@
 import { alias, bigintsToStrings, CATEGORIES, computeAggregates, jobs, merchantKey, orm, schema, VALID, type Db, } from "@finance/core";
 import { Hono, type Context } from "hono";
 import { totalFees } from "../fee-key";
+import { forgetHeld } from "../keep-user-data";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
 import { categoriesOf, ctxOf, dbOf, netsSpending, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
 
@@ -87,6 +88,7 @@ export function money() {
       .where(and(eq(transactions.id, c.req.param("id")), visible(transactions, ctx)))
       .returning({ counterparty: transactions.counterparty, merchant: transactions.merchant, privateTo: transactions.privateTo });
     if (!t) return c.json({ error: "not found" }, 404);
+    await forgetHeld(d, ctx, c.req.param("id"), "booking");
     // A private booking is recategorised alone: a household-wide rule would publish its merchant to the household.
     if (similar && t.privateTo === null) {
       const pattern = t.merchant ?? merchantKey(String(t.counterparty ?? ""));
@@ -308,7 +310,8 @@ export function money() {
       .innerJoin(i, q`true`)
       .where(and(eq(e.id, c.req.param("id")), eq(i.id, incomeId), visible(e, ctx), visible(i, ctx), lt(e.amount, 0n), gt(i.amount, 0n)));
     if (!ok) return c.json({ error: "invalid pair" }, 400);
-    await d.insert(reimbursements).values({ householdId: ctx.householdId, expenseId: c.req.param("id"), incomeId }).onConflictDoNothing({ target: reimbursements.incomeId });
+    const added = await d.insert(reimbursements).values({ householdId: ctx.householdId, expenseId: c.req.param("id"), incomeId }).onConflictDoNothing({ target: reimbursements.incomeId }).returning({ id: reimbursements.id });
+    if (added.length) await forgetHeld(d, ctx, incomeId, "income");
     return c.json({ ok: true });
   });
   app.delete("/reimbursements/:incomeId", async (c) => {
@@ -316,9 +319,11 @@ export function money() {
     const ctx = ctxOf(c);
     // Only a link whose two bookings the caller may see: a link to a private booking is not theirs to remove.
     const seen = d.select({ id: transactions.id }).from(transactions).where(visible(transactions, ctx));
-    await d
+    const removed = await d
       .delete(reimbursements)
-      .where(and(eq(reimbursements.incomeId, c.req.param("incomeId")), visible(reimbursements, ctx), inArray(reimbursements.incomeId, seen), inArray(reimbursements.expenseId, seen)));
+      .where(and(eq(reimbursements.incomeId, c.req.param("incomeId")), visible(reimbursements, ctx), inArray(reimbursements.incomeId, seen), inArray(reimbursements.expenseId, seen)))
+      .returning({ id: reimbursements.id });
+    if (removed.length) await forgetHeld(d, ctx, c.req.param("incomeId"), "income");
     return c.json({ ok: true });
   });
 

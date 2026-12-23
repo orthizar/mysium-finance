@@ -29,7 +29,26 @@ const HEAD = /^(\d(?:\s?\d)?)\s*[.,]?(?:\s|[^\d\s.,]|$)/;
 const SUB = /(?<![\d.])(2\.[123]|10\.[12])(?![\d.])/g;
 /** Ziffern with exactly one figure; 1 to 7 are sums of their lines. */
 const SINGLE = new Set(["8", "9", "10.1", "10.2", "11", "12"]);
-const DATES = /(\d{2})\.?(\d{2})\.?(20\d{2})/g;
+/** The form's heading of Ziffer 1, spaces removed. */
+const SALARY = /^1?[.,]?(?:Lohn(?!art)|Salaire|Salario)/;
+const DATES =/(\d{2})\.?(\d{2})\.?(20\d{2})/g;
+
+/** The two dates of the period, from the year row on `page`, else from a "… bis …" line. */
+function periodOf(ls: Word[][], page: number): string[] {
+  // Year row "E 01.01.2025 31.12.2025": maybe letter-spaced or missing a dot.
+  let dates: string[] = [];
+  for (const l of ls) {
+    if (l[0]!.page !== page || l[0]!.y1 > 130) continue;
+    const t = text(l).replace(/\s/g, "");
+    const i = t.search(/E\d{2}\.?\d{2}/);
+    if (i >= 0) dates = [...t.slice(i + 1).matchAll(DATES)].slice(0, 2).map((m) => `${m[1]}.${m[2]}.${m[3]}`);
+    if (dates.length === 2) return dates;
+  }
+  const m = /(\d{2}\.\d{2}\.\d{4})\s*(?:bis|-|–)\s*(\d{2}\.\d{2}\.\d{4})/.exec(
+    ls.map(text).find((s) => /\d{2}\.\d{2}\.\d{4}\s*(bis|-|–)/.test(s)) ?? "",
+  );
+  return m ? [m[1]!, m[2]!] : [];
+}
 
 export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   const ls = wordLines(pdf.words);
@@ -37,11 +56,12 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   const page = pages[0]!;
   const width = pdf.pages[0]?.width ?? 595;
   type Z = Record<string, { v: number; n: number; l: Word[] }>;
-  const fresh = () => ({ z: {} as Z, head: 0, key: "", negs: new Set<string>(), order: 0 });
+  const fresh = () => ({ z: {} as Z, head: 0, key: "", negs: new Set<string>(), order: 0, pages: [] as number[], salary: false });
   let st = fresh();
   const certs: (typeof st)[] = [];
   for (const pg of pages) {
     const { z } = st;
+    st.pages.push(pg);
     for (const l of ls) {
       if (l[0]!.page !== pg) continue;
       const left = l.filter((w) => w.x0 < width * 0.8);
@@ -61,6 +81,7 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
         if (subs.length) st.key = subs.at(-1)!;
       }
       if (!st.key || st.head > 12) continue;
+      if (st.key === "1" && SALARY.test(text(left).replace(/\s/g, ""))) st.salary = true;
       const right = l.filter((w) => w.x0 >= width * 0.8 && /^[\d\s'’.,-]+$/.test(w.text));
       let val = right.length ? amount(text(right)) : undefined;
       if (val === undefined) continue;
@@ -113,21 +134,16 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
     ...headingChecks,
   ];
 
-  // Year row "E 01.01.2025 31.12.2025": maybe letter-spaced or missing a dot.
-  let dates: string[] = [];
-  for (const l of ls) {
-    if (l[0]!.page !== page || l[0]!.y1 > 130) continue;
-    const t = text(l).replace(/\s/g, "");
-    const i = t.search(/E\d{2}\.?\d{2}/);
-    if (i >= 0) dates = [...t.slice(i + 1).matchAll(DATES)].slice(0, 2).map((m) => `${m[1]}.${m[2]}.${m[3]}`);
-    if (dates.length === 2) break;
-  }
-  if (dates.length < 2) {
-    const m = /(\d{2}\.\d{2}\.\d{4})\s*(?:bis|-|–)\s*(\d{2}\.\d{2}\.\d{4})/.exec(
-      ls.map(text).find((s) => /\d{2}\.\d{2}\.\d{4}\s*(bis|-|–)/.test(s)) ?? "",
-    );
-    dates = m ? [m[1]!, m[2]!] : [];
-  }
+  const dates = periodOf(ls, page);
+  // Equal totals are not enough to be a copy: another year's certificate may repeat them.
+  // Compare the form's header area only: a remarks line further down may hold any date range.
+  const headerPeriod = (c: (typeof st)) => periodOf(ls.filter((l) => c.pages.includes(l[0]!.page) && l[0]!.y1 <= 130), c.pages[0]!).join();
+  const [first, ...others] = certs.map(headerPeriod);
+  if (first && others.some((d) => d && d !== first)) checks.push(check("one period per file", 1, 2));
+  // Pages after the last complete certificate: a different gross or net there is another one.
+  // Ziffer 1 counts only under its printed heading: attachments number their lines too.
+  const cut = certs[0] !== st && ["1", "8", "11"].some((k) => (k !== "1" || st.salary) && st.z[k] && st.z[k]!.v !== v(k));
+  if (cut) checks.push(check("no incomplete second certificate", 1, 0));
   const start = isoDate(dates[0] ?? "");
   const end = isoDate(dates[1] ?? "");
   checks.push(check("period found", 1, start && end && start <= end && start.slice(0, 4) === end.slice(0, 4) ? 1 : 0));

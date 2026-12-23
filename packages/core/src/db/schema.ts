@@ -1,4 +1,4 @@
-// The database schema as Drizzle declares it. Migrations 001-008 (db/migrations/*.sql) are the
+// The database schema as Drizzle declares it. Migrations 001-018 (db/migrations/*.sql) are the
 // applied history and stay the source of truth for what runs; this file mirrors their result
 // exactly, and `bun run db:generate <name>` turns a change here into the next migration.
 // Constraint names below are the ones Postgres gave the hand-written SQL, so a generated
@@ -260,6 +260,7 @@ export const schemaMigrations = pgTable("schema_migrations", {
 });
 
 // 002_investments
+// trades, holdings and fees: rows without a depot number have no unique key, parse-job.ts compares them under a lock.
 export const trades = pgTable(
   "trades",
   {
@@ -280,13 +281,15 @@ export const trades = pgTable(
     dedupeKey: text("dedupe_key").notNull(),
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
+    account: text(), // depot number when the document prints one
   },
   (t) => [
     foreignKey({ name: "trades_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "trades_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "trades_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
     check("trades_kind_check", sql`${t.kind} in ('buy', 'reinvest', 'distribution', 'fee')`),
-    unique("trades_household_id_dedupe_key_key").on(t.householdId, t.dedupeKey),
+    uniqueIndex("trades_depot_key").on(t.householdId, t.dedupeKey, t.account).where(sql`${t.account} is not null`),
+    index("trades_dedupe").on(t.householdId, t.dedupeKey),
     index("trades_isin").on(t.householdId, t.isin, t.tradeDate),
   ],
 );
@@ -307,12 +310,14 @@ export const holdings = pgTable(
     box: jsonb(),
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
+    account: text(), // depot number when the document prints one
   },
   (t) => [
     foreignKey({ name: "holdings_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "holdings_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "holdings_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
-    unique("holdings_household_id_as_of_isin_key").on(t.householdId, t.asOf, t.isin),
+    uniqueIndex("holdings_depot_key").on(t.householdId, t.asOf, t.isin, t.account).where(sql`${t.account} is not null`),
+    index("holdings_position").on(t.householdId, t.asOf, t.isin),
   ],
 );
 
@@ -385,6 +390,25 @@ export const reimbursements = pgTable(
   ],
 );
 
+// 018_reparse_keeps_user_data: user input set aside while (or since) a re-parse replaced its booking
+export const reparseCarry = pgTable(
+  "reparse_carry",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    householdId: uuid("household_id").notNull(),
+    fileId: uuid("file_id").notNull(),
+    otherFileId: uuid("other_file_id"), // a payback link's second file
+    data: jsonb().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({ name: "reparse_carry_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "reparse_carry_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
+    foreignKey({ name: "reparse_carry_other_file_id_fkey", columns: [t.otherFileId], foreignColumns: [files.id] }).onDelete("cascade"),
+    index("reparse_carry_household").on(t.householdId),
+  ],
+);
+
 export const settings = pgTable(
   "settings",
   {
@@ -441,7 +465,8 @@ export const fees = pgTable(
     foreignKey({ name: "fees_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
     check("fees_kind_check", sql`${t.kind} in ('commission', 'custody')`),
     check("fees_amount_check", sql`${t.amount} > 0`),
-    unique("fees_household_id_dedupe_key_key").on(t.householdId, t.dedupeKey),
+    uniqueIndex("fees_depot_key").on(t.householdId, t.dedupeKey).where(sql`${t.account} is not null`), // the key holds the number
+    index("fees_dedupe").on(t.householdId, t.dedupeKey),
     index("fees_household_date").on(t.householdId, t.feeDate),
   ],
 );
