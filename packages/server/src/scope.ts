@@ -33,6 +33,9 @@ export const txOf = (c: Context<Env>): Scoped => c.get("tx");
 /** The typed query builder over the request's transaction. */
 export const dbOf = (c: Context<Env>): Db => db(c.get("tx"));
 
+/** Serialises, per household, changes of who may see a row and deletions that must know it. */
+export const lockPrivacy = (sql: Scoped, householdId: string) => sql`select pg_advisory_xact_lock(hashtextextended(${`privacy|${householdId}`}, 0))`;
+
 /** A table that belongs to one household. */
 type InHousehold = { householdId: AnyPgColumn };
 /** ...and whose rows can be private to one member (null = shared with the household). */

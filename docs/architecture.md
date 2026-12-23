@@ -60,6 +60,40 @@ docker compose run --rm worker storage:copy --from local --to s3   # uploads mad
 It exits non-zero if any blob failed, and names it. Back up the bucket (or the volume) together
 with the database.
 
+**Deleting a file.** `DELETE /v1/files/:id` (the button on a document) removes the `files` row and, by
+cascade, its parses, statements, bookings, trades, holdings, fees and payback links. Any member who
+sees the file may delete it, except when it holds rows private to another member (a cascade ignores
+row-level security, so the request is refused with 409 `others_private`; the same when a payback
+link of one of its bookings points to or from another member's private one). Accounts stay. A booking,
+trade or fee that another document also shows was stored once, so the same transaction queues a parse
+of those documents (`files_supporting`) and it returns. A parse keeps the categories the user set and
+the payback links of the bookings it replaces; those of the deleted file's own rows go with it.
+
+**One bucket or directory per instance.** An instance knows only its own database. Two instances
+(production and staging, say) on the same bucket and `FINANCE_S3_PREFIX`, or the same directory, will
+delete each other's originals when a file is deleted in one of them. Give each its own, and point a
+copy of the database at a copy of the store.
+The same transaction queues a `blob-delete` job, so the original goes only after the deletion has
+committed, and only if no household has a `files` row with its hash (`blob_referenced`, a definer
+function of migration 013 that only the worker may call, and that raises rather than answer when it
+cannot see every row). An upload holds a shared advisory lock on the hash until its row commits; the
+deleter needs that lock exclusively. Every code path that stores an upload must go through `putBlob`
+(`packages/server/src/blob-gc.ts`).
+
+**Scrub.** Once a week the worker queues a `scrub` job (`packages/server/src/scrub.ts`). It lists the
+store, compares it with the hashes of all households' files and
+
+- counts blobs no file names that are older than a day and logs their hashes. **It never deletes,
+  repairs or overwrites a blob**: an unknown blob may belong to another instance or to an upload made
+  after the backup the database was restored from. Remove orphans by hand;
+- reports files whose blob is missing, and re-hashes a random sample of 50 (plus last run's corrupt
+  ones) and reports mismatches. It never repairs or removes either: restore them from a backup.
+
+`GET /v1/status` returns the last run as `storage` (null before the first): `checkedAt`, `orphans`,
+`errors`, and `missing` and `corrupt` as ids of the caller's own
+visible files. To run it now, insert the job:
+`insert into jobs (kind, payload) values ('scrub', '{}')`.
+
 ## Scans and photos (OCR)
 
 Photos (JPEG, PNG, HEIC, WebP) and image-only PDFs go through an optional OCR step in the
@@ -391,7 +425,7 @@ returns one live token's id, user and household. The tables themselves are unrea
 - *Connection reuse*: transaction-local settings only; a test alternates contexts on a pool of one connection.
 - *The worker flag*: it widens only a context with no user and still names one household; a request never sets it.
 - *Default privileges and sequences*: none are set, so a new table is closed to `finance_app` until a migration grants it and a policy covers it; a coverage test fails for any table with a household that lacks forced RLS and a policy, and for any table `finance_app` can write that is neither under RLS nor `jobs`.
-- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above and the household management functions (stage 4).
+- *Views and functions that read past policies*: there are no views; the only `security definer` functions are the two above, the household management functions (stage 4) and those of file deletion and the scrub (migration 013).
 - *COPY and TRUNCATE*: `finance_app` has neither TRUNCATE nor REFERENCES nor TRIGGER; COPY follows insert and the policies.
 - *The users table*: unreadable beyond oneself; sign-in goes through the definer function.
 - *Error messages*: a denied write reports `new row violates row-level security policy` with the table name and no data; handlers answer their existing errors.

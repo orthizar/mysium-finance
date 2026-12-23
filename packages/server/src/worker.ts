@@ -1,7 +1,9 @@
 import { jobs } from "@finance/core";
+import { removeIfUnreferenced } from "./blob-gc";
 import { categoriseHousehold, enqueueCategorise, householdOfJob, type CategorisePayload } from "./categorise-job";
 import { openDatabase } from "./database";
 import { parseFile } from "./parse-job";
+import { enqueueScrubIfDue, runScrubJob } from "./scrub";
 import { workerRun, type Run } from "./scope";
 import { blobs } from "./store";
 
@@ -22,6 +24,10 @@ const handlers: Record<string, (run: Run, job: jobs.Job<any>) => Promise<void>> 
       if (f) await enqueueCategorise(tx, f.household_id as string);
     });
   },
+  // The original of a deleted file. Queued with the deletion, so it only runs once that has committed.
+  "blob-delete": async (_run, job) => {
+    if ((await removeIfUnreferenced(sql, job.payload.sha256)) === "busy") throw new Error("an upload of the same bytes is in flight");
+  },
   categorise: async (run, job) => {
     const r = await categoriseHousehold(run, householdOfJob({ householdId: job.householdId, payload: job.payload as CategorisePayload }));
     console.log(`[worker] categorised ${r.labelled}/${r.total}; holdout ${r.applied}/${r.holdout} applied, precision ${r.precision?.toFixed(3) ?? "n/a"}`);
@@ -32,7 +38,12 @@ let stopping = false;
 process.on("SIGTERM", () => (stopping = true));
 console.log("[worker] started");
 
+let scrubChecked = 0;
 while (!stopping) {
+  if (Date.now() - scrubChecked > 3_600_000) {
+    scrubChecked = Date.now();
+    await enqueueScrubIfDue(sql).catch((e) => console.error(`[worker] could not queue the scrub: ${e instanceof Error ? e.message : e}`));
+  }
   const job = await jobs.claim(sql, "cpu");
   if (!job) {
     await Bun.sleep(2000);
@@ -40,10 +51,15 @@ while (!stopping) {
   }
   const t0 = performance.now();
   try {
-    const h = handlers[job.kind];
-    if (!h) throw new Error(`unknown job kind ${job.kind}`);
-    if (!job.householdId) throw new Error(`job ${job.kind} #${job.id} names no household`);
-    await h(workerRun(sql, job.householdId), job);
+    if (job.kind === "scrub") {
+      // The one job of no household: it compares the whole store with the hashes of all files.
+      await runScrubJob(sql, job.id);
+    } else {
+      const h = handlers[job.kind];
+      if (!h) throw new Error(`unknown job kind ${job.kind}`);
+      if (!job.householdId) throw new Error(`job ${job.kind} #${job.id} names no household`);
+      await h(workerRun(sql, job.householdId), job);
+    }
     await jobs.complete(sql, job.id);
     console.log(`[worker] ${job.kind} #${job.id} ok ${Math.round(performance.now() - t0)}ms`);
   } catch (e) {

@@ -1,8 +1,8 @@
 import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, schema, type Scoped } from "@finance/core";
 import { unzipSync } from "fflate";
+import { putBlob } from "./blob-gc";
 import { matchOnUpload } from "./csv-job";
 import type { Ctx } from "./scope";
-import { blobs } from "./store";
 
 const ACCEPT = /\.(pdf|xml|csv|jpe?g|png|heic|webp)$/i;
 const MIME: Record<string, string> = { pdf: "application/pdf", xml: "application/xml", csv: "text/csv", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", heic: "image/heic", webp: "image/webp" };
@@ -32,7 +32,7 @@ export async function ingest(sql: Scoped, who: Ctx, name: string, bytes: Uint8Ar
     const why = await matchOnUpload(sql, who.householdId, bytes);
     if (why) return [{ name, skipped: why }];
   }
-  const { sha256: sha } = await blobs().put(bytes);
+  const { sha256: sha } = await putBlob(sql, bytes);
   const [row] = await db(sql)
     .insert(schema.files)
     .values({
