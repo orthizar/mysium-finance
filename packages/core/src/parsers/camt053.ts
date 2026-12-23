@@ -1,4 +1,5 @@
-import { check, sum, type Check, type ParsedStatement, type ParsedTxn } from "./common";
+import { check, sum, total, type Check, type ParsedStatement, type ParsedTxn } from "./common";
+import type { Parser } from "./contract";
 import { all, decodeXml, one, parseXml, val, type XmlNode } from "./xml";
 
 /**
@@ -115,7 +116,7 @@ function statement(st: XmlNode): ParsedStatement {
     check("account is in CHF (other currencies are not supported)", 1, [opening?.ccy, closing?.ccy, ...ccys].every((c) => c === "CHF") ? 1 : 0),
     ...summaryChecks(one(st, "TxsSummry"), raw),
   ];
-  if (opening && closing) checks.push(check("opening + entries = closing", closing.value, opening.value + sum(txns.map((t) => t.amount))));
+  if (opening && closing) checks.push(total("opening + entries = closing", closing.value, opening.value + sum(txns.map((t) => t.amount))));
 
   return {
     kind: "account",
@@ -163,3 +164,18 @@ function summaryChecks(summary: XmlNode | undefined, raw: (number | undefined)[]
   declared("debit sum matches file", val(summary, "TtlDbtNtries", "Sum"), sum(dr));
   return out;
 }
+
+export const parser: Parser<ParsedStatement[]> = {
+  id: "camt053",
+  kind: "camt053",
+  input: "text",
+  institution: "ISO 20022",
+  country: "CH",
+  docType: "statement",
+  detect: ({ data }) => {
+    if (data === undefined) return null;
+    const head = typeof data === "string" ? data.slice(0, 65536) : decodeXml(data.subarray(0, 65536), false);
+    return /camt\.053/.test(head) ? { confidence: 0.9, reason: "camt.053 namespace" } : null;
+  },
+  parse: ({ data }) => parseCamt053(data ?? ""),
+};

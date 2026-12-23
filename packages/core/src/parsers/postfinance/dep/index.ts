@@ -31,9 +31,47 @@ const ISIN = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
  * monthly account statement, so this returns evidence: trades and holdings.
  */
 export function parseDep(pdf: PdfText): ParsedEvidence {
-  const r = parseLayout(pdf);
-  const account = depotNumber(wordLines(pdf.words).map(text));
+  const lt = wordLines(pdf.words).map(text);
+  let r = parseLayout(pdf);
+  const count = documents(r.doc, lt);
+  if (count > 1) r = { ...r, checks: [...r.checks, check("one document per file", 1, count)], reconciled: false };
+  const depots = new Set(depotNumbers(lt).map((n) => n.replace(/\D/g, "")));
+  if (depots.size > 1) r = { ...r, checks: [...r.checks, check("one depot per file", 1, depots.size)], reconciled: false };
+  const account = depotNumber(lt);
   return account ? { ...r, account } : r;
+}
+
+/** The date reader's lines: "Datum:" anywhere in them. */
+const DATUM = /\bDatum:/;
+const DATE_LINE = /\bDatum:\D*(\d{2}\.\d{2}\.\d{4})/;
+const ISIN_LINE = /^ISIN\s+([A-Z]{2}[A-Z0-9]{9}\d)/;
+
+/** Per layout, the lines it reads one of. The e-tax statement reads none. */
+const READ_ONCE: Record<string, RegExp[]> = {
+  dep_buy: [DATE_LINE, ISIN_LINE, /^Kurswert\b(.*\d\.\d{2})/],
+  dep_reinvest: [DATE_LINE, ISIN_LINE, /^Kurswert\b(.*\d\.\d{2})/],
+  dep_distribution: [DATE_LINE, ISIN_LINE],
+  dep_fee: [DATE_LINE],
+  dep_holdings: [/^Depotauszug\b.*per (\d{2}\.\d{2}\.\d{4})/],
+};
+
+/**
+ * Each layout reads the first position or list only. A second value of a line it reads means a
+ * second document follows, which would be dropped unseen.
+ */
+function documents(layout: string, lt: string[]): number {
+  const distinct = (re: RegExp) => {
+    // Dates are compared under the same label only: "Valuta-Datum:" is not the document's date.
+    const byLabel = new Map<string, Set<string>>();
+    for (const l of lt) {
+      const value = re.exec(l)?.[1];
+      if (value === undefined) continue;
+      const label = re === DATE_LINE ? l.slice(0, l.search(DATUM)) : "";
+      byLabel.set(label, (byLabel.get(label) ?? new Set()).add(value));
+    }
+    return Math.max(0, ...[...byLabel.values()].map((s) => s.size));
+  };
+  return Math.max(0, ...(READ_ONCE[layout] ?? []).map(distinct));
 }
 
 /**
@@ -41,18 +79,19 @@ export function parseDep(pdf: PdfText): ParsedEvidence {
  * a token of digits joined by single "." or "-", so a date or number after it is never part of it. "Depotauszug" and "Depotgebühren" never match: a number must follow.
  */
 export function depotNumber(lines: string[]): string | undefined {
-  for (const l of lines) {
-    const m = /\bDepot[-\s]?(?:Nr\.?|nummer)\s*:?\s*(\d+(?:[.-]\d+)*)(?![\d.-]*\d)/i.exec(l);
-    if (m) return m[1];
-  }
-  return undefined;
+  return depotNumbers(lines)[0];
+}
+
+function depotNumbers(lines: string[]): string[] {
+  const re = /\bDepot[-\s]?(?:Nr\.?|nummer)\s*:?\s*(\d+(?:[.-]\d+)*)(?![\d.-]*\d)/gi;
+  return lines.flatMap((l) => [...l.matchAll(re)].map((m) => m[1]!));
 }
 
 function parseLayout(pdf: PdfText): ParsedEvidence {
   const ls = wordLines(pdf.words);
   const lt = ls.map(text);
   const title = lt.find((t) => /^(Transaktionsabrechnung|Ausschüttung|Gebührenbelastung|Depotauszug|E-Steuerauszug)/.test(t)) ?? "";
-  const dateLine = lt.find((t) => /^Datum:/.test(t)) ?? lt.find((t) => /\bDatum:/.test(t)) ?? "";
+  const dateLine = lt.find((t) => /^Datum:/.test(t)) ?? lt.find((t) => DATUM.test(t)) ?? "";
   const date = isoDate(/(\d{2}\.\d{2}\.\d{4})/.exec(dateLine)?.[1] ?? "") ?? "";
   const at = (re: RegExp) => ls.find((l) => re.test(text(l)));
 
@@ -131,6 +170,9 @@ function fees(ls: Word[][], date: string, at: At): ParsedEvidence {
     { name: "months + MWST = Depotgebühren inkl. MWST (±½ Rp. per line)", expected: incl, actual: sum(parts), ok: drift <= Math.ceil(parts.length / 2), kind: "total" as const, tolerance: { rappen: Math.ceil(parts.length / 2), reason: FEE_ROUNDING } },
     totalCheck("Total = Depotgebühren inkl. MWST", total, incl),
   ];
+  // Both default to 0, so a document cut off before them would add up as a fee of nothing.
+  const printed = lastAmount(ls[end] ?? []) !== undefined && lastAmount(at(/^Total\b/) ?? []) !== undefined;
+  if (!printed) checks.push({ ...check("fee totals found", 1, 0), kind: "total" });
   return evidence("dep_fee", checks, {
     date,
     trades: [{ kind: "fee", date, gross: incl, commission: 0, tax: 0, total: -total }],

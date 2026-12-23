@@ -1,0 +1,81 @@
+[
+  {
+    "kind": "account",
+    "account": "CH9300762011623852957",
+    "periodStart": "2025-01-25",
+    "periodEnd": "2025-01-28",
+    "opening": 100000,
+    "closing": 295725,
+    "txns": [
+      {
+        "date": "2025-01-25",
+        "amount": 200000,
+        "currency": "CHF",
+        "text": "MUSTER AG",
+        "details": [],
+        "boxes": []
+      },
+      {
+        "date": "2025-01-28",
+        "amount": -4275,
+        "currency": "CHF",
+        "text": "Pizzeria Roma",
+        "details": [],
+        "boxes": []
+      }
+    ],
+    "checks": [
+      {
+        "name": "all rows readable",
+        "expected": 0,
+        "actual": 0,
+        "ok": true
+      },
+      {
+        "name": "each balance = previous balance + amount",
+        "expected": 0,
+        "actual": 0,
+        "ok": true
+      },
+      {
+        "name": "opening + bookings = closing",
+        "expected": 295725,
+        "actual": 295725,
+        "ok": true
+      },
+      {
+        "name": "opening balance readable",
+        "expected": 1,
+        "actual": 1,
+        "ok": true
+      },
+      {
+        "name": "closing balance readable",
+        "expected": 1,
+        "actual": 1,
+        "ok": true
+      },
+      {
+        "name": "opening balance matches the statement's",
+        "expected": 100000,
+        "actual": 100000,
+        "ok": true,
+        "kind": "total"
+      },
+      {
+        "name": "closing balance matches the statement's",
+        "expected": 295726,
+        "actual": 295725,
+        "ok": false,
+        "kind": "total"
+      },
+      {
+        "name": "account matches the file's",
+        "expected": 1,
+        "actual": 1,
+        "ok": true
+      }
+    ],
+    "reconciled": false
+  }
+]

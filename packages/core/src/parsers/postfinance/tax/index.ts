@@ -27,7 +27,10 @@ export function parseTax(pdf: PdfText): ParsedEvidence {
     total("gross credit − gross debit = interest", zins?.credit ?? 0, (brutto?.credit ?? 0) - (brutto?.debit ?? 0)),
     total("interest − withholding tax = net interest", net, (zins?.credit ?? 0) - (vst?.debit ?? 0)),
   ];
-  const iban = /IBAN\s*(CH[\d ]+)/.exec(ls.map(text).find((t) => /^IBAN/.test(t)) ?? "")?.[1]?.replace(/\s/g, "");
+  // Only the first closing is read: a second one would be dropped unseen.
+  const closings = rows.filter((r) => /Kontostand nach Zinsabschluss/.test(r.label)).length;
+  if (closings > 1) checks.push(check("one closing per file", 1, closings));
+  const iban =/IBAN\s*(CH[\d ]+)/.exec(ls.map(text).find((t) => /^IBAN/.test(t)) ?? "")?.[1]?.replace(/\s/g, "");
   return evidence("tax_interest", checks, {
     date,
     account: iban,
