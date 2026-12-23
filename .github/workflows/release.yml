@@ -4,13 +4,15 @@
 #   1. release-please opens or updates the release PR. When that PR is merged it creates the
 #      tag vX.Y.Z and a DRAFT GitHub Release (draft + force-tag-creation in the config).
 #   2. image: build and push BY DIGEST ONLY (no tag), smoke-test, SBOM, cosign-sign, attest.
-#   3. publish: tag each verified digest as X.Y.Z (fails if the tag points elsewhere, so a
+#   3. startup: start the built digests as a deployment would, on an empty database and upgraded
+#      from the previous published release (.github/release/startup-test.sh).
+#   4. publish: tag each verified digest as X.Y.Z (fails if the tag points elsewhere, so a
 #      re-run can never move a published version), attach SBOMs, image refs and checksums to
 #      the draft, attest them, then publish.
 #      With "immutable releases" on, the release, its assets and its tag are frozen from here.
-#   4. verify: from the published release's images.txt, verify signature and attestations of
-#      each digest, then pull and start the images. report-failure opens an issue if that fails.
-#      Neither job can alter the (immutable) release.
+#   5. verify: from the published release's images.txt, verify signature and attestations of
+#      each digest. report-failure opens an issue if any job after release-please fails.
+# release-auto-merge.yml merges the release PR, so a releasable merge releases by itself.
 name: release
 on:
   push:
@@ -172,9 +174,69 @@ jobs:
           if-no-files-found: error
           retention-days: 30 # docs/releasing.md: a failed publish can be re-run within 30 days
 
+  # Nothing is published unless the built digests start: on an empty database, and on the database
+  # of the previous published release. Read-only; a failure leaves the draft unpublished.
+  startup:
+    name: start-up and upgrade test
+    needs: [release-please, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # checkout, the previous release's assets and init script
+      packages: read # pull the images
+      attestations: read # gh release verify-asset on the previous release
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: ${{ runner.temp }}/dist
+          merge-multiple: true
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The highest published release below this one. Only a repository with no earlier release
+      # skips the upgrade; any failing call fails the job.
+      - name: Previous published release
+        run: |
+          set -euo pipefail
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --exclude-drafts --exclude-pre-releases --json tagName)
+          previous=$(jq -r --arg tag "$TAG" '
+            def v: capture("^v(?<a>[0-9]+)\\.(?<b>[0-9]+)\\.(?<c>[0-9]+)$") | [.a, .b, .c] | map(tonumber);
+            ($tag | v) as $new
+            | [.[].tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | select(v < $new)] | max_by(v) // ""' <<< "$releases")
+          if [ -z "$previous" ]; then echo "::notice::no earlier release"; exit 0; fi
+          cd "$RUNNER_TEMP"
+          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern images.txt --dir previous
+          gh release verify-asset "$previous" previous/images.txt --repo "$GITHUB_REPOSITORY"
+          ref=$(grep -E "^ghcr\.io/${GITHUB_REPOSITORY}-server:[0-9.]+@sha256:[0-9a-f]{64}$" previous/images.txt)
+          echo "PREVIOUS_SERVER_IMAGE=${ref%%:*}@${ref#*@}" >> "$GITHUB_ENV"
+          # Releases up to 0.4.0 have no init script; the test does not need one for them.
+          if gh api "repos/$GITHUB_REPOSITORY/contents/scripts/postgres-init/10-finance-roles.sh?ref=$previous" \
+               -H 'Accept: application/vnd.github.raw+json' > previous-init.sh; then
+            echo "PREVIOUS_INIT_SCRIPT=$RUNNER_TEMP/previous-init.sh" >> "$GITHUB_ENV"
+          fi
+      - name: Start the images, fresh and upgraded
+        run: |
+          set -euo pipefail
+          for c in server web; do
+            ref=$(cat "$RUNNER_TEMP/dist/$c.ref")
+            declare "${c^^}_IMAGE=${ref%%:*}@${ref#*@}" # the digest; the version tag does not exist yet
+          done
+          export SERVER_IMAGE WEB_IMAGE INIT_SCRIPT="$PWD/scripts/postgres-init/10-finance-roles.sh"
+          bash .github/release/startup-test.sh
+
   publish:
     name: publish release
-    needs: [release-please, image]
+    needs: [release-please, image, startup]
     runs-on: ubuntu-latest
     permissions:
       contents: write # upload assets to the draft and publish it
@@ -250,18 +312,6 @@ jobs:
       TAG: ${{ needs.release-please.outputs.tag_name }}
       VERSION: ${{ needs.release-please.outputs.version }}
       GH_TOKEN: ${{ github.token }}
-      PGPASSWORD: verify-only # throwaway database in a service container, not a secret
-    services:
-      postgres:
-        # Pinned by digest (postgres:17-alpine). Bump it by hand with the base images.
-        image: postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
-        env:
-          POSTGRES_PASSWORD: verify-only
-          POSTGRES_DB: finance
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres -d finance"
-          --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Release assets and image references
@@ -305,82 +355,32 @@ jobs:
             [ "$(docker buildx imagetools inspect "${ref%@*}" --format '{{.Manifest.Digest}}')" = "${ref#*@}" ] \
               || { echo "::error::${ref%@*} does not point at ${ref#*@}"; exit 1; }
           done
-      - name: Start the server image against Postgres
-        run: |
-          set -eu
-          ref=$(cat rel/server.ref); img=${ref%%:*}@${ref#*@}
-          docker pull --quiet "$img"
-          umask 022
-          printf 'verify-token\n' > internal_token # the image runs as uid 99, so it must be world-readable
-          # The backend refuses a superuser: the two roles of docs/architecture.md (Row-level security), throwaway passwords.
-          pg=$(docker ps -q --filter publish=5432)
-          docker exec "$pg" psql -U postgres -d finance -v ON_ERROR_STOP=1 -c "create role finance_owner login password 'verify-only'" \
-            -c "create role finance_app login password 'verify-only'" -c "alter database finance owner to finance_owner"
-          # The one-shot migrate step is the only thing that gets the owner login (as in compose.yaml); it exits 0.
-          docker run --rm --network host \
-            -e DATABASE_MIGRATE_URL=postgres://finance_owner:verify-only@127.0.0.1:5432/finance \
-            "$img" migrate
-          # The backend and the worker run as finance_app only, with no DATABASE_MIGRATE_* at all.
-          cid=$(docker run -d --network host \
-            -e DATABASE_URL=postgres://finance_app:verify-only@127.0.0.1:5432/finance \
-            -e OIDC_ISSUER=https://auth.example/ \
-            -e FINANCE_INTERNAL_TOKEN_FILE=/run/secrets/internal_token \
-            -e FINANCE_FILES_DIR=/tmp/files -e PORT=8080 \
-            -v "$PWD/internal_token:/run/secrets/internal_token:ro" "$img" backend)
-          wid=$(docker run -d --network host \
-            -e DATABASE_URL=postgres://finance_app:verify-only@127.0.0.1:5432/finance \
-            -e FINANCE_FILES_DIR=/tmp/files "$img" worker)
-          trap 'docker logs "$cid" 2>&1 | tail -40; docker logs "$wid" 2>&1 | tail -20; docker rm -f "$cid" "$wid" >/dev/null 2>&1 || true' EXIT
-          ok=
-          for _ in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:8080/health | grep -q '"ok":true'; then ok=1; break; fi
-            sleep 1
-          done
-          [ -n "$ok" ] || { echo "::error::/health never answered ok"; exit 1; }
-          # Migrations ran: every migration file shipped in the image is recorded.
-          expected=$(docker run --rm --entrypoint sh "$img" -c 'ls /app/packages/core/src/db/migrations/*.sql | wc -l')
-          applied=$(docker exec "$pg" psql -U postgres -d finance -Atc 'select count(*) from schema_migrations')
-          echo "migrations: $applied applied, $expected shipped"
-          [ "$expected" -gt 0 ] && [ "$applied" = "$expected" ] || { echo "::error::migrations not fully applied"; exit 1; }
-          # The worker started (it checks the migrations like the backend) and is still running.
-          docker logs "$wid" 2>&1 | grep -q '^\[worker\] started' || { echo "::error::worker did not start"; exit 1; }
-          [ "$(docker inspect -f '{{.State.Running}}' "$wid")" = true ] || { echo "::error::worker exited"; exit 1; }
-          # The API refuses unauthenticated calls and answers authenticated ones.
-          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/v1/status)" = 401 ] \
-            || { echo "::error::/v1/status answered without a token"; exit 1; }
-          curl -fsS -H 'Authorization: Bearer verify-token' -H 'X-Finance-User: verify' \
-            http://127.0.0.1:8080/v1/status >/dev/null
-      - name: Start the web image
-        run: |
-          set -eu
-          ref=$(cat rel/web.ref); img=${ref%%:*}@${ref#*@}
-          docker pull --quiet "$img"
-          cid=$(docker run -d -p 127.0.0.1:8081:8080 -e AUTH_SECRET=verify-only -e OIDC_ISSUER=https://auth.example/ "$img")
-          trap 'docker logs "$cid" 2>&1 | tail -40; docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
-          for _ in $(seq 1 60); do
-            [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/signin || true)" = 200 ] && exit 0
-            sleep 1
-          done
-          echo "::error::/signin never answered 200"; exit 1
 
-  # Only this job may write issues. It never checks out code and never touches the release.
+  # Only this job may write issues. It never checks out code and never touches the release. With
+  # releases merged automatically, nobody watches the run: every failure after the tag is reported.
   report-failure:
-    name: report failed verification
-    needs: [release-please, verify]
-    if: failure() && needs.release-please.outputs.release_created == 'true' && needs.verify.result == 'failure'
+    name: report failed release
+    needs: [release-please, image, startup, publish, verify]
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.release-please.outputs.version }}
+      PUBLISHED: ${{ needs.publish.result == 'success' }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Open or update the issue
         run: |
           set -eu
-          title="Release ${VERSION} failed verification"
-          body="The post-release check of ${VERSION} failed: signature, attestations or starting the published images. The release is immutable and was not changed. Run: ${RUN_URL}"
+          if [ "$PUBLISHED" = true ]; then
+            title="Release ${VERSION} failed verification"
+            body="The post-release check of ${VERSION} failed: signature or attestations of the published images. The release is immutable and was not changed. Run: ${RUN_URL}"
+          else
+            title="Release ${VERSION} was not published"
+            body="The release run of ${VERSION} failed before publishing (docs/releasing.md, 'If a release run fails'). Run: ${RUN_URL}"
+          fi
           n=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" \
                 --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
           if [ -n "$n" ]; then
