@@ -213,6 +213,7 @@ integration("receipts (migration 024)", (database) => {
     await optIn("gina");
     const { householdId } = await asOwner(sql(), "gina");
     const id = await upload("gina");
+    await jobs.enqueue(appOf(sql()), "parse", { fileId: id }, "cpu", householdId);
     const before = sent.length;
     expect((await view("gina", id)).canRead).toBe("not_parsed");
     expect(await app()("gina", "POST", `/files/${id}/receipt/read`)).toMatchObject({ status: 409, json: { code: "not_parsed" } });
@@ -221,6 +222,7 @@ integration("receipts (migration 024)", (database) => {
     read = RECEIPT;
     await work();
     expect((await sql()`select status, attempts from jobs where payload->>'fileId' = ${id}`)[0]).toMatchObject({ status: "queued", attempts: 0 });
+    await sql()`update jobs set status = 'done' where kind = 'parse' and payload->>'fileId' = ${id}`;
     await parsePhoto(id);
     // A re-parse on its way counts as not finished.
     await jobs.enqueue(appOf(sql()), "parse", { fileId: id }, "cpu", householdId);
@@ -319,5 +321,66 @@ integration("receipts (migration 024)", (database) => {
     await sql()`delete from transactions where id = ${await booking("kim", "Buchung B")}`;
     await parseFile(sql(), konto, extract, () => doc([["2025-01-11", -1000, "Muster Markt"]]));
     expect((await view("kim", id)).receipt).toMatchObject({ status: "applied", transactionId: null });
+  });
+
+  test("a split and a privacy change of its booking cannot cross", async () => {
+    await optIn("lea");
+    await statement("lea", [["2025-01-11", -1000, "Muster Markt"]]);
+    const id = await scan("lea");
+    const t = await booking("lea", "Muster Markt");
+    const lea = (await asOwner(sql(), "lea")).userId;
+    let release = () => {};
+    let locked = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const taken = new Promise<void>((r) => (locked = r));
+    // The booking is being made private and is not committed yet.
+    const toggle = sql().begin(async (tx) => {
+      await tx`update transactions set private_to = ${lea} where id = ${t}`;
+      locked();
+      await held;
+    });
+    await taken;
+    let done = false;
+    const put = apply("lea", id, t).then((r) => ((done = true), r));
+    await Bun.sleep(300);
+    expect(done).toBe(false);
+    release();
+    await toggle;
+    expect((await put).status).toBe(200);
+    expect({ ...(await sql()`select private_to from receipts where file_id = ${id}`)[0]! }).toEqual({ private_to: lea });
+  });
+
+  test("an applied receipt whose booking is gone still moves with the account", async () => {
+    await optIn("mia");
+    const konto = await statement("mia", [["2025-01-11", -1000, "Muster Markt"]]);
+    const id = await scan("mia");
+    await apply("mia", id, await booking("mia", "Muster Markt"));
+    await parseFile(sql(), konto, extract, () => doc([["2025-01-11", -1000, "Buchung A"], ["2025-01-11", -1000, "Buchung B"]]));
+    expect((await view("mia", id)).receipt).toMatchObject({ status: "applied", transactionId: null });
+    const account = (await sql()`select id from accounts where household_id = ${hid(sql(), "mia")}`)[0]!.id as string;
+    const mia = (await asOwner(sql(), "mia")).userId;
+    const privacy = async () => ({ ...(await sql()`select r.private_to as receipt, f.private_to as photo from receipts r join files f on f.id = r.file_id where f.id = ${id}`)[0]! });
+    for (const [value, who] of [[true, mia], [false, null]] as const) {
+      expect((await app()("mia", "PATCH", `/accounts/${account}/privacy`, { private: value })).status).toBe(200);
+      expect(await privacy()).toEqual({ receipt: who, photo: who });
+    }
+  });
+
+  test("a photo whose parse failed says so, and a queued read gives up", async () => {
+    await optIn("nina");
+    const { householdId } = await asOwner(sql(), "nina");
+    const id = await upload("nina");
+    await jobs.enqueue(appOf(sql()), "parse", { fileId: id }, "cpu", householdId);
+    await sql()`update jobs set status = 'failed' where kind = 'parse' and payload->>'fileId' = ${id}`;
+    expect((await view("nina", id)).canRead).toBe("parse_failed");
+    expect(await app()("nina", "POST", `/files/${id}/receipt/read`)).toMatchObject({ status: 409, json: { code: "parse_failed" } });
+    const before = sent.length;
+    await jobs.enqueue(appOf(sql()), "receipt", { fileId: id }, "llm", householdId);
+    await work();
+    expect((await sql()`select attempts from jobs where kind = 'receipt' and payload->>'fileId' = ${id}`)[0]!.attempts).toBe(1);
+    expect(sent.length).toBe(before);
+    // Parsing it again is the way out.
+    expect((await app()("nina", "POST", `/files/${id}/reparse`)).status).toBe(200);
+    expect((await view("nina", id)).canRead).toBe("not_parsed");
   });
 });

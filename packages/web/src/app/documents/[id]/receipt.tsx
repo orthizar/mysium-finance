@@ -19,10 +19,11 @@ export function Receipt({ fileId, data, categories }: { fileId: string; data: Da
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
+  /** A call under this file; `/reparse` is the file's own, everything else its receipt's. */
   async function send(method: string, path: string, body?: unknown) {
     setBusy(true);
     setError(undefined);
-    const res = await call(method, `/files/${fileId}/receipt${path}`, body);
+    const res = await call(method, `/files/${fileId}${path === "/reparse" ? "" : "/receipt"}${path}`, body);
     setBusy(false);
     if (!res.ok) setError(receiptError(res.status, res.code));
     else router.refresh();
@@ -46,6 +47,7 @@ export function Receipt({ fileId, data, categories }: { fileId: string; data: Da
           <div className="space-y-2">
             <p className="text-sm text-muted-foreground">{CANNOT_READ[data.canRead]}</p>
             {data.canRead === "not_parsed" && <button type="button" onClick={() => router.refresh()} className={button}>Check again</button>}
+            {data.canRead === "parse_failed" && <button type="button" disabled={busy} onClick={() => send("POST", "/reparse")} className={button}>Parse again</button>}
           </div>
         )
       ) : null}

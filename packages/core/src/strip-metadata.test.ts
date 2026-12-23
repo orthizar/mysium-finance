@@ -21,13 +21,26 @@ test("a JPEG loses Exif, XMP, comments and whatever trails it, and keeps its pic
   expect([...stripMetadata(new Uint8Array([0xff, 0xd8, ...seg(0xe1, exif(1)), ...picture, 0xff, 0xd9]), "image/jpeg")!]).toEqual([0xff, 0xd8, ...picture, 0xff, 0xd9]);
 });
 
+test("a JPEG keeps only what draws it: no look-alike APP14, no reserved markers", () => {
+  const adobe = seg(0xee, [...text("Adobe"), 0, 100, 0, 0, 0, 0, 1]);
+  const picture = [...seg(0xc0, [8, 0, 1, 0, 1, 1, 1, 17, 0]), ...seg(0xdd, [0, 4]), ...scan];
+  const out = stripMetadata(
+    new Uint8Array([0xff, 0xd8, ...adobe, ...seg(0xee, text("MUSTERAPP14")), ...seg(0xee, [...text("Adobe"), ...text("MUSTERLONG")]), ...seg(0x02, text("MUSTERRES")), ...seg(0xc8, text("MUSTERJPG")), ...seg(0xf7, text("MUSTERJPGN")), ...picture, 0xff, 0xd9]),
+    "image/jpeg",
+  )!;
+  expect([...out]).toEqual([0xff, 0xd8, ...adobe, ...picture, 0xff, 0xd9]);
+  // A marker without a length where a segment belongs: not walkable.
+  expect(stripMetadata(new Uint8Array([0xff, 0xd8, 0xff, 0x01, ...picture, 0xff, 0xd9]), "image/jpeg")).toBeUndefined();
+});
+
 test("a PNG keeps only the chunks that draw it", () => {
   const chunk = (type: string, data: number[]) => [0, 0, 0, data.length, ...text(type), ...data, 1, 2, 3, 4];
   const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   const head = chunk("IHDR", [1]);
   const rest = [...chunk("PLTE", [2]), ...chunk("tRNS", [3]), ...chunk("IDAT", [4])];
-  const out = stripMetadata(new Uint8Array([...sig, ...head, ...chunk("eXIf", text("MUSTERORT")), ...chunk("tEXt", text("MUSTER")), ...chunk("iTXt", text("MUSTER")), ...rest, ...chunk("IEND", []), ...text("MUSTERTRAILER")]), "image/png")!;
-  expect([...out]).toEqual([...sig, ...head, ...rest, ...chunk("IEND", [])]);
+  const out = stripMetadata(new Uint8Array([...sig, ...head, ...chunk("eXIf", text("MUSTERORT")), ...chunk("tEXt", text("MUSTER")), ...chunk("iTXt", text("MUSTER")), ...rest, ...chunk("IEND", text("MUSTERIEND")), ...text("MUSTERTRAILER")]), "image/png")!;
+  // IEND is written anew: it carries nothing.
+  expect([...out]).toEqual([...sig, ...head, ...rest, 0, 0, 0, 0, ...text("IEND"), 0xae, 0x42, 0x60, 0x82]);
 });
 
 test("what cannot be walked to its end is not passed on", () => {

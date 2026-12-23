@@ -9,6 +9,8 @@ create table if not exists receipts (
   private_to uuid constraint receipts_private_to_fkey references users(id),
   file_id uuid not null constraint receipts_file_id_fkey references files(id) on delete cascade,
   transaction_id uuid constraint receipts_transaction_id_fkey references transactions(id) on delete set null,
+  -- The account of the booking it was applied to, kept when the booking goes: it moves with that account.
+  account_id uuid constraint receipts_account_id_fkey references accounts(id) on delete set null,
   status text not null default 'review' constraint receipts_status_check check (status in ('review', 'applied')),
   merchant text not null default '',
   receipt_date date,

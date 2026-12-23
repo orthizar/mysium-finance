@@ -196,7 +196,7 @@ async function putBack(tx: Tx, householdId: string) {
         const [taken] = t ? await tx.select({ id: receipts.id }).from(receipts).where(and(eq(receipts.householdId, householdId), eq(receipts.transactionId, t.id), eq(receipts.status, "applied"))) : [];
         if (!t || taken) continue;
         // The booking's account may have changed its privacy meanwhile: the receipt and its photo follow.
-        await tx.update(receipts).set({ transactionId: t.id, privateTo: t.privateTo }).where(and(eq(receipts.id, c.receipt), eq(receipts.householdId, householdId)));
+        await tx.update(receipts).set({ transactionId: t.id, privateTo: t.privateTo, accountId: sql`(select ${transactions.accountId} from ${transactions} where ${transactions.id} = ${t.id})` }).where(and(eq(receipts.id, c.receipt), eq(receipts.householdId, householdId)));
         if (t.privateTo !== r.privateTo) await tx.update(files).set({ privateTo: t.privateTo }).where(and(eq(files.id, r.file), eq(files.householdId, householdId)));
       }
     } else continue;

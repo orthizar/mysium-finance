@@ -51,18 +51,19 @@ export function plausibleDate(s: unknown, now = Date.now()): string | null {
 }
 
 /**
- * Whether the parse of a file is through: it has a result and no other is on its way. Until then
- * nobody has recorded which account the photo names, so whom to ask before sending it is not known.
+ * Whether the parse of a file is through: "done" has a result and no other on its way, "pending" one
+ * on its way, "failed" neither. Until it is done nobody has recorded which account the photo names, so
+ * whom to ask before sending it is not known.
  */
-export async function parseFinished(d: Db, householdId: string, fileId: string): Promise<boolean> {
-  const [done] = await d.select({ id: parses.id }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.householdId, householdId), eq(parses.current, true))).limit(1);
-  if (!done) return false;
+export async function parseState(d: Db, householdId: string, fileId: string): Promise<"done" | "pending" | "failed"> {
   const [coming] = await d
     .select({ id: jobs.id })
     .from(jobs)
     .where(and(eq(jobs.kind, "parse"), sql`${jobs.payload}->>'fileId' = ${fileId}`, sql`${jobs.status} in ('queued', 'running')`))
     .limit(1);
-  return !coming;
+  if (coming) return "pending";
+  const [done] = await d.select({ id: parses.id }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.householdId, householdId), eq(parses.current, true))).limit(1);
+  return done ? "done" : "failed";
 }
 
 /** The checks the schema cannot express. The lines need not add up here: a person fixes that in review. */
@@ -96,7 +97,10 @@ export const readReceipt: LlmHandler = async (run, job, inference) => {
   const [file] = await run((tx) => db(tx).select({ householdId: files.householdId, sha256: files.sha256, mime: files.mime, kind: files.kind }).from(files).where(eq(files.id, fileId)));
   if (!file || file.kind !== "receipt") return;
   const ready = async () => {
-    if (!(await run((tx) => parseFinished(db(tx), file.householdId, fileId)))) throw new NotOptedIn("the document is not parsed yet");
+    const state = await run((tx) => parseState(db(tx), file.householdId, fileId));
+    // Waiting costs nothing; a parse that will not come ends the job.
+    if (state === "pending") throw new NotOptedIn("the document is not parsed yet");
+    if (state === "failed") throw new BadAnswer("the document could not be parsed");
   };
   await ready();
   if (!inference.vision) throw new BadAnswer("no vision model is configured");

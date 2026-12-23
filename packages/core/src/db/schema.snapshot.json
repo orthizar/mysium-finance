@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "24ebfc9e-f375-41a0-bbf9-6a9b9e7d9334",
+  "id": "b1a6c414-2858-423f-b17a-06e3ecb89785",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -1281,6 +1281,29 @@
         "n|col|public.receipts.file_id",
         "n|col|public.files.id",
         "e|uniqueness|public.files.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "receipts"
+      ],
+      "writes": [
+        "s|fk|public.receipts.receipts_account_id_fkey",
+        "n|fk|public.receipts.receipts_account_id_fkey",
+        "e|fk|public.receipts.receipts_account_id_fkey",
+        "n|con|public.receipts.receipts_account_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.receipts",
+        "n|sch|public",
+        "n|tbl|public.accounts",
+        "n|sch|public",
+        "n|col|public.receipts.account_id",
+        "n|col|public.accounts.id",
+        "e|uniqueness|public.accounts.id"
       ]
     },
     {
@@ -3392,6 +3415,19 @@
     {
       "schema": "public",
       "table": "receipts",
+      "name": "account_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "receipts",
       "name": "status",
       "type": "text",
       "typeSchema": null,
@@ -5328,6 +5364,23 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "receipts",
+      "name": "receipts_account_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "account_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "accounts",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
       "entityType": "fks"
     },
     {

@@ -83,12 +83,12 @@ export function accountRoutes() {
       const candidates = [...new Set([...fed, ...fedT].map((x) => x.f))];
       await d.update(statements).set({ privateTo: to }).where(and(eq(statements.accountId, id), visible(statements, ctx)));
       await d.update(transactions).set({ privateTo: to }).where(and(eq(transactions.accountId, id), visible(transactions, ctx)));
-      // Receipts split a booking of this account: they say what was bought, so they are as private as it.
+      // Receipts applied to this account say what was bought, so they are as private as it, also while
+      // their booking is gone (a re-parse that could not place them, a deleted statement).
       const split = await d
         .select({ id: receipts.id, file: receipts.fileId })
         .from(receipts)
-        .innerJoin(transactions, and(eq(transactions.id, receipts.transactionId), visible(transactions, ctx)))
-        .where(and(eq(transactions.accountId, id), visible(receipts, ctx)));
+        .where(and(eq(receipts.accountId, id), eq(receipts.status, "applied"), visible(receipts, ctx)));
       if (split.length) {
         await d.update(receipts).set({ privateTo: to }).where(and(inArray(receipts.id, split.map((r) => r.id)), visible(receipts, ctx)));
         await d.update(files).set({ privateTo: to }).where(and(inArray(files.id, split.map((r) => r.file)), visible(files, ctx)));
