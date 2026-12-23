@@ -11,8 +11,11 @@ const MESSAGES: Record<string, string> = {
   bad_date: "Enter a date that is not in the future.",
   bad_price: "Enter a price above zero with a point as decimal separator.",
   bad_csv: "Nothing was imported. Check the header (instrument,date,price) and every line.",
+  unreadable_csv: "Nothing was imported. The file is cut off: a quote is never closed.",
+  too_many_rows: "Nothing was imported. Split the file: at most 5000 lines at once.",
 };
 const explain = (r: CallResult) =>
+  r.status === 413 ? "Nothing was imported. The file is larger than 1 MB: split it." :
   r.status === 401 ? "You are signed out. Reload the page and sign in again." : (MESSAGES[r.code ?? ""] ?? "That did not work. Try again.");
 
 /** Run a write, show its failure, and reload the values when it worked. */
@@ -43,6 +46,18 @@ export function DeleteCoin({ coin }: { coin: string }) {
     <div>
       <button type="button" disabled={busy} className={button} onClick={() => run("DELETE", `/prices/coins/${encodeURIComponent(coin)}`)}>
         Remove<span className="sr-only"> {coin} and its prices</span>
+      </button>
+      {message}
+    </div>
+  );
+}
+
+export function DeletePrice({ instrument, date }: { instrument: string; date: string }) {
+  const { busy, run, message } = useSubmit();
+  return (
+    <div>
+      <button type="button" disabled={busy} className={button} onClick={() => run("DELETE", `/prices/${encodeURIComponent(instrument)}/${date}`)}>
+        Delete entered price<span className="sr-only"> of {instrument} for {date}</span>
       </button>
       {message}
     </div>

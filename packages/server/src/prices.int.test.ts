@@ -1,4 +1,4 @@
-import { PriceError, type PriceSource } from "@finance/core";
+import { PriceError, zurichDay, type PriceSource } from "@finance/core";
 import { expect, test } from "bun:test";
 import { Hono } from "hono";
 
@@ -49,7 +49,7 @@ integration("prices", (db) => {
     // An older price changes nothing; a newer one replaces the statement's, and manual beats CSV.
     await call("p-val", "POST", "/prices", { instrument: A, date: "2025-03-01", price: "1" });
     expect((await call("p-val", "GET", "/prices")).json.total).toBe("53831");
-    const today = new Date().toISOString().slice(0, 10);
+    const today = zurichDay(new Date());
     expect((await call("p-val", "POST", "/prices/import", { csv: `instrument,date,price\n${A},${today},200` })).json).toEqual({ imported: 1 });
     await call("p-val", "POST", "/prices", { instrument: A, date: today, price: "101.005" });
     r = await call("p-val", "GET", "/prices");
@@ -71,6 +71,77 @@ integration("prices", (db) => {
     expect((await db().sql`select count(*)::int n from prices where household_id = ${hid(db().sql, "p-bad")}`)[0]!.n).toBe(0);
   });
 
+  /** What the worker stores for a depot statement: its parse, and its positions. */
+  const depot = async (owner: string, date: string, account: string | null, isins: string[], status = "ok") => {
+    const sql = db().sql;
+    const file = await addFile(sql, owner, "depot.pdf", "dep", "application/pdf", `${owner}-${date}-${account}-${status}`);
+    await sql`insert into parses (household_id, file_id, parser, parser_version, status, summary)
+      values (${hid(sql, owner)}, ${file}, 'postfinance.dep', 'v', ${status}, ${sql.json({ kind: "evidence", doc: "dep_holdings", date, account })})`;
+    for (const isin of isins)
+      await sql`insert into holdings (household_id, file_id, as_of, isin, name, currency, units, price, value, account)
+        values (${hid(sql, owner)}, ${file}, ${date}, ${isin}, 'Muster Fonds', 'CHF', 1, 1, 100, ${account})`;
+  };
+  const held = async (owner: string) => (await call(owner, "GET", "/prices")).json.positions.map((p: any) => `${p.instrument.slice(-1)}@${p.account}@${p.statement_date}`);
+  const B = "CH0000000002";
+
+  test("sold positions drop out: an emptied depot, and newer statements with or without a depot number", async () => {
+    for (const o of ["s-empty", "s-old", "s-new", "s-two"]) await asOwner(db().sql, o);
+    await depot("s-empty", "2025-01-31", "1", [A]);
+    await depot("s-empty", "2025-01-31", "2", [B]);
+    await depot("s-empty", "2025-03-31", "2", []);
+    await depot("s-empty", "2025-04-30", "1", [], "review"); // an unreconciled statement removes nothing
+    expect(await held("s-empty")).toEqual(["1@1@2025-01-31"]);
+
+    // Rows from before depot numbers were read are superseded by a newer numbered statement.
+    await depot("s-old", "2024-12-31", null, [A, B]);
+    await depot("s-old", "2025-03-31", "1", [A]);
+    expect(await held("s-old")).toEqual(["1@1@2025-03-31"]);
+
+    // A newer statement without a number supersedes the only depot.
+    await depot("s-new", "2025-01-31", "1", [A, B]);
+    await depot("s-new", "2025-03-31", null, [A]);
+    expect(await held("s-new")).toEqual(["1@null@2025-03-31"]);
+
+    // With two depots it says which securities it has, not which depot: only those are replaced.
+    await depot("s-two", "2025-01-31", "1", [A]);
+    await depot("s-two", "2025-01-31", "2", [B]);
+    await depot("s-two", "2025-03-31", null, [A]);
+    expect(await held("s-two")).toEqual(["1@null@2025-03-31", "2@2@2025-01-31"]);
+  });
+
+  test("an absurd value spoils only its own position, and the price can be deleted", async () => {
+    await asOwner(db().sql, "p-huge");
+    await holding("p-huge", { isin: A, asOf: "2025-01-31", units: "999999999999", price: "1", value: 100, account: "1" });
+    await holding("p-huge", { isin: B, asOf: "2025-01-31", units: "1", price: "1", value: 100, account: "1" });
+    const today = zurichDay(new Date());
+    expect((await call("p-huge", "POST", "/prices", { instrument: A, date: today, price: "1000000000" })).status).toBe(400);
+    await call("p-huge", "POST", "/prices", { instrument: A, date: today, price: "999999999" });
+    const r = await call("p-huge", "GET", "/prices");
+    expect(r.status).toBe(200);
+    expect(r.json.positions.map((p: any) => p.value).sort()).toEqual(["100", null]);
+    expect([r.json.total, r.json.incomplete]).toEqual(["100", true]);
+    await call("p-huge", "DELETE", `/prices/isin:${A}/${today}`);
+    expect((await call("p-huge", "GET", "/prices")).json).toMatchObject({ total: "200", incomplete: false });
+  });
+
+  test("a cut-off or oversized CSV is a 400 that says why", async () => {
+    const cut = await call("p-csv", "POST", "/prices/import", { csv: 'instrument,date,price\n"CH' });
+    expect([cut.status, cut.json.code]).toEqual([400, "unreadable_csv"]);
+    const many = await call("p-csv", "POST", "/prices/import", { csv: "instrument,date,price\n" + `${A},2025-01-31,1\n`.repeat(5001) });
+    expect([many.status, many.json.code]).toEqual([400, "too_many_rows"]);
+  });
+
+  test("one household that cannot be written does not stop the others", async () => {
+    await db().sql`delete from price_status`;
+    for (const o of ["p-x1", "p-x2"]) await call(o, "PUT", "/prices/coins/BTC");
+    await call("p-x1", "PUT", "/prices/coins/BAD");
+    await call("p-x2", "PUT", "/prices/coins/ETH");
+    // BAD cannot be stored (the column refuses it), whichever household comes first.
+    expect(await refreshCryptoPrices(appOf(db().sql), fake({ BTC: "1", ETH: "2", BAD: "0" }).source)).toBe(2);
+    const prices = async (o: string) => (await call(o, "GET", "/prices")).json.coins.map((c: any) => [c.instrument, c.price]);
+    expect(await prices("p-x2")).toEqual([["crypto:BTC", "1"], ["crypto:ETH", "2"]]);
+  });
+
   test("followed coins are fetched once for all households every 15 minutes; failures show and keep the last price", async () => {
     await db().sql`delete from price_status`;
     for (const o of ["p-c1", "p-c2"]) expect((await call(o, "PUT", "/prices/coins/btc")).status).toBe(200);
@@ -82,7 +153,7 @@ integration("prices", (db) => {
     expect(ok.calls()).toBe(1);
     expect(await refreshCryptoPrices(app, ok.source, new Date(t0.getTime() + 5 * 60_000))).toBe(0);
     const coins = async (o: string) => (await call(o, "GET", "/prices")).json.coins.map((c: any) => [c.instrument, c.price, c.stale, c.error]);
-    expect(await coins("p-c2")).toEqual([["crypto:BTC", "50000.1", false, null], ["crypto:NOPE", null, true, "Kraken has no CHF pair for this coin"]]);
+    expect(await coins("p-c2")).toEqual([["crypto:BTC", "50000.1", false, null], ["crypto:NOPE", null, true, "Kraken has no current CHF price for this coin"]]);
 
     const down = fake(new PriceError("Kraken answered HTTP 503"));
     expect(await refreshCryptoPrices(app, down.source, new Date(t0.getTime() + 15 * 60_000))).toBe(2);

@@ -1,4 +1,4 @@
-import { db, orm, PriceError, schema, type PriceSource, type Sql } from "@finance/core";
+import { db, orm, PriceError, schema, zurichDay, type PriceSource, type Sql } from "@finance/core";
 import { householdOf, workerRun } from "./scope";
 
 const { and, eq, like, sql: q } = orm;
@@ -24,24 +24,29 @@ export async function refreshCryptoPrices(pool: Sql, source: PriceSource, now = 
     failure = e instanceof PriceError ? e.message : "The price source failed";
     console.error(`[prices] ${source.id}: ${failure}`);
   }
-  const day = now.toISOString().slice(0, 10);
+  const day = zurichDay(now);
   for (const { id } of due) {
-    await workerRun(pool, id)(async (tx) => {
-      const d = db(tx);
-      const followed = await d.select({ instrument: priceStatus.instrument }).from(priceStatus).where(and(householdOf(priceStatus, id), like(priceStatus.instrument, "crypto:%")));
-      for (const { instrument } of followed) {
-        const price = quotes.get(instrument.slice("crypto:".length));
-        if (price !== undefined)
+    try {
+      await workerRun(pool, id)(async (tx) => {
+        const d = db(tx);
+        const followed = await d.select({ instrument: priceStatus.instrument }).from(priceStatus).where(and(householdOf(priceStatus, id), like(priceStatus.instrument, "crypto:%")));
+        for (const { instrument } of followed) {
+          const price = quotes.get(instrument.slice("crypto:".length));
+          if (price !== undefined)
+            await d
+              .insert(prices)
+              .values({ householdId: id, instrument, asOf: day, price, source: source.id, fetchedAt: now })
+              .onConflictDoUpdate({ target: [prices.householdId, prices.instrument, prices.asOf, prices.source], set: { price: q`excluded.price`, fetchedAt: now } });
           await d
-            .insert(prices)
-            .values({ householdId: id, instrument, asOf: day, price, source: source.id, fetchedAt: now })
-            .onConflictDoUpdate({ target: [prices.householdId, prices.instrument, prices.asOf, prices.source], set: { price: q`excluded.price`, fetchedAt: now } });
-        await d
-          .update(priceStatus)
-          .set({ checkedAt: now, ...(price !== undefined ? { lastSuccessAt: now, lastError: null } : { lastError: failure ?? "Kraken has no CHF pair for this coin" }) })
-          .where(and(householdOf(priceStatus, id), eq(priceStatus.instrument, instrument)));
-      }
-    });
+            .update(priceStatus)
+            .set({ checkedAt: now, ...(price !== undefined ? { lastSuccessAt: now, lastError: null } : { lastError: failure ?? "Kraken has no current CHF price for this coin" }) })
+            .where(and(householdOf(priceStatus, id), eq(priceStatus.instrument, instrument)));
+        }
+      });
+    } catch (e) {
+      // One household that cannot be written must not leave the others without prices.
+      console.error(`[prices] household not updated: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
   return due.length;
 }

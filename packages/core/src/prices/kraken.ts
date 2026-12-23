@@ -4,13 +4,17 @@
 
 export interface PriceSource {
   id: "kraken";
-  /** The last trade price in CHF of every coin that has a CHF pair, keyed by coin code ("BTC"). */
+  /** The last trade price in CHF of every coin whose CHF pair trades now, keyed by coin code ("BTC"). */
   latest(signal?: AbortSignal): Promise<Map<string, string>>;
 }
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const TIMEOUT_MS = 10_000;
-const PAIRS_TTL = 24 * 3600_000;
+/**
+ * The ticker gives no time for the last trade, only how many there were in the last 24 hours. Under
+ * one an hour on average the price may be far older than "fetched now" suggests, so it is left out.
+ */
+const MIN_TRADES_24H = 24;
 /** Kraken's own codes for two coins. */
 const ALIAS: Record<string, string> = { XBT: "BTC", XDG: "DOGE" };
 
@@ -45,25 +49,24 @@ async function get(base: string, path: string, signal?: AbortSignal): Promise<Re
 }
 
 export function krakenSource(base = "https://api.kraken.com"): PriceSource {
-  let pairs: { at: number; coins: Map<string, string> } | undefined;
   return {
     id: "kraken",
     async latest(signal) {
-      if (!pairs || Date.now() - pairs.at > PAIRS_TTL) {
-        const coins = new Map<string, string>();
-        for (const [key, p] of Object.entries(await get(base, "/0/public/AssetPairs", signal))) {
-          const m = /^([A-Z0-9]{1,12})\/CHF$/.exec(String(p?.wsname));
-          if (m) coins.set(key, ALIAS[m[1]!] ?? m[1]!);
-        }
-        if (!coins.size) throw new PriceError("Kraken's answer was not understood");
-        pairs = { at: Date.now(), coins };
+      // The pairs are read every time: a halted or delisted pair must stop counting at once.
+      const coins = new Map<string, string>();
+      for (const [key, p] of Object.entries(await get(base, "/0/public/AssetPairs", signal))) {
+        const m = /^([A-Z0-9]{1,12})\/CHF$/.exec(String(p?.wsname));
+        if (m && p?.status === "online") coins.set(key, ALIAS[m[1]!] ?? m[1]!);
       }
+      if (!coins.size) throw new PriceError("Kraken's answer was not understood");
       const out = new Map<string, string>();
       for (const [key, t] of Object.entries(await get(base, "/0/public/Ticker", signal))) {
-        const coin = pairs.coins.get(key);
+        const coin = coins.get(key);
         const last: unknown = t?.c?.[0];
-        // The literal text is kept: a price never passes through a float. Zero is not a price.
-        if (coin && typeof last === "string" && /^\d{1,12}(\.\d{1,12})?$/.test(last) && /[1-9]/.test(last)) out.set(coin, last);
+        if (!coin || !(Number(t?.t?.[1]) >= MIN_TRADES_24H)) continue;
+        // The literal text is kept: a price never passes through a float. What the column (10
+        // decimals) would store as zero is not a price.
+        if (typeof last === "string" && /^\d{1,12}(\.\d{1,12})?$/.test(last) && /[1-9]/.test(last.replace(/(\.\d{10}).*/, "$1"))) out.set(coin, last);
       }
       return out;
     },

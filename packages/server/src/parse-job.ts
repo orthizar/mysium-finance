@@ -102,7 +102,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
         status,
         checks: r.checks,
         pages: pdf.pages,
-        summary: { kind: "evidence", doc: r.doc, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0 },
+        summary: { kind: "evidence", doc: r.doc, account: r.account ?? null, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0 },
       });
       await storeEvidence(tx, file, r);
       return;

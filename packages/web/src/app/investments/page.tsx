@@ -1,13 +1,14 @@
 import { backend } from "@/lib/api";
 import { day, money } from "@/lib/format";
-import { DeleteCoin, PriceForms } from "./forms";
+import { DeleteCoin, DeletePrice, PriceForms } from "./forms";
 
 export const metadata = { title: "Investments" };
 
-interface Position { instrument: string; name: string; account: string | null; units: string; statement_date: string; value: string; price: string; currency: string; date: string; source: string; stale: boolean }
+interface Position { instrument: string; name: string; account: string | null; units: string; statement_date: string; value: string | null; price: string; currency: string; date: string; source: string; stale: boolean }
 interface Coin { instrument: string; price: string | null; date: string | null; source: string | null; fetched_at: string | null; error: string | null; stale: boolean }
-interface Prices { crypto_source: "off" | "kraken"; total: string; stale: boolean; positions: Position[]; coins: Coin[] }
+interface Prices { crypto_source: "off" | "kraken"; total: string; incomplete: boolean; stale: boolean; positions: Position[]; coins: Coin[] }
 
+const entered = (source: string | null) => source === "manual" || source === "csv";
 const SOURCE: Record<string, string> = { statement: "statement", manual: "entered by hand", csv: "CSV import", kraken: "Kraken" };
 const time = (iso: string) => new Date(iso).toLocaleString("de-CH", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Zurich" });
 const card = "divide-y divide-border rounded-xl border border-border bg-card";
@@ -45,12 +46,17 @@ export default async function Investments() {
               <>
                 <p className="text-2xl font-semibold tabular-nums">{money(data.total)}</p>
                 {data.stale && <p className="text-sm">The total includes stale prices.</p>}
+                {data.incomplete && (
+                  <p role="alert" className="text-sm text-critical">
+                    The total leaves out positions whose value is too large to show. Check their price.
+                  </p>
+                )}
                 <ul className={card}>
                   {data.positions.map((p) => (
                     <li key={`${p.instrument} ${p.account}`} className="space-y-1 px-4 py-3">
                       <p className="flex flex-wrap items-baseline justify-between gap-2">
                         <span className="min-w-0 break-words font-medium">{p.name}</span>
-                        <span className="tabular-nums">{money(p.value)}</span>
+                        <span className="tabular-nums">{p.value === null ? "no value" : money(p.value)}</span>
                       </p>
                       <p className="break-all text-xs text-muted-foreground">
                         {p.instrument.slice("isin:".length)}
@@ -60,6 +66,7 @@ export default async function Investments() {
                         Price {p.currency} {p.price}, {SOURCE[p.source] ?? p.source}, {day(p.date)}
                         {p.stale && <Stale />}
                       </p>
+                      {entered(p.source) && <DeletePrice instrument={p.instrument} date={p.date} />}
                     </li>
                   ))}
                 </ul>
@@ -91,6 +98,7 @@ export default async function Investments() {
                       )}
                       {coin.error && data.crypto_source === "kraken" && <p className="text-sm text-critical">Last update failed: {coin.error}</p>}
                     </div>
+                    {entered(coin.source) && coin.date && <DeletePrice instrument={coin.instrument} date={coin.date} />}
                     <DeleteCoin coin={coin.instrument.slice("crypto:".length)} />
                   </li>
                 ))}

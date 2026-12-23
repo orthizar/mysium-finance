@@ -17,7 +17,8 @@ Accepted by the maintainer on 2026-12-22. Where the proposal below differs, this
 - **Crypto:** Kraken's public ticker, opt-in with `FINANCE_PRICES_CRYPTO=kraken` (default `off`),
   every 15 minutes. `AssetPairs` and `Ticker` are requested without a `pair` parameter, so Kraken
   learns the server's address and not the coins. Kraken's terms (see below) remain the operator's
-  to check.
+  to check. The ticker carries no trade time: a price counts only for a pair that is `online` with
+  at least 24 trades in the last 24 hours, so a rarely traded coin does not look fresh.
 - **Unit prices** are exact decimals (`numeric(28,10)`, because some coins cost fractions of a
   Rappen) in CHF only, so no currency conversion is needed. Values are integer Rappen. A statement
   price in another currency is valued with the statement's own CHF value.

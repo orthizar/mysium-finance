@@ -1,10 +1,10 @@
-import { cryptoSetting, instrumentOf, isStale, orm, parsePriceCsv, priceDate, priceText, schema, type PriceRow } from "@finance/core";
+import { cryptoSetting, instrumentOf, isStale, orm, parsePriceCsv, priceDate, priceText, schema, zurichDay, type PriceRow } from "@finance/core";
 import { Hono, type Context } from "hono";
 import type { Env } from "../identity";
 import { ctxOf, dbOf, visible, type Ctx } from "../scope";
 
 const { and, eq, inArray, like, sql: q } = orm;
-const { holdings, prices, priceStatus } = schema;
+const { files, holdings, parses, prices, priceStatus } = schema;
 
 const bad = (c: Context, code: string, extra: object = {}) => c.json({ error: "invalid request", code, ...extra }, 400);
 
@@ -34,11 +34,15 @@ async function latestPrices(c: Context<Env>, ctx: Ctx, instruments: string[]) {
 }
 
 /**
- * The newest statement position per security and depot. A row without a depot number is left out when
- * a numbered one of the same security is at least as new (the same position read twice).
+ * What is held now: per depot, the rows of its latest statement. A statement that lists nothing counts
+ * too (everything was sold), known from its parse. Statements without a depot number ("" below):
+ *  - their rows give way to any newer numbered statement, and to a numbered row of the same security;
+ *  - a newer one replaces a numbered depot's rows of the securities it lists, or all of them when the
+ *    household has only one numbered depot.
  */
 async function positions(c: Context<Env>, ctx: Ctx) {
-  const rows = await dbOf(c)
+  const d = dbOf(c);
+  const rows = await d
     .select({
       id: holdings.id,
       isin: holdings.isin,
@@ -52,11 +56,23 @@ async function positions(c: Context<Env>, ctx: Ctx) {
     })
     .from(holdings)
     .where(visible(holdings, ctx));
+  // Only reconciled statements whose parse recorded the depot (or that it has none).
+  const statements = await d
+    .select({ account: q<string | null>`${parses.summary}->>'account'`, asOf: q<string>`${parses.summary}->>'date'` })
+    .from(parses)
+    .innerJoin(files, and(eq(files.id, parses.fileId), visible(files, ctx)))
+    .where(and(visible(parses, ctx), eq(parses.current, true), eq(parses.status, "ok"), q`${parses.summary}->>'doc' = 'dep_holdings'`, q`jsonb_exists(${parses.summary}, 'account')`));
   const newest = new Map<string, string>(); // depot -> date of its latest statement
-  for (const r of rows) if (r.asOf > (newest.get(r.account ?? "") ?? "")) newest.set(r.account ?? "", r.asOf);
+  for (const r of [...rows, ...statements]) if (r.asOf && r.asOf > (newest.get(r.account ?? "") ?? "")) newest.set(r.account ?? "", r.asOf);
   const current = rows.filter((r) => r.asOf === newest.get(r.account ?? ""));
+  const unnumbered = newest.get("") ?? "";
+  const depots = [...newest].filter(([depot]) => depot !== "");
   return current
-    .filter((r) => r.account !== null || !current.some((o) => o.account !== null && o.isin === r.isin && o.asOf >= r.asOf))
+    .filter((r) =>
+      r.account === null
+        ? !depots.some(([, date]) => date > r.asOf) && !current.some((o) => o.account !== null && o.isin === r.isin && o.asOf >= r.asOf)
+        : !(unnumbered > r.asOf && (depots.length === 1 || current.some((o) => o.account === null && o.isin === r.isin))),
+    )
     .sort((a, b) => a.name.localeCompare(b.name) || (a.account ?? "").localeCompare(b.account ?? ""));
 }
 
@@ -77,6 +93,7 @@ export function priceRoutes() {
     const latest = await latestPrices(c, ctx, [...new Set([...held.map((h) => `isin:${h.isin}`), ...status.map((s) => s.instrument)])]);
 
     let total = 0n;
+    let incomplete = false;
     const valued = [];
     for (const h of held) {
       const instrument = `isin:${h.isin}`;
@@ -84,10 +101,13 @@ export function priceRoutes() {
       // An entered price replaces the statement's from the statement's day on.
       const use = entered && entered.date >= h.asOf ? entered : undefined;
       // The statement's own value (CHF, the bank's rounding) stands as long as its price does.
+      // A value too large for Rappen in a bigint is left out (null), it does not fail the page.
+      const rappen = q`round(${holdings.units} * ${use?.price ?? null}::numeric * 100)`;
       const value = use
-        ? (await d.select({ v: q<string>`round(${holdings.units} * ${use.price}::numeric * 100)::bigint::text` }).from(holdings).where(and(eq(holdings.id, h.id), visible(holdings, ctx))))[0]!.v
+        ? (await d.select({ v: q<string | null>`case when ${rappen} <= 9223372036854775807 then ${rappen}::bigint::text end` }).from(holdings).where(and(eq(holdings.id, h.id), visible(holdings, ctx))))[0]!.v
         : h.value;
-      total += BigInt(value);
+      if (value === null) incomplete = true;
+      else total += BigInt(value);
       const price = use ? { price: use.price, currency: "CHF", date: use.date, source: use.source } : { price: h.price, currency: h.currency, date: h.asOf, source: "statement" };
       const stale = isStale({ instrument, source: price.source, date: price.date, fetchedAt: use?.fetchedAt }, now);
       valued.push({ instrument, name: h.name, account: h.account, units: h.units, statement_date: h.asOf, value, ...price, stale });
@@ -105,13 +125,13 @@ export function priceRoutes() {
         stale: !p || isStale({ instrument: s.instrument, ...p }, now),
       };
     });
-    return c.json({ crypto_source: cryptoSetting(), total: total.toString(), stale: valued.some((v) => v.stale), positions: valued, coins });
+    return c.json({ crypto_source: cryptoSetting(), total: total.toString(), incomplete, stale: valued.some((v) => v.stale), positions: valued, coins });
   });
 
   app.post("/prices", async (c) => {
     const b = (await c.req.json().catch(() => null)) as { instrument?: unknown; date?: unknown; price?: unknown } | null;
     const instrument = typeof b?.instrument === "string" ? instrumentOf(b.instrument) : undefined;
-    const date = typeof b?.date === "string" ? priceDate(b.date, new Date().toISOString().slice(0, 10)) : undefined;
+    const date = typeof b?.date === "string" ? priceDate(b.date, zurichDay(new Date())) : undefined;
     const price = typeof b?.price === "string" ? priceText(b.price) : undefined; // text only: a JSON number is a float
     if (!instrument) return bad(c, "bad_instrument");
     if (!date) return bad(c, "bad_date");
@@ -123,7 +143,8 @@ export function priceRoutes() {
   app.post("/prices/import", async (c) => {
     const b = (await c.req.json().catch(() => null)) as { csv?: unknown } | null;
     if (typeof b?.csv !== "string") return bad(c, "invalid");
-    const { rows, badLines } = parsePriceCsv(b.csv, new Date().toISOString().slice(0, 10));
+    const { rows, badLines, problem } = parsePriceCsv(b.csv, zurichDay(new Date()));
+    if (problem) return bad(c, problem === "unreadable" ? "unreadable_csv" : problem);
     if (badLines.length || !rows.length) return bad(c, "bad_csv", { lines: badLines.slice(0, 20) });
     await store(c, rows, "csv");
     return c.json({ imported: rows.length });

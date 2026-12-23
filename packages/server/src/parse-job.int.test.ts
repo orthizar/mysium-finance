@@ -294,7 +294,7 @@ integration("parse job", (db) => {
     expect(h).toEqual({ d: "2025-03-31", isin: "CH0000000001", name: "Muster Fonds", currency: "CHF", units: "10.500000", price: "96.500000", value: "101325", box: { page: 2, x0: 1, y0: 2, x1: 3, y1: 4 }, file_id: id });
     const p = await currentParse(sql, id);
     expect(p).toMatchObject({ status: "ok", error: null });
-    expect(p.summary).toEqual({ kind: "evidence", doc: "dep", date: "2025-03-31", periodEnd: "2025-03-31", fields: { depot: "DEPOT 1" }, boxes: [], count: 0 });
+    expect(p.summary).toEqual({ kind: "evidence", doc: "dep", account: "DEPOT 1", date: "2025-03-31", periodEnd: "2025-03-31", fields: { depot: "DEPOT 1" }, boxes: [], count: 0 });
     expect(await parseCount(sql, id)).toBe(2);
     // A trade without optional fields, and a holding without a box, store NULLs.
     const bare = await addFile(sql, owner, "dep2.pdf", "dep", "application/pdf", "p-evidence-2");

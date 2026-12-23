@@ -24,10 +24,10 @@ export function instrumentOf(s: string): string | undefined {
   return kind === "crypto" && COIN.test(id) ? `crypto:${id}` : undefined;
 }
 
-/** A positive decimal as text ("1'234.50" allowed), at most 12 digits before and 10 after the point. */
+/** A positive decimal as text ("1'234.50" allowed): below a thousand million, at most 10 digits after the point. */
 export function priceText(s: string): string | undefined {
   const t = s.trim().replace(/(?<=\d)['’](?=\d{3}(?!\d))/g, "");
-  if (!/^\d{1,12}(\.\d{1,10})?$/.test(t) || !/[1-9]/.test(t)) return undefined;
+  if (!/^\d{1,9}(\.\d{1,10})?$/.test(t) || !/[1-9]/.test(t)) return undefined;
   return t;
 }
 
@@ -45,15 +45,23 @@ export const MAX_PRICE_ROWS = 5000;
 
 /**
  * A price CSV: header `instrument,date,price` (`,` or `;`), an optional `currency` column that must
- * say CHF. All or nothing: `badLines` lists what was refused (1-based, the header is line 1).
+ * say CHF. All or nothing: `badLines` lists what was refused (1-based, the header is line 1), and
+ * `problem` says when the file as a whole was.
  */
-export function parsePriceCsv(src: string, today: string): { rows: PriceRow[]; badLines: number[] } {
+export function parsePriceCsv(src: string, today: string): { rows: PriceRow[]; badLines: number[]; problem?: "unreadable" | "too_many_rows" } {
   const text = src.replace(/^﻿/, "");
   const delimiter = (text.split("\n", 1)[0] ?? "").includes(";") ? ";" : ",";
-  const [header, ...body] = parseCsvRows(text, delimiter);
+  let parsed: string[][];
+  try {
+    parsed = parseCsvRows(text, delimiter);
+  } catch {
+    return { rows: [], badLines: [], problem: "unreadable" }; // a quote that never closes: the file is cut off
+  }
+  const [header, ...body] = parsed;
   const names = (header ?? []).map((h) => h.trim().toLowerCase());
   const [i, d, p, c] = ["instrument", "date", "price", "currency"].map((n) => names.indexOf(n)) as [number, number, number, number];
-  if (i < 0 || d < 0 || p < 0 || body.length > MAX_PRICE_ROWS) return { rows: [], badLines: [1] };
+  if (i < 0 || d < 0 || p < 0) return { rows: [], badLines: [1] };
+  if (body.filter((cells) => cells.some((x) => x.trim())).length > MAX_PRICE_ROWS) return { rows: [], badLines: [], problem: "too_many_rows" };
   const rows = new Map<string, PriceRow>();
   const badLines: number[] = [];
   body.forEach((cells, n) => {
@@ -84,3 +92,6 @@ export function cryptoSetting(env: Record<string, string | undefined> = process.
   if (v !== "off" && v !== "kraken") throw new Error(`refusing to start: FINANCE_PRICES_CRYPTO must be "off" or "kraken"`);
   return v;
 }
+
+/** The calendar day in Zurich: what "today" means for a price. */
+export const zurichDay = (now: Date): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
