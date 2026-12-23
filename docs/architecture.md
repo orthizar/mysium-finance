@@ -263,7 +263,7 @@ endpoint (for example, a laptop) is offline, without blocking anything else.
 
 Optional and off by default (RFC 0006). `packages/core/src/inference` holds one contract
 (`complete`, `vision`, `available`) and three adapters over `fetch`: `openai` (and compatible servers), `anthropic` and `ollama`.
-Receipt photos (below) call one; the fallback for unknown layouts (#24) will.
+Receipt photos and the suggestions (below) call one.
 
 **Every switch that applies is required** before a document leaves the server:
 
@@ -289,6 +289,32 @@ attempt, so it cannot be retried forever.
 host checks every answer against the schema. Redirects are refused, no tools are offered to the model, and keys, prompts,
 answers and provider error bodies are not logged. An answer is a suggestion for review: there is no path from it to a booking.
 A feature records the model and a prompt version with what it derives.
+
+### Suggestions (issue #24)
+
+A person asks; the answer goes to `suggestions` (migration 025), which no total or booking reads. A row is visible exactly as
+far as the file and booking it is about.
+
+* **Unknown layouts.** For a PDF no parser read, the model is sent the document's text and reports balances and bookings. The
+  host checks them: opening plus bookings equals closing, and both balances and every amount are printed in the text. The result
+  is shown with these checks. There is no way to book it, whether they pass or not.
+* **Categories.** For bookings that neither a rule nor the classifier labelled, one call per document (counterparty, text, card
+  hint and amount). A person accepts a suggestion for that one booking; it creates no rule. **Off by default:** `AGENTS.md` wants
+  a layer to beat the one above on held-out data, so export labelled bookings, one JSON object per line, and measure:
+
+  ```bash
+  psql -At -v household=<household id> -v member=<your user id> -f packages/core/scripts/export-bookings.sql > /path/outside/the/repo.jsonl
+  ```
+
+  The export holds that household's shared bookings and that member's own, from documents the opt-ins allow to be sent.
+
+  ```bash
+  cd packages/core && FINANCE_LLM_PROVIDER=... bun scripts/measure-categories.ts /path/outside/the/repo.jsonl
+  ```
+
+  It holds out every fifth line, and passes when, with at least 50 held-out bookings without a rule, the model answers at least
+  30 of those the classifier leaves open, at a precision of at least 80 % and not below the classifier's. The export is real
+  data and the measurement sends the held-out part to the provider.
 
 ## Money
 
@@ -504,7 +530,7 @@ What fails closed at each wrong step (the process exits, nothing is half-applied
 |---|---|
 | `DATABASE_URL` is still the old superuser (or any BYPASSRLS role) | backend and worker, before anything else: `refusing to start: database role "finance" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Row-level security).` |
 | The backend or worker starts on a database that was not migrated (migration skipped) | `refusing to start: cannot read schema_migrations (permission denied for table schema_migrations); the database is not migrated for this version. Run the migrate service first (docs/architecture.md, Row-level security).` On a partly migrated database: `refusing to start: the database is not fully migrated (missing 009_households_rls.sql). Run the migrate service first (...)`. Compose never starts them without a completed `migrate`. |
-| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '010_household_management.sql', '018_reparse_keeps_user_data.sql', '023_prices.sql', '024_receipts.sql');` as the superuser and migrate once more with the superuser (all are idempotent; 009 revokes every grant, so the later migrations that grant must run again after it). |
+| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '010_household_management.sql', '018_reparse_keeps_user_data.sql', '023_prices.sql', '024_receipts.sql', '025_suggestions.sql');` as the superuser and migrate once more with the superuser (all are idempotent; 009 revokes every grant, so the later migrations that grant must run again after it). |
 | Migrating as `finance_owner` before the tables were handed over (the default `migrate` service on an old volume) | `[migrate] failed: permission denied for table schema_migrations`, exit code 1; nothing is applied and `docker compose up` stops with `service "migrate" didn't complete successfully`. |
 | `DATABASE_MIGRATE_URL` unset in the migrate service | `[migrate] DATABASE_MIGRATE_URL is not set: it names the schema owner (finance_owner), docs/architecture.md, Row-level security`, exit code 1. |
 | `docker compose up` on an old volume before the roles exist | `[migrate] failed: password authentication failed for user "finance_owner"`, exit code 1. |
