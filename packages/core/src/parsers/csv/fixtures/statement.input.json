@@ -1,0 +1,42 @@
+{
+  "synthetic": true,
+  "generator": "hand",
+  "parser": "csv",
+  "name": "export.csv",
+  "mime": "text/csv",
+  "mapping": {
+    "name": "Example Bank",
+    "account": "CH9300762011623852957",
+    "accountAnchor": {
+      "line": 0,
+      "column": 1
+    },
+    "delimiter": ";",
+    "skipLines": 2,
+    "footerLines": 1,
+    "columns": {
+      "date": "Date",
+      "text": [
+        "Text"
+      ],
+      "amount": "Amount",
+      "balance": "Balance"
+    },
+    "dateFormat": "DD.MM.YYYY",
+    "number": {
+      "decimal": ".",
+      "thousands": "'"
+    },
+    "sign": "signed",
+    "openingBalance": {
+      "line": 1,
+      "column": 1
+    },
+    "closingBalance": {
+      "line": -1,
+      "column": 1
+    },
+    "order": "oldest-first"
+  },
+  "data": "Account;CH9300762011623852957\nOpening;1'000.00\nDate;Text;Amount;Balance\n25.01.2025;MUSTER AG;2'000.00;3'000.00\n28.01.2025;Pizzeria Roma;-42.75;2'957.25\nClosing;2'957.25\n"
+}

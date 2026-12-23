@@ -27,8 +27,8 @@ const allSources = () =>
 
 /**
  * Sources whose behaviour decides what a parse by `id` contains. A plug-in: its module, what it
- * imports (shared helpers, word extraction) and the host rules. "camt053" and "csv[:mapping]":
- * their module and imports. Anything else (no parser for the document) depends on all of them,
+ * imports (shared helpers, word extraction) and the host rules; "camt053" and "csv[:mapping]"
+ * are single files. Anything else (no parser for the document) depends on all of them,
  * since any new or changed parser might now read it.
  */
 export function parserSources(id?: string): string[] {
@@ -37,7 +37,7 @@ export function parserSources(id?: string): string[] {
   const own = single ? `${parsersDir}${name}.ts` : /^[a-z0-9_-]+\.[a-z0-9_-]+$/.test(name) ? `${parsersDir}${name.replace(".", "/")}/index.ts` : "";
   if (!own || !existsSync(own)) return allSources().sort();
   const files = closure(own);
-  if (!single) closure(`${parsersDir}host.ts`, files);
+  closure(`${parsersDir}host.ts`, files);
   return [...files].sort();
 }
 
