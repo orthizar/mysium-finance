@@ -29,7 +29,7 @@ export function MappingList({ mappings }: { mappings: Mapping[] }) {
         {error}
       </p>
       {mappings.length === 0 ? (
-        <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">No mappings yet. CSV uploads are skipped until one exists.</p>
+        <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">No mappings yet. CSV uploads are kept for review until one exists.</p>
       ) : (
         <ul className="divide-y divide-border rounded-xl border border-border bg-card">
           {mappings.map((m) => (
@@ -49,7 +49,7 @@ export function MappingList({ mappings }: { mappings: Mapping[] }) {
         </ul>
       )}
       <ConfirmDialog open={doomed !== undefined} title="Delete this mapping?" confirmLabel="Delete mapping" danger busy={busy} onConfirm={remove} onCancel={() => setDoomed(undefined)}>
-        <p>“{doomed}” is removed. Bookings already imported stay. New exports of this account are skipped until you add a mapping again.</p>
+        <p>“{doomed}” is removed. Bookings already imported stay. New exports of this account are kept for review until you add a mapping again.</p>
       </ConfirmDialog>
     </>
   );

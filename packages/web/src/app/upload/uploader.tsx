@@ -9,6 +9,14 @@ interface Result {
   skipped?: string;
 }
 
+/** The backend's skip codes in words; an unknown one is shown as it is. */
+const SKIPPED: Record<string, string> = {
+  "unsupported-type": "this file type is not supported",
+  "too-large": "the file is too large",
+  "zip-limit": "the ZIP archive holds too much to expand",
+  empty: "the file is empty",
+};
+
 export function Uploader({ mappings }: { mappings: string[] }) {
   const [mapping, setMapping] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -84,7 +92,7 @@ export function Uploader({ mappings }: { mappings: string[] }) {
         />
       </label>
       <p aria-live="polite" className="text-sm">
-        {error && <span className="text-critical">{error}</span>}
+        {error && <span className="text-critical-ink">{error}</span>}
         {!error && results.length > 0 && (
           <>
             {added} new, {results.filter((r) => r.duplicate).length} already uploaded
@@ -99,7 +107,7 @@ export function Uploader({ mappings }: { mappings: string[] }) {
             .filter((r) => r.skipped)
             .map((r, i) => (
               <li key={i} className="break-words">
-                <span className="font-medium">{r.name}</span>: {r.skipped}
+                <span className="font-medium">{r.name}</span>: {SKIPPED[r.skipped!] ?? r.skipped}
               </li>
             ))}
         </ul>

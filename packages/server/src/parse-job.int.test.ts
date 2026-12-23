@@ -1,5 +1,5 @@
-import { BlobNotFoundError, type CsvMapping, type Extracted, type ParsedDoc } from "@finance/core";
-import { expect, test } from "bun:test";
+import { BlobNotFoundError, registry, type CsvMapping, type Extracted, type ParsedDoc } from "@finance/core";
+import { expect, spyOn, test } from "bun:test";
 
 import { addFile, asOwner, hid, ingest, integration, routes, loadMappings, matchOnUpload, parseFile } from "./int-support";
 import { OCR_NOT_BOOKED } from "./parse-job";
@@ -241,9 +241,9 @@ integration("parse job", (db) => {
     expect(await rowCounts(sql, owner)).toMatchObject({ statements: 1, transactions: 3 });
     expect(await currentParse(sql, id)).toMatchObject({ status: "ok" });
     expect(await parseCount(sql, id)).toBe(1);
-    // The same throw on a scan: review with a note, old bookings dropped.
+    // The same throw on a scan: review with a note, nothing was parsed, so the old bookings stay.
     await parseFile(sql, id, extractOcr, boom);
-    expect(await rowCounts(sql, owner)).toMatchObject({ statements: 0, transactions: 0 });
+    expect(await rowCounts(sql, owner)).toMatchObject({ statements: 1, transactions: 3 });
     const p = await currentParse(sql, id);
     expect(p.status).toBe("review");
     expect(p.error).toBe("read by OCR; the parser could not make sense of it: no totals found");
@@ -263,13 +263,13 @@ integration("parse job", (db) => {
     expect(await currentParse(sql, id)).toMatchObject({ status: "ok" });
   });
 
-  test("a document without a parser or without words is a review parse that replaces earlier bookings", async () => {
+  test("a document without a parser or without words is a review parse that keeps earlier bookings", async () => {
     const { sql } = db();
     const owner = "p-noparser";
     const id = await addFile(sql, owner, "konto.pdf", "rep", "application/pdf", "p-noparser");
     await parseFile(sql, id, extract, parseWith(statement()));
     await parseFile(sql, id, async () => ({ pdf: noWords, ocr: false }), parseWith(statement()));
-    expect(await rowCounts(sql, owner)).toMatchObject({ statements: 0, transactions: 0 });
+    expect(await rowCounts(sql, owner)).toMatchObject({ statements: 1, transactions: 3 });
     expect(await currentParse(sql, id)).toMatchObject({ status: "review", error: "no parser for this document type yet", parser: "postfinance.rep", checks: [], summary: {} });
     await parseFile(sql, id, async () => ({ pdf: noWords, ocr: true }), parseWith(statement()));
     expect((await currentParse(sql, id)).error).toBe("read by OCR; no parser for this document type yet");
@@ -307,7 +307,7 @@ integration("parse job", (db) => {
     expect((await rowCounts(sql, owner)).fees).toBe(1); // no commission, no fee
   });
 
-  test("the same evidence document in a second file adds no trade, fee or holding; an unreconciled one adds trades but no fees", async () => {
+  test("the same evidence document in a second file adds no trade, fee or holding; an unreconciled one adds nothing", async () => {
     const { sql } = db();
     const owner = "p-evidence-dup";
     const a = await addFile(sql, owner, "a.pdf", "dep", "application/pdf", "p-ev-dup-a");
@@ -318,15 +318,15 @@ integration("parse job", (db) => {
     expect(await n(sql`select count(*)::int as n from trades where file_id = ${b}`)).toBe(0);
     const c = await addFile(sql, owner, "c.pdf", "dep", "application/pdf", "p-ev-dup-c");
     await parseFile(sql, c, extract, parseWith(evidence({ reconciled: false, trades: [trade({ date: "2025-05-02" })], holdings: [] })));
-    expect(await rowCounts(sql, owner)).toEqual({ ...NOTHING, trades: 2, fees: 1, holdings: 1 });
+    expect(await rowCounts(sql, owner)).toEqual({ ...NOTHING, trades: 1, fees: 1, holdings: 1 });
     expect((await currentParse(sql, c)).status).toBe("review");
   });
 
-  test("the legacy fee key without a depot is removed only for the same owner", async () => {
+  test("a numbered fee never removes one stored without a depot number", async () => {
     const { sql } = db();
     for (const o of ["p-legacy-a", "p-legacy-b"]) await parseFile(sql, await addFile(sql, o, "d.pdf", "dep", "application/pdf", `p-legacy-${o}`), extract, parseWith(evidence({ account: undefined })));
     await parseFile(sql, await addFile(sql, "p-legacy-a", "d2.pdf", "dep", "application/pdf", "p-legacy-a-2"), extract, parseWith(evidence()));
-    expect([...(await sql`select account from fees where household_id = ${hid(sql, 'p-legacy-a')}`)]).toEqual([{ account: "DEPOT 1" }]);
+    expect([...(await sql`select account from fees where household_id = ${hid(sql, 'p-legacy-a')} order by account nulls first`)]).toEqual([{ account: null }, { account: "DEPOT 1" }]);
     expect([...(await sql`select account from fees where household_id = ${hid(sql, 'p-legacy-b')}`)]).toEqual([{ account: null }]);
   });
 
@@ -378,7 +378,7 @@ integration("parse job", (db) => {
     expect(p.summary).toMatchObject({ account: IBAN, kind: "account", proof: false, periodStart: "2025-01-01", periodEnd: "2025-01-31", opening: 100000, count: 4, statements: 2 });
   });
 
-  test("camt.053 that cannot be parsed is a failed parse with the error, and drops the file's earlier bookings", async () => {
+  test("camt.053 that cannot be parsed is a failed parse with the error, and keeps the file's earlier bookings", async () => {
     const { sql } = db();
     const owner = "p-camt-bad";
     const id = await addFile(sql, owner, "x.xml", "camt053", "application/xml", camtDoc(camtJan));
@@ -393,7 +393,7 @@ integration("parse job", (db) => {
     expect(typeof p.error).toBe("string");
     expect(p.summary).toMatchObject({ account: "", count: 0, statements: 0, opening: 0, closing: 0 });
     expect(p.checks).toEqual([]);
-    expect(await rowCounts(sql, owner)).toMatchObject({ statements: 0, transactions: 0 });
+    expect(await rowCounts(sql, owner)).toMatchObject({ statements: 1, transactions: 3 });
   });
 
   test("an original that cannot be read fails the job and keeps the bookings", async () => {
@@ -473,11 +473,90 @@ integration("parse job", (db) => {
     expect(tried.json.result).toMatchObject({ reconciled: true, count: 3 });
     const who = await asOwner(sql, owner);
     const bytes = new TextEncoder().encode(csvJan);
-    expect((await ingest(sql, who, "export.csv", bytes))[0]!.skipped).toMatch(/ambiguous/);
+    // Without a pick it is kept for review; picking a mapping on a second upload of it takes effect.
+    const [first] = await ingest(sql, who, "export.csv", bytes);
+    await parseFile(sql, first!.id!, extract);
+    expect(await currentParse(sql, first!.id!)).toMatchObject({ status: "review", error: expect.stringMatching(/ambiguous/) });
     const [stored] = await ingest(sql, who, "export.csv", bytes, "Copy / 2");
+    expect(stored!.id).toBe(first!.id!);
     await parseFile(sql, stored!.id!, extract);
     expect(await currentParse(sql, stored!.id!)).toMatchObject({ status: "ok", parser: "csv:Copy / 2" });
     expect((await call(owner, "DELETE", `/csv-mappings?name=${encodeURIComponent("Copy / 2")}`)).status).toBe(200);
     expect((await call(owner, "GET", "/csv-mappings")).json.mappings.map((m: CsvMapping) => m.name)).toEqual(["Example Bank"]);
+  });
+});
+
+integration("parse job: detection routing and the file's state", (db) => {
+  const stateOf = async (sql: any, id: string) => ({ ...(await one(sql`select kind, state, doc_type from files where id = ${id}`)) });
+
+  test("a document no parser claims is kept, unrecognised, with a parse row for the inbox", async () => {
+    const { sql } = db();
+    const id = await addFile(sql, "r-unknown", "letter.pdf", "unknown", "application/pdf", "unknown bytes");
+    await parseFile(sql, id, extract);
+    expect(await stateOf(sql, id)).toEqual({ kind: "unknown", state: "unrecognised", doc_type: null });
+    expect((await currentParse(sql, id)).status).toBe("review");
+  });
+
+  test("the file name still decides when no parser is confident", async () => {
+    const { sql } = db();
+    const id = await addFile(sql, "r-name", "REP_1.pdf", "rep", "application/pdf", "rep bytes");
+    await parseFile(sql, id, extract, parseWith(statement()));
+    expect(await stateOf(sql, id)).toEqual({ kind: "rep", state: "parsed", doc_type: "postfinance.rep" });
+  });
+
+  test("an encrypted PDF is flagged for review, not retried", async () => {
+    const { sql } = db();
+    const id = await addFile(sql, "r-locked", "locked.pdf", "unknown", "application/pdf", "locked bytes");
+    await parseFile(sql, id, async () => {
+      throw Object.assign(new Error("No password given"), { name: "PasswordException" });
+    });
+    expect((await stateOf(sql, id)).state).toBe("review");
+    expect((await currentParse(sql, id)).error).toContain("encrypted");
+  });
+});
+
+integration("parse job: nothing parsed never removes bookings", (db) => {
+  const booked = async (sql: any, owner: string) => {
+    const id = await addFile(sql, owner, "REP_1.pdf", "rep", "application/pdf", `${owner} bytes`);
+    await parseFile(sql, id, extract, parseWith(statement()));
+    return id;
+  };
+  const kept = async (sql: any, owner: string, id: string) => {
+    expect(await rowCounts(sql, owner)).toMatchObject({ statements: 1, transactions: 3 });
+    expect((await currentParse(sql, id)).status).toBe("review");
+    expect((await one(sql`select state from files where id = ${id}`)).state).toBe("review");
+  };
+
+  test("a reparse of a booked PDF over the page limit keeps the bookings", async () => {
+    const { sql } = db();
+    const id = await booked(sql, "keep-long");
+    const pages = Array.from({ length: 201 }, () => words.pages[0]!);
+    await parseFile(sql, id, async () => ({ pdf: { pages, words: words.words }, ocr: false }), parseWith(statement()));
+    await kept(sql, "keep-long", id);
+    expect((await currentParse(sql, id)).error).toContain("201 pages");
+  });
+
+  test("a reparse that two parsers claim keeps the bookings", async () => {
+    const { sql } = db();
+    const id = await booked(sql, "keep-tie");
+    const tied = registry.slice(0, 2).map((p) => spyOn(p, "detect").mockReturnValue({ confidence: 0.9, reason: "test" }));
+    try {
+      await parseFile(sql, id, extract, parseWith(statement()));
+    } finally {
+      for (const s of tied) s.mockRestore();
+    }
+    await kept(sql, "keep-tie", id);
+    expect((await currentParse(sql, id)).error).toContain("more than one parser");
+  });
+
+  test("a camt.053 file that can no longer be read keeps the bookings", async () => {
+    const { sql } = db();
+    const id = await addFile(sql, "keep-camt", "jan.xml", "camt053", "application/xml", camtDoc(camtJan));
+    await parseFile(sql, id);
+    const broken = (await blobs().put(new TextEncoder().encode("<a/>"))).sha256;
+    await sql`update files set sha256 = ${broken} where id = ${id}`;
+    await parseFile(sql, id);
+    expect(await rowCounts(sql, "keep-camt")).toMatchObject({ statements: 1, transactions: 3 });
+    expect((await currentParse(sql, id)).status).toBe("failed");
   });
 });

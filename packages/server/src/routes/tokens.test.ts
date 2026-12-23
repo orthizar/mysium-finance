@@ -33,7 +33,7 @@ function app(limiter?: RateLimiter) {
   const deps: TokenDeps = {
     find: async (h) => (h === hashToken(good) ? { tokenId: "t1", userId: "u1", householdId: "h1" } : undefined),
     touch: async (t) => void calls.push(`touch ${t.tokenId}`),
-    ingest: async (who, name) => (calls.push(`ingest ${who.userId} ${who.householdId} ${name}`), [{ name, id: "f1" }]),
+    ingest: async (who, { name, source, hint }) => (calls.push(`ingest ${who.userId} ${who.householdId} ${name} ${source} ${hint ?? "-"}`), [{ name, id: "f1" }]),
   };
   return { good, calls, app: ingestRoute(deps, limiter) };
 }
@@ -60,12 +60,19 @@ test("ingest accepts a valid token as its user in its household", async () => {
   const r = await a.fetch(upload(good));
   expect(r.status).toBe(200);
   expect(await r.json()).toMatchObject({ queued: 1, duplicate: 0 });
-  expect(calls).toEqual(["ingest u1 h1 a.pdf", "touch t1"]);
+  expect(calls).toEqual(["ingest u1 h1 a.pdf share -", "touch t1"]);
 });
 
-test("ingest skips other file types and rate-limits", async () => {
-  const { app: a, good } = app(new RateLimiter(1, 60_000));
-  const r = await a.fetch(upload(good, "evil.exe"));
-  expect(await r.json()).toMatchObject({ queued: 0, skipped: 1 });
+test("ingest hands every file name to the service (XML included), with a valid hint only, and rate-limits", async () => {
+  const { app: a, good, calls } = app(new RateLimiter(2, 60_000));
+  const hinted = async (hint: string) => {
+    const form = new FormData();
+    form.append("file", new File(["x"], "camt.xml"));
+    form.append("hint", hint);
+    return a.fetch(new Request("http://x/api/ingest", { method: "POST", body: form, headers: { authorization: `Bearer ${good}` } }));
+  };
+  await hinted("statement");
+  await hinted("../evil");
+  expect(calls.filter((c) => c.startsWith("ingest"))).toEqual(["ingest u1 h1 camt.xml share statement", "ingest u1 h1 camt.xml share -"]);
   expect((await a.fetch(upload(good))).status).toBe(429);
 });

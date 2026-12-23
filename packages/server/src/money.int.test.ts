@@ -1,6 +1,9 @@
 import type { Extracted, ParsedDoc, ParsedTrade, Sql } from "@finance/core";
 import { expect, test } from "bun:test";
-import { addFile, hid, integration, routes, parseFile } from "./int-support";
+import { Hono } from "hono";
+import type { Env } from "./identity";
+import { fileRoutes } from "./routes/files";
+import { addFile, hid, integration, ownerMiddleware, routes, parseFile } from "./int-support";
 
 
 // Synthetic data only.
@@ -56,19 +59,20 @@ integration("fee ledger and spending views", (db) => {
     expect((await call(owner, "GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "10000000003", n: 2 }]);
   });
 
-  test("a fee stored without a depot is replaced, not doubled, when the depot number becomes known", async () => {
+  test("a fee with and without a depot number is kept twice; reparses and copies add nothing", async () => {
     const { sql } = db();
     const call = await routes(sql);
-    const owner = "fees-legacy";
-    const id = await addFile(sql, owner, "dep.pdf", "dep", "application/pdf", "fees-legacy");
-    await parseFile(sql, id, extract, parseWith(evidence([buy("2025-03-14", 150)], { account: undefined })));
-    expect((await sql`select account from fees where household_id = ${hid(sql, owner)}`)[0]).toEqual({ account: null });
-    await parseFile(sql, id, extract, parseWith(evidence([buy("2025-03-14", 150)])));
-    // Same document, now with its depot: still one fee. A second file of it with the depot is also one.
-    const other = await addFile(sql, owner, "dep-copy.pdf", "dep", "application/pdf", "fees-legacy-2");
-    await parseFile(sql, other, extract, parseWith(evidence([buy("2025-03-14", 150)])));
-    expect((await call(owner, "GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "150", n: 1 }]);
-    expect((await sql`select account from fees where household_id = ${hid(sql, owner)}`)[0]).toEqual({ account: "DEPOT 1" });
+    for (const [owner, order] of [["fees-num-last", [undefined, "DEPOT 1"]], ["fees-num-first", ["DEPOT 1", undefined]]] as const) {
+      for (const [i, account] of order.entries()) {
+        const doc = parseWith(evidence([buy("2025-03-14", 150)], { account }));
+        for (const copy of [0, 1]) {
+          const id = await addFile(sql, owner, "dep.pdf", "dep", "application/pdf", `${owner}-${i}-${copy}`);
+          await parseFile(sql, id, extract, doc);
+          await parseFile(sql, id, extract, doc);
+        }
+      }
+      expect((await call(owner, "GET", "/fees")).json.fees).toEqual([{ year: 2025, kind: "commission", amount: "300", n: 2 }]);
+    }
   });
 
   test("two depots with the identical trade on one day stay apart", async () => {
@@ -155,6 +159,57 @@ integration("spending and insights netting", (db) => {
     expect(rows).toContainEqual({ month: "2025-03", category: "food.groceries", amount: "-10000", n: 1 });
     expect((await call(b, "GET", "/spending?from=2025-03&to=2025-03")).json.rows).toEqual([{ month: "2025-03", category: "food.groceries", amount: "-777", n: 1 }]);
     expect((await call("net-nobody", "GET", "/insights?month=2025-03")).json.facts).toEqual([]);
+  });
+});
+
+integration("money in and spending", (db) => {
+  test("uncategorised money in is not netted against spending; a refund in an expense category is", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const owner = "in-a";
+    const book = await ledger(sql, owner);
+    await book("2025-03-10", -10000, "food.groceries");
+    await book("2025-03-11", 1500, "food.groceries", "Refund");
+    await book("2025-03-12", -2000, "other.uncategorised", "Kiosk Nord");
+    await book("2025-03-13", 250000, "other.uncategorised", "MUSTER ANNA");
+    const uncategorised = await book("2025-03-14", 40000, "other.uncategorised", "MUSTER ANNA");
+    await sql`update transactions set category_id = null where id = ${uncategorised}`;
+    // A month with only unknown money in still is a month, with nothing spent.
+    await book("2025-04-02", 9000, "other.uncategorised", "MUSTER ANNA");
+
+    const app = new Hono<Env>();
+    app.use("*", ownerMiddleware(sql));
+    app.route("/v1", fileRoutes());
+    const summary = (await (await app.request("/v1/summary/monthly", { headers: { "x-owner": owner } })).json()) as { months: unknown[] };
+    expect(summary.months).toEqual([
+      { month: "2025-03", income: null, spending: "10500", saved: null },
+      { month: "2025-04", income: null, spending: "0", saved: null },
+    ]);
+    expect((await call(owner, "GET", "/spending?from=2025-03&to=2025-04")).json.rows).toEqual([
+      { month: "2025-03", category: "food.groceries", amount: "-8500", n: 2 },
+      { month: "2025-03", category: "other.uncategorised", amount: "-2000", n: 1 },
+    ]);
+    const facts = (await call(owner, "GET", "/insights?month=2025-03")).json.facts as { id: string; statement: string }[];
+    expect(facts.find((f) => f.id === "spend.total")?.statement).toBe("Spending in 2025-03 was CHF 105.00.");
+  });
+});
+
+integration("paybacks in the monthly summary", (db) => {
+  test("a payback of a booking that is not spending does not lower money out", async () => {
+    const { sql } = db();
+    const call = await routes(sql);
+    const owner = "back-a";
+    const book = await ledger(sql, owner);
+    await book("2025-03-10", -10000, "food.groceries");
+    const transfer = await book("2025-03-11", -50000, "transfer.own", "MUSTER ANNA");
+    const payback = await book("2025-03-12", 40000, "other.uncategorised", "MUSTER ANNA");
+    await call(owner, "POST", `/transactions/${transfer}/reimbursements`, { incomeId: payback });
+
+    const app = new Hono<Env>();
+    app.use("*", ownerMiddleware(sql));
+    app.route("/v1", fileRoutes());
+    const summary = (await (await app.request("/v1/summary/monthly", { headers: { "x-owner": owner } })).json()) as { months: unknown[] };
+    expect(summary.months).toEqual([{ month: "2025-03", income: null, spending: "10000", saved: null }]);
   });
 });
 
