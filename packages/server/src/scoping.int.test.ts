@@ -50,8 +50,8 @@ async function world(sql: Sql): Promise<World> {
   const [A, B] = [await household("hh-a"), await household("hh-b")];
   await sql`insert into memberships (household_id, user_id, role) values (${A}, ${anna}, 'admin'), (${A}, ${bea}, 'member'), (${B}, ${ben}, 'admin')`;
 
-  const sharedSha = (await blobs().put(new TextEncoder().encode("scoping shared bytes"))).sha256;
-  const privateSha = (await blobs().put(new TextEncoder().encode("scoping private bytes"))).sha256;
+  const sharedSha = (await blobs().put(new TextEncoder().encode("%PDF-scoping shared bytes"))).sha256;
+  const privateSha = (await blobs().put(new TextEncoder().encode("%PDF-scoping private bytes"))).sha256;
   const file = async (h: string, sha: string, name: string, kind: string, priv: string | null) =>
     (await one(sql`insert into files (household_id, private_to, sha256, name, mime, size, kind) values (${h}, ${priv}, ${sha}, ${name}, 'application/pdf', 5, ${kind}) returning id`)).id as string;
   const f = { shared: await file(A, sharedSha, "gemeinsam.pdf", "rep", null), private: await file(A, privateSha, "privat.pdf", "rep", anna), ben: await file(B, sharedSha, "gemeinsam.pdf", "rep", null) };
@@ -209,9 +209,9 @@ integration("household scoping", (db) => {
     expect(await code(sql`insert into files (household_id, sha256, name, mime, size, kind) values (${w.A}, ${sha!.sha256}, 'dup', 'x', 1, 'rep')`)).toBe("23505");
     expect(await code(sql`insert into accounts (household_id, kind, number) values (${w.A}, 'account', ${IBAN_SHARED})`)).toBe("23505");
     expect(await code(sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, dedupe_key) values (${w.A}, ${w.acct.shared}, ${w.f.shared}, '2025-03-05', 1, 'x', 'k-s1')`)).toBe("23505");
-    expect(await code(sql`insert into trades (household_id, file_id, kind, trade_date, gross, total, dedupe_key) values (${w.A}, ${w.f.shared}, 'buy', '2025-03-14', 1, 1, 't1')`)).toBe("23505");
-    expect(await code(sql`insert into holdings (household_id, file_id, as_of, isin, name, currency, units, price, value) values (${w.A}, ${w.f.shared}, '2025-03-31', 'CH0000000001', 'x', 'CHF', 1, 1, 1)`)).toBe("23505");
-    expect(await code(sql`insert into fees (household_id, file_id, kind, fee_date, amount, dedupe_key) values (${w.A}, ${w.f.shared}, 'commission', '2025-03-14', 1, 'f1')`)).toBe("23505");
+    expect(await code(sql`insert into trades (household_id, file_id, kind, trade_date, gross, total, dedupe_key, account) values (${w.A}, ${w.f.shared}, 'buy', '2025-03-14', 1, 1, 't1', '111.111'), (${w.A}, ${w.f.shared}, 'buy', '2025-03-14', 1, 1, 't1', '111.111')`)).toBe("23505");
+    expect(await code(sql`insert into holdings (household_id, file_id, as_of, isin, name, currency, units, price, value, account) values (${w.A}, ${w.f.shared}, '2025-03-31', 'CH0000000001', 'x', 'CHF', 1, 1, 1, '111.111'), (${w.A}, ${w.f.shared}, '2025-03-31', 'CH0000000001', 'x', 'CHF', 1, 1, 1, '111.111')`)).toBe("23505");
+    expect(await code(sql`insert into fees (household_id, file_id, kind, fee_date, amount, dedupe_key, account) values (${w.A}, ${w.f.shared}, 'commission', '2025-03-14', 1, 'f1', '111.111'), (${w.A}, ${w.f.shared}, 'commission', '2025-03-14', 1, 'f1', '111.111')`)).toBe("23505");
     expect(await code(sql`insert into rules (household_id, field, pattern, category_id) values (${w.A}, 'merchant', 'pizzeria roma', 'food.groceries')`)).toBe("23505");
     // Through the upload path: the same bytes land once per household.
     const upload = async (who: { userId: string; householdId: string }, bytes: string) => {
@@ -222,9 +222,9 @@ integration("household scoping", (db) => {
       form.append("file", new File([bytes], "same.pdf"));
       return (await (await app.request("/v1/files", { method: "POST", body: form })).json()) as any;
     };
-    const a1 = await upload({ userId: w.anna, householdId: w.A }, "upload bytes");
-    const b1 = await upload({ userId: w.ben, householdId: w.B }, "upload bytes");
-    const a2 = await upload({ userId: w.bea, householdId: w.A }, "upload bytes");
+    const a1 = await upload({ userId: w.anna, householdId: w.A }, "%PDF-upload bytes");
+    const b1 = await upload({ userId: w.ben, householdId: w.B }, "%PDF-upload bytes");
+    const a2 = await upload({ userId: w.bea, householdId: w.A }, "%PDF-upload bytes");
     expect([!!a1.results[0].id, !!b1.results[0].id, a2.results[0]]).toEqual([true, true, { name: "same.pdf", duplicate: true }]);
     expect((await sql`select household_id, private_to from files where id in (${a1.results[0].id}, ${b1.results[0].id}) order by household_id = ${w.A} desc`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: null }, { household_id: w.B, private_to: null }]);
     // And the job each upload queued belongs to the household.
@@ -247,7 +247,7 @@ integration("household scoping", (db) => {
     expect((await bea("GET", "/files")).json.files.map((x: any) => x.name)).toEqual(["gemeinsam.pdf"]);
     expect((await anna("GET", `/files/${w.f.private}`)).status).toBe(200);
     expect((await anna("GET", `/files/${w.f.private}/raw`)).status).toBe(200);
-    expect(await (await anna("GET", `/files/${w.f.private}/raw`)).res.text()).toBe("scoping private bytes");
+    expect(await (await anna("GET", `/files/${w.f.private}/raw`)).res.text()).toBe("%PDF-scoping private bytes");
     expect((await bea("GET", `/files/${w.f.private}`)).status).toBe(404);
     expect((await bea("GET", `/files/${w.f.private}/raw`)).status).toBe(404);
     expect((await bea("POST", `/files/${w.f.private}/reparse`)).status).toBe(404);
@@ -406,21 +406,21 @@ integration("household scoping", (db) => {
       return app.fetch(new Request("http://x/api/ingest", { method: "POST", body: form, headers: { authorization: `Bearer ${token}` } }));
     };
     const [beaTok, benTok] = [await mint(w.bea, w.A, "tok-bea"), await mint(w.ben, w.B, "tok-ben")];
-    expect((await post(beaTok, "token bytes bea")).status).toBe(200);
-    expect((await post(benTok, "token bytes ben")).status).toBe(200);
-    expect((await sql`select household_id, private_to from files where sha256 = ${(await blobs().put(new TextEncoder().encode("token bytes bea"))).sha256}`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: null }]);
-    expect((await sql`select household_id from files where sha256 = ${(await blobs().put(new TextEncoder().encode("token bytes ben"))).sha256}`).map((r) => r.household_id)).toEqual([w.B]);
-    expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("token bytes bea"))).sha256}`)[0]!.uploaded_by).toBe(w.bea);
-    expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("token bytes ben"))).sha256}`)[0]!.uploaded_by).toBe(w.ben);
+    expect((await post(beaTok, "%PDF-token bytes bea")).status).toBe(200);
+    expect((await post(benTok, "%PDF-token bytes ben")).status).toBe(200);
+    expect((await sql`select household_id, private_to from files where sha256 = ${(await blobs().put(new TextEncoder().encode("%PDF-token bytes bea"))).sha256}`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: null }]);
+    expect((await sql`select household_id from files where sha256 = ${(await blobs().put(new TextEncoder().encode("%PDF-token bytes ben"))).sha256}`).map((r) => r.household_id)).toEqual([w.B]);
+    expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("%PDF-token bytes bea"))).sha256}`)[0]!.uploaded_by).toBe(w.bea);
+    expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("%PDF-token bytes ben"))).sha256}`)[0]!.uploaded_by).toBe(w.ben);
     expect(await sqlDeps(sql).find(hashToken(beaTok))).toEqual({ tokenId: expect.any(String), userId: w.bea, householdId: w.A });
     // The upload is visible to the household's members, not to the other household.
     expect((await client(sql, { userId: w.anna, householdId: w.A })("GET", "/files")).json.files.map((x: any) => x.name)).toContain("tok.pdf");
     expect((await client(sql, { userId: w.ben, householdId: w.B })("GET", "/files")).json.files.filter((x: any) => x.name === "tok.pdf").length).toBe(1);
     // bea leaves household A: her token stops working at once.
     await sql`delete from memberships where household_id = ${w.A} and user_id = ${w.bea}`;
-    expect((await post(beaTok, "token bytes bea 2")).status).toBe(401);
+    expect((await post(beaTok, "%PDF-token bytes bea 2")).status).toBe(401);
     await sql`insert into memberships (household_id, user_id, role) values (${w.A}, ${w.bea}, 'member')`;
-    expect((await post(beaTok, "token bytes bea 3")).status).toBe(200);
+    expect((await post(beaTok, "%PDF-token bytes bea 3")).status).toBe(200);
   });
 
   test("categorise: a household job covers all of its bookings (private ones too) and no other household's; old {owner} payloads resolve once", async () => {
@@ -566,18 +566,18 @@ integration("household scoping", (db) => {
     await setup();
     const who = { householdId: w.A, userId: w.bea };
     const { zipSync } = await import("fflate");
-    const zip = zipSync({ "a.csv": new TextEncoder().encode("nope"), "b.pdf": new TextEncoder().encode("zip entry b"), "c.pdf": new TextEncoder().encode("zip entry c") });
+    const zip = zipSync({ "a.csv": new TextEncoder().encode("nope"), "b.pdf": new TextEncoder().encode("%PDF-zip entry b"), "c.pdf": new TextEncoder().encode("%PDF-zip entry c") });
     const out = await ingest(sql, who, "bundle.zip", zip);
     const ids = out.filter((o) => o.id).map((o) => o.id!);
     expect(ids.length).toBe(2);
     expect((await sql`select uploaded_by from files where id in ${sql(ids)}`).map((r) => r.uploaded_by)).toEqual([w.bea, w.bea]);
     const form = new FormData();
-    form.append("file", new File(["web upload bytes"], "web.pdf"));
+    form.append("file", new File(["%PDF-web upload bytes"], "web.pdf"));
     const app = new Hono<Env>();
     app.use("*", async (c, next) => (c.set("userId", w.anna), c.set("householdId", w.A), inRequest(appOf(sql), c, next)));
     app.route("/v1", fileRoutes());
     expect((await app.request("/v1/files", { method: "POST", body: form })).status).toBe(200);
-    expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("web upload bytes"))).sha256}`)[0]!.uploaded_by).toBe(w.anna);
+    expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("%PDF-web upload bytes"))).sha256}`)[0]!.uploaded_by).toBe(w.anna);
   });
 
   test("the overlap check considers only statements the file's viewer may see", async () => {
@@ -594,8 +594,8 @@ integration("household scoping", (db) => {
     const { sql } = db();
     await setup();
     const bea = { householdId: w.A, userId: w.bea };
-    const dupShared = await ingest(sql, bea, "x.pdf", new TextEncoder().encode("scoping shared bytes"));
-    const dupPrivate = await ingest(sql, bea, "x.pdf", new TextEncoder().encode("scoping private bytes"));
+    const dupShared = await ingest(sql, bea, "x.pdf", new TextEncoder().encode("%PDF-scoping shared bytes"));
+    const dupPrivate = await ingest(sql, bea, "x.pdf", new TextEncoder().encode("%PDF-scoping private bytes"));
     expect(dupShared).toEqual([{ name: "x.pdf", duplicate: true }]);
     expect(dupPrivate).toEqual(dupShared);
     expect(JSON.stringify(dupPrivate)).not.toContain("privat.pdf");

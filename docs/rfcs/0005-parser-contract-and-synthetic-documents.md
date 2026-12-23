@@ -163,7 +163,7 @@ Accepted by the maintainer; each is reflected in the Design above.
 
 ## Implementation notes (contract, registry, host rules)
 
-The anonymiser and generator are still open. Where the code differs from the text above:
+Where the code differs from the text above:
 
 - **Versions stay derived, per parser.** `PARSER_VERSION` had become a source hash before
   implementation, so there is no hand-bumped `version` field and no "bump it" rule in CI.
@@ -183,3 +183,19 @@ The anonymiser and generator are still open. Where the code differs from the tex
   because it may be a logo, not text.
 - **Migration 011** maps `parses.parser` to the id.
 
+Anonymiser and generator:
+
+- **The anonymiser handles PDFs only.** Text parsers (`input: "text"`) are refused; every other
+  registered parser needs a rule, which a test enforces.
+- **Words are merged as parsers read them** (`wordLines`); a fixture does not keep the extraction's
+  word splits, so that no fragment of a name can slip through.
+- **Amounts are re-derived by a rule per parser** (`src/anonymise/amounts.ts`), outside the parser
+  directories so that it does not change parser versions.
+- **Boilerplate is a list of line templates**, not of words: a single word is kept only in its
+  exact line, because headings are surnames too.
+- **Salary certificates move by whole years**, not weeks, and each date gets a random day: their
+  dates are personal to the day. Dates
+  older than the year before the document's own become 01.01.1970.
+- **IBANs** are the three on the CI allow-list, so different accounts can share one.
+- **The generator** covers the six PostFinance parsers and describes their layouts itself
+  (`src/synth/`). `ch.lohnausweis` has none.

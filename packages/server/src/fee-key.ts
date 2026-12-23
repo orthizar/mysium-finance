@@ -10,7 +10,8 @@ export function tradeKey(t: ParsedTrade): string {
  * the document prints one, so two depots with an identical trade on the same day stay apart. `seq`
  * counts identical fees inside one document, so two of them never collapse. Without a depot number,
  * the same fee in two different files still shares a key: that is the same document re-issued, and
- * counting it twice would double count. Migration 006 backfills with the same shape (no account, seq 0).
+ * counting it twice would double count. A numbered and an unnumbered copy have different keys and
+ * are both kept. Migration 006 backfills with the same shape (no account, seq 0).
  */
 export function feeKey(trade: string, account: string | undefined, kind: ParsedFee["kind"], seq: number): string {
   return `${trade}|${account ?? ""}|${kind}|${seq}`;
