@@ -32,7 +32,9 @@ A parser is a directory `packages/core/src/parsers/<institution>/<doc>/`
 5. Run `bun scripts/check.ts <dir>` over as many real statements as you have, locally. All must
    reconcile. Report the counts in your PR (for example, "47/47 statements reconcile").
 
-camt.053 and CSV are not plug-ins yet: they live directly in `parsers/`.
+camt.053 and CSV are plug-ins too, for text documents (`input: "text"`): the modules are
+`parsers/camt053.ts` and `parsers/csv.ts`, and their fixtures are `<case>.input.json` with the
+content as `data` (CSV: also `mapping`), expecting a list of statements.
 
 **Never attach real statements** to issues or PRs, and never commit them. If a layout needs
 discussing, share a `dump.ts` excerpt with every name, number and amount replaced by hand.

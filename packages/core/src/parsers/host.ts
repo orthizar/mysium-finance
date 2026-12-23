@@ -13,7 +13,8 @@ const passes = (c: Check) =>
 const needsTotal = (r: ParsedDoc) => (r.kind === "evidence" ? r.trades.length + r.holdings.length > 0 : !r.proof);
 
 export function enforce<T extends ParsedDoc>(r: T): T {
-  const missing = needsTotal(r) && !r.checks.some((c) => c.kind === "total");
+  // Only named when nothing else fails: a result that already goes to review says why itself.
+  const missing = needsTotal(r) && !r.checks.some((c) => c.kind === "total") && r.checks.every(passes);
   const checks = missing ? [...r.checks, { name: "a check against a printed total", expected: 1, actual: 0, ok: false }] : r.checks;
   return { ...r, checks, reconciled: checks.length > 0 && checks.every(passes) };
 }

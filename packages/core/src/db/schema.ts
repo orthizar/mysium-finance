@@ -1,4 +1,4 @@
-// The database schema as Drizzle declares it. Migrations 001-008 (db/migrations/*.sql) are the
+// The database schema as Drizzle declares it. Migrations 001-018 (db/migrations/*.sql) are the
 // applied history and stay the source of truth for what runs; this file mirrors their result
 // exactly, and `bun run db:generate <name>` turns a change here into the next migration.
 // Constraint names below are the ones Postgres gave the hand-written SQL, so a generated
@@ -384,6 +384,25 @@ export const reimbursements = pgTable(
     foreignKey({ name: "reimbursements_expense_id_fkey", columns: [t.expenseId], foreignColumns: [transactions.id] }).onDelete("cascade"),
     foreignKey({ name: "reimbursements_income_id_fkey", columns: [t.incomeId], foreignColumns: [transactions.id] }).onDelete("cascade"),
     unique("reimbursements_income_id_key").on(t.incomeId),
+  ],
+);
+
+// 018_reparse_keeps_user_data: user input set aside while (or since) a re-parse replaced its booking
+export const reparseCarry = pgTable(
+  "reparse_carry",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    householdId: uuid("household_id").notNull(),
+    fileId: uuid("file_id").notNull(),
+    otherFileId: uuid("other_file_id"), // a payback link's second file
+    data: jsonb().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({ name: "reparse_carry_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "reparse_carry_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
+    foreignKey({ name: "reparse_carry_other_file_id_fkey", columns: [t.otherFileId], foreignColumns: [files.id] }).onDelete("cascade"),
+    index("reparse_carry_household").on(t.householdId),
   ],
 );
 
