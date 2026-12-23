@@ -25,6 +25,12 @@ export class Gate {
     return up;
   }
 
+  /** The provider asked to be left alone: closed until the next check is due. */
+  trip(): void {
+    this.up = false;
+    this.until = this.now() + this.ttlMs;
+  }
+
   /** Ask now, whatever is cached: after a failed call, to tell a provider that is down from a job that fails. */
   recheck(): Promise<boolean> {
     this.until = -Infinity;

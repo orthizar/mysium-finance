@@ -87,7 +87,9 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       // and a single misread character in a booking text changes its dedupe key, so the same
       // money would be booked twice; a misread amount can also cancel out in the totals. The
       // parse is kept, in review, so the user sees what was read and can upload the original.
-      await tx.insert(parses).values({ ...base, status: "review", checks: r.checks, pages: pdf.pages, summary: { kind: r.kind, ocr: true, count: 0 }, error: OCR_NOT_BOOKED });
+      // `ocrAccount`, not `account`: nothing is booked, but that account's owner is asked before this goes to a model.
+      const read = r.kind !== "evidence" && r.account ? { ocrAccount: r.account } : {};
+      await tx.insert(parses).values({ ...base, status: "review", checks: r.checks, pages: pdf.pages, summary: { kind: r.kind, ocr: true, count: 0, ...read }, error: OCR_NOT_BOOKED });
       return;
     }
     const status = r.reconciled ? "ok" : "review";
@@ -208,7 +210,7 @@ async function parseCamtFile(run: Run, file: FileRow) {
       status: ok ? "ok" : error ? "failed" : "review",
       checks,
       pages: [],
-      summary: { account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length },
+      summary: { account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length, accounts: stmts.flatMap((s) => (s.account ? [s.account] : [])) },
       error,
     });
   }));

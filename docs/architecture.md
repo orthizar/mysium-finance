@@ -146,8 +146,9 @@ No feature calls a model yet; receipts (#23) and the fallback for unknown layout
 1. The operator sets `FINANCE_LLM_PROVIDER` and its settings (`.env.example`). A half-set configuration stops the start. Only
    the worker is given the key; the backend reads the address and the model names, to show them.
 2. An admin of the household switches it on under Settings, Household (`households.llm_enabled`, migration 020).
-3. For anything private, its owner switches it on too (`memberships.llm_enabled`, their own switch; leaving the household drops
-   it). This covers a private file and a shared file that feeds a private account.
+3. Members have their own switch (`memberships.llm_enabled`; leaving the household drops it). It is required of the owner of
+   anything private the document concerns (a private file, a private account it feeds, or one whose number a parse read), and of
+   the uploader unless a clean parse booked it (a scan, an unknown layout, a parse in review). No known uploader: not sent.
 
 Both switches are written only by definer functions. They are not tied to the address: they stay on when the operator names
 another provider, and the confirm dialog says so.
@@ -155,8 +156,9 @@ another provider, and the confirm dialog says so.
 The worker runs `llm` jobs in a second loop (`packages/server/src/llm.ts`), longest waiting first. A job's payload names one
 document (`fileId`), and it sends nothing else. It is claimed only while `available()` answers (cached 30 s) and
 `llm_file_allowed` says yes, so otherwise jobs wait without spending attempts, and `consented` asks again before every call.
-`Unavailable` (network, timeout, 429, 5xx, 401/403/404) costs no attempt if the provider then fails the check too, and closes
-the gate; if the provider still answers, the job itself is at fault and spends one, so it cannot be retried forever.
+Rate limit and overload (429, 503, 529) cost no attempt and close the gate. Any other `Unavailable` (network, timeout, other
+5xx, 401/403/404) is free if the provider then fails the check too; if it still answers, the job is at fault and spends an
+attempt, so it cannot be retried forever.
 `BadAnswer` (refusal, truncation, invalid JSON, schema mismatch, a rejected request, a response over 4 MiB) spends one. The
 host checks every answer against the schema. Redirects are refused, no tools are offered to the model, and keys, prompts,
 answers and provider error bodies are not logged. An answer is a suggestion for review: there is no path from it to a booking.

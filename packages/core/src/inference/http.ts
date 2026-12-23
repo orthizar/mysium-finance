@@ -1,4 +1,4 @@
-import { BadAnswer, Unavailable } from "./contract";
+import { BadAnswer, Busy, Unavailable } from "./contract";
 
 /** Below the 10-minute job lease (jobs.ts), so a slow call ends before the job is handed out again. */
 export const CALL_TIMEOUT_MS = 5 * 60_000;
@@ -40,7 +40,8 @@ export async function call(url: string, init: { headers?: Record<string, string>
   }
   if (!res.ok) {
     const msg = `the inference provider answered ${res.status}`;
-    if ([401, 403, 404, 408, 429].includes(res.status) || res.status >= 500) throw new Unavailable(msg);
+    if ([429, 503, 529].includes(res.status)) throw new Busy(msg);
+    if ([401, 403, 404, 408].includes(res.status) || res.status >= 500) throw new Unavailable(msg);
     throw new BadAnswer(msg);
   }
   if (text === null) throw new BadAnswer("the inference provider's response is too large");

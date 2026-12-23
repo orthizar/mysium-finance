@@ -46,8 +46,23 @@ const app = (sql: Sql, configured: boolean) => {
 
 const job = async (sql: Sql, id: number) => (await sql`select status, attempts, error from jobs where id = ${id}`)[0]!;
 let files = 0;
-/** A shared file of `owner`'s household. */
-const file = (sql: Sql, owner: string) => addFile(sql, owner, "beleg.pdf", "statement", "application/pdf", `synthetic ${files++}`);
+/** A file uploaded by `owner` into their household, not parsed yet (a scan, an unknown layout). */
+const upload = async (sql: Sql, owner: string) => {
+  const id = await addFile(sql, owner, "beleg.pdf", "statement", "application/pdf", `synthetic ${files++}`);
+  await sql`update files set uploaded_by = ${(await asOwner(sql, owner)).userId} where id = ${id}`;
+  return id;
+};
+/** A clean parse: it reconciled, and its bookings say which (shared) account it concerns. */
+const file = async (sql: Sql, owner: string) => {
+  const id = await upload(sql, owner);
+  const h = (await asOwner(sql, owner)).householdId;
+  const [a] = await sql`insert into accounts (household_id, kind, number) values (${h}, 'account', ${"CH00SHARED" + files}) returning id`;
+  await sql`insert into statements (household_id, account_id, file_id, opening, closing, reconciled) values (${h}, ${a!.id}, ${id}, 0, 0, true)`;
+  await parsed(sql, h, id, "ok", { account: "CH00SHARED" + files });
+  return id;
+};
+const parsed = (sql: Sql, h: string, fileId: string, status: string, summary: Record<string, unknown>) =>
+  sql`insert into parses (household_id, file_id, parser, parser_version, status, summary) values (${h}, ${fileId}, 'p', 'v', ${status}, ${sql.json(summary as never)})`;
 const add = async (sql: Sql, householdId: string | null, text: string, fileId?: string) => {
   await jobs.enqueue(appOf(sql), "probe", { text, fileId }, "llm", householdId);
   return (await sql`select max(id)::int as id from jobs`)[0]!.id as number;
@@ -130,8 +145,17 @@ integration("model inference: the household opt-in and the llm queue (migration 
     up = false; // the gate is closed: not even claimed
     expect(await runLlmJob(pool, inference, gate(), handlers)).toBe(false);
     up = true;
+    // Busy (rate limit, overload): free although the check still answers, and the gate closes.
+    for (const status of [429, 503, 529]) {
+      chat = status;
+      const busy = new Gate((s) => inference.available(s));
+      expect(await runLlmJob(pool, inference, busy, handlers)).toBe(true);
+      expect(await job(sql, revoked)).toMatchObject({ status: "queued", attempts: 0 });
+      await due(sql);
+      expect(await runLlmJob(pool, inference, busy, handlers)).toBe(false);
+    }
     // Gone during the call: the job costs nothing and the gate closes.
-    chat = 503;
+    chat = 500;
     const closing = new Gate((s) => inference.available(s));
     const dying: Record<string, LlmHandler> = {
       probe: async (run, j, inf) => {
@@ -212,6 +236,47 @@ integration("model inference: a private document needs its owner's opt-in too", 
     expect(await mayProcess(pool, h, own)).toBe(false);
     await call("gina", "POST", "/household/members", { username: "hans" });
     expect(await mayProcess(pool, h, own)).toBe(false);
+  });
+
+  test("a file without clean bookings needs its uploader, and a parsed private account its owner", async () => {
+    const { sql, app: pool } = db();
+    const call = app(sql, true);
+    const admin = await asOwner(sql, "jana");
+    await asOwner(sql, "kurt");
+    await call("jana", "POST", "/household/members", { username: "kurt" });
+    const kurt = await asOwner(sql, "kurt");
+    const h = admin.householdId;
+    await call("jana", "PUT", "/household/inference", { enabled: true });
+    const kurts = (enabled: boolean) => call("kurt", "PUT", "/household/inference/me", { enabled });
+    const janas = (enabled: boolean) => call("jana", "PUT", "/household/inference/me", { enabled });
+    const may = (f: string) => mayProcess(pool, h, f);
+
+    const scan = await upload(sql, "kurt"); // never parsed
+    const review = await file(sql, "kurt"); // has bookings, but did not reconcile as a whole
+    await sql`update parses set status = 'review' where file_id = ${review}`;
+    const evidence = await upload(sql, "kurt"); // parsed fine, books nothing
+    await parsed(sql, h, evidence, "ok", { kind: "evidence" });
+    for (const f of [scan, review, evidence]) expect(await may(f)).toBe(false);
+    await janas(true); // not the uploader
+    for (const f of [scan, review, evidence]) expect(await may(f)).toBe(false);
+    await kurts(true);
+    for (const f of [scan, review, evidence]) expect(await may(f)).toBe(true);
+
+    // Nobody to ask: not sent.
+    await sql`update files set uploaded_by = null where id = ${scan}`;
+    expect(await may(scan)).toBe(false);
+
+    // Uploaded by jana, but the parse read the number of kurt's private account.
+    await sql`insert into accounts (household_id, kind, number, private_to) values (${h}, 'account', 'CH11PRIVATE', ${kurt.userId})`;
+    await kurts(false);
+    for (const summary of [{ account: "CH11PRIVATE" }, { ocrAccount: "ch11 private" }, { account: "CH00OTHER", accounts: ["CH00OTHER", "CH11PRIVATE"] }]) {
+      const f = await upload(sql, "jana");
+      await parsed(sql, h, f, "review", summary);
+      expect({ summary, may: await may(f) }).toEqual({ summary, may: false });
+      await kurts(true);
+      expect({ summary, may: await may(f) }).toEqual({ summary, may: true });
+      await kurts(false);
+    }
   });
 
   test("a job that keeps failing while the provider answers spends its attempts and does not hold up the queue", async () => {

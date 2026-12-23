@@ -1,4 +1,4 @@
-import { inferenceTargetFromEnv, jobs, Unavailable, type Gate, type Inference, type Sql } from "@finance/core";
+import { Busy, inferenceTargetFromEnv, jobs, Unavailable, type Gate, type Inference, type Sql } from "@finance/core";
 import { workerRun, type Run } from "./scope";
 
 /**
@@ -57,8 +57,9 @@ export type LlmHandler = (run: Run, job: jobs.Job<any>, inference: Inference) =>
 /**
  * Run one due `llm` job, if the provider answers and there is one that may be processed. Returns
  * false when there was nothing to do. While the gate is closed nothing is claimed, so jobs wait
- * without spending attempts. A call that fails as `Unavailable` is free only if the provider then
- * does not answer either; otherwise it is this job that fails, and it spends an attempt.
+ * without spending attempts. `Busy` (429, 503, 529) is free and closes the gate. Another
+ * `Unavailable` is free only if the provider then does not answer the check either; otherwise it is
+ * this job that fails, and it spends an attempt.
  */
 export async function runLlmJob(sql: Sql, inference: Inference, gate: Gate, handlers: Record<string, LlmHandler>): Promise<boolean> {
   const kinds = Object.keys(handlers);
@@ -73,7 +74,8 @@ export async function runLlmJob(sql: Sql, inference: Inference, gate: Gate, hand
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error(`[worker] ${job.kind} #${job.id} failed: ${msg}`);
-    const free = e instanceof NotOptedIn || (e instanceof Unavailable && !(await gate.recheck()));
+    if (e instanceof Busy) gate.trip();
+    const free = e instanceof NotOptedIn || e instanceof Busy || (e instanceof Unavailable && !(await gate.recheck()));
     await jobs.fail(sql, job.id, msg, !free);
   }
   return true;

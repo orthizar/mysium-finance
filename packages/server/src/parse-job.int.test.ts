@@ -212,7 +212,7 @@ integration("parse job", (db) => {
     expect(await rowCounts(sql, owner)).toMatchObject({ statements: 0, transactions: 0, trades: 0, holdings: 0, fees: 0 });
     const p = await currentParse(sql, id);
     expect(p).toMatchObject({ status: "review", error: OCR_NOT_BOOKED, parser: "postfinance.rep" });
-    expect(p.summary).toEqual({ kind: "account", ocr: true, count: 0 });
+    expect(p.summary).toEqual({ kind: "account", ocr: true, count: 0, ocrAccount: statement().account });
     expect(p.checks).toEqual([{ name: "opening + entries = closing", ok: true, expected: 0, actual: 0 }]);
     expect(p.pages).toEqual(words.pages);
     expect(await parseCount(sql, id)).toBe(2);

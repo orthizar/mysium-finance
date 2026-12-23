@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { anthropic, BadAnswer, checkShape, Gate, inferenceConfigFromEnv, inferenceTargetFromEnv, MAX_RESPONSE_BYTES, inferenceFromEnv, ollama, openai, Unavailable, type Inference, type JsonSchema, type ProviderConfig, type Request } from "./index";
+import { anthropic, BadAnswer, Busy, checkShape, Gate, inferenceConfigFromEnv, inferenceTargetFromEnv, MAX_RESPONSE_BYTES, inferenceFromEnv, ollama, openai, Unavailable, type Inference, type JsonSchema, type ProviderConfig, type Request } from "./index";
 
 // Every provider here is an in-process fake: no real one is ever called. Synthetic data only.
 
@@ -87,10 +87,11 @@ for (const p of [OPENAI, ANTHROPIC, OLLAMA]) {
     });
 
     test("status codes: transient and configuration errors are Unavailable, a rejected request is BadAnswer", async () => {
-      for (const [status, type] of [[401, Unavailable], [403, Unavailable], [404, Unavailable], [429, Unavailable], [500, Unavailable], [529, Unavailable], [400, BadAnswer], [413, BadAnswer]] as const) {
+      for (const [status, type] of [[401, Unavailable], [403, Unavailable], [404, Unavailable], [429, Busy], [500, Unavailable], [502, Unavailable], [503, Busy], [529, Busy], [400, BadAnswer], [413, BadAnswer]] as const) {
         respond = () => new Response("echo MUSTER ANNA", { status });
         const e = await inf.complete(req()).catch((x) => x);
         expect(e).toBeInstanceOf(type);
+        expect(e instanceof Busy).toBe(type === Busy);
         expect(e.message).toBe(`the inference provider answered ${status}`);
         expect(await inf.available(live())).toBe(false);
       }
@@ -248,9 +249,14 @@ test("the gate caches the answer, closes on trip and treats a failing check as c
   expect(await gate.recheck()).toBe(false);
   expect(await gate.open()).toBe(false);
   now = 90_000;
+  up = true;
+  expect(await gate.open()).toBe(true);
+  gate.trip(); // closed without asking
+  expect(await gate.open()).toBe(false);
+  now = 120_000;
   up = new Error("boom");
   expect(await gate.open()).toBe(false);
-  expect(checks).toBe(5);
+  expect(checks).toBe(6);
 });
 
 test("the schema check", () => {

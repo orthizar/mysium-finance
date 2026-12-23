@@ -45,9 +45,13 @@ export interface Inference {
   available(signal: AbortSignal): Promise<boolean>;
 }
 
-/** Network, timeout, 429, 5xx, 401/403, model not found: try later, at no cost to the job. */
+/** Network, timeout, 429, 5xx, 401/403, model not found: not an answer; try later. */
 export class Unavailable extends Error {
   override name = "Unavailable";
+}
+/** Rate limit or overload (429, 503, 529): the provider asks to be called later, so no job is at fault. */
+export class Busy extends Unavailable {
+  override name = "Busy";
 }
 /** Refusal, truncation, invalid JSON, schema mismatch, a rejected request: an attempt is spent. */
 export class BadAnswer extends Error {
