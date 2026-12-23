@@ -84,9 +84,9 @@ export default async function Overview() {
       </section>
 
       <section className="rounded-xl border border-border bg-card p-4">
-        <div className="flex items-baseline justify-between">
+        <div className="flex items-center justify-between">
           <h2 className="font-medium">Recent</h2>
-          <Link href="/transactions" className="text-sm text-brand-ink">All transactions</Link>
+          <Link href="/transactions" className="inline-flex min-h-11 items-center text-sm text-brand-ink">All transactions</Link>
         </div>
         <ul className="divide-y divide-border">{transactions.map((t) => <TxnRow key={t.id} t={t} category={cat.label(t.category_id)} />)}</ul>
       </section>

@@ -20,25 +20,36 @@ const missing = (e: unknown) => ["NoSuchKey", "NotFound"].includes((e as { code?
 export class S3Store implements BlobStore {
   private readonly client: S3Client;
   private readonly prefix: string;
+  private readonly where: string;
 
   constructor({ prefix, ...config }: S3Config) {
     this.client = new S3Client({ ...config, virtualHostedStyle: false });
     this.prefix = prefix;
+    this.where = `bucket "${config.bucket}" at ${config.endpoint}`;
   }
 
   private file(sha256: string) {
     return this.client.file(this.prefix + keyOf(sha256));
   }
 
+  /** Lists one key: the endpoint answers, the credentials are accepted and the bucket exists. Writes nothing. */
+  async check() {
+    try {
+      await this.client.list({ prefix: this.prefix, maxKeys: 1 });
+    } catch (e) {
+      const { code, message } = e as { code?: string; message?: string };
+      throw new Error(`cannot use S3 ${this.where} (${code ?? message}): check FINANCE_S3_ENDPOINT, _BUCKET, the credentials and that the server is reachable`);
+    }
+  }
+
   async put(bytes: Uint8Array) {
     const sha256 = sha256Of(bytes);
     const done = { sha256, size: bytes.length };
     if ((await this.sizeOf(sha256)) === bytes.length) return done;
-    const file = this.file(sha256);
-    await file.write(bytes);
+    await this.file(sha256).write(bytes);
     const stored = await this.sizeOf(sha256);
     if (stored !== bytes.length) {
-      await file.delete().catch(() => {});
+      // Not deleted: another upload may have written the whole object meanwhile. The size check above rewrites a short one.
       throw new Error(`S3 stored ${stored ?? "no"} bytes of ${bytes.length} for blob ${sha256}`);
     }
     return done;
@@ -70,9 +81,11 @@ export class S3Store implements BlobStore {
     let continuationToken: string | undefined;
     do {
       const page = await this.client.list({ prefix: this.prefix, continuationToken });
-      for (const { key } of page.contents ?? []) {
+      for (const { key, lastModified } of page.contents ?? []) {
         const sha256 = key.slice(key.lastIndexOf("/") + 1);
-        if (/^[0-9a-f]{64}$/.test(sha256) && key === this.prefix + keyOf(sha256)) yield { sha256 };
+        if (!/^[0-9a-f]{64}$/.test(sha256) || key !== this.prefix + keyOf(sha256)) continue;
+        const modified = lastModified ? new Date(lastModified) : undefined;
+        yield { sha256, modified: modified && !Number.isNaN(modified.getTime()) ? modified : undefined };
       }
       continuationToken = page.isTruncated ? page.nextContinuationToken : undefined;
       if (page.isTruncated && !continuationToken) throw new Error("S3 listing is truncated but gives no continuation token");

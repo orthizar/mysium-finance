@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "7b31f02c-1422-4d1e-a2c0-35c21df15c02",
+  "id": "88709c0c-ca96-44a5-a195-8c815a59fb5e",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -534,7 +534,8 @@
         "n|col|public.holdings.household_id",
         "n|col|public.holdings.as_of",
         "n|col|public.holdings.isin",
-        "n|col|public.holdings.account"
+        "n|col|public.holdings.account",
+        "n|col|public.holdings.source"
       ]
     },
     {
@@ -2533,6 +2534,110 @@
     },
     {
       "schema": "public",
+      "table": "files",
+      "name": "source",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'web'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "hint",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "doc_type",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "detection",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "state",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'queued'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "csv_mapping",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "fee_depots",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'{}'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "ocr_confirmed",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "goals",
       "name": "id",
       "type": "uuid",
@@ -2813,6 +2918,19 @@
       "notNull": false,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "holdings",
+      "name": "source",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'statement'",
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -3938,6 +4056,19 @@
     {
       "schema": "public",
       "table": "statements",
+      "name": "via_ocr",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "statements",
       "name": "household_id",
       "type": "uuid",
       "typeSchema": null,
@@ -4682,6 +4813,13 @@
         },
         {
           "value": "account",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "source",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -6181,9 +6319,30 @@
     },
     {
       "schema": "public",
+      "table": "files",
+      "name": "files_source_check",
+      "value": "\"source\" in ('web', 'share', 'zip')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "files_state_check",
+      "value": "\"state\" in ('queued', 'parsed', 'review', 'unrecognised', 'held', 'archived')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
       "table": "goals",
       "name": "goals_target_check",
       "value": "\"target\" > 0",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "holdings",
+      "name": "holdings_source_check",
+      "value": "\"source\" in ('statement', 'tax')",
       "entityType": "checks"
     },
     {

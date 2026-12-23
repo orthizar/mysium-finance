@@ -1,6 +1,8 @@
 /** A minimal XML element tree: namespaces stripped, DTDs refused (no entity expansion tricks). */
 export interface XmlNode {
   name: string;
+  /** The namespace of the element's own prefix, when the element itself declares it (a root always does). */
+  ns?: string;
   attrs: Record<string, string>;
   text: string;
   children: XmlNode[];
@@ -133,6 +135,8 @@ function startTag(s: string): XmlNode {
   if (!name) throw new Error("XML start tag without a name");
   const bad = () => new Error(`Malformed XML attribute in <${name}>`);
   const attrs: Record<string, string> = {};
+  const declaration = name.includes(":") ? `xmlns:${name.slice(0, name.indexOf(":"))}` : "xmlns";
+  let ns: string | undefined;
   for (;;) {
     while (k < s.length && isSpace(s[k])) k++;
     if (k >= s.length) break;
@@ -148,9 +152,10 @@ function startTag(s: string): XmlNode {
     const end = s.indexOf(q, k + 1);
     if (end < 0) throw bad();
     attrs[local(key)] = unescape(s.slice(k + 1, end));
+    if (key === declaration) ns = attrs[local(key)];
     k = end + 1;
   }
-  return { name: local(name), attrs, text: "", children: [] };
+  return { name: local(name), ...(ns !== undefined && { ns }), attrs, text: "", children: [] };
 }
 
 /** Descendants by element path, e.g. `all(n, "Bal", "Tp")`. */

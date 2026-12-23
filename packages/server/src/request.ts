@@ -2,6 +2,9 @@ import { withCtx, type Sql } from "@finance/core";
 import type { Context, Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Env } from "./identity";
+import { MAX_CSV_BYTES } from "./csv-job";
+export { MAX_CSV_BYTES };
+import { prestore } from "./ingest";
 
 class Rollback extends Error {}
 
@@ -9,8 +12,14 @@ class Rollback extends Error {}
 export const MAX_UPLOAD = 200 * 1024 * 1024;
 /** Every other request (JSON posts, tokens, mappings) is small. */
 export const MAX_JSON = 1024 * 1024;
-/** The body limit of a request: only `POST /v1/files` may be large. */
-export const limitOf = (c: Context<Env>) => (c.req.method === "POST" && /\/files\/?$/.test(c.req.path) ? MAX_UPLOAD : MAX_JSON);
+const isUpload = (c: Context<Env>) => c.req.method === "POST" && /\/files\/?$/.test(c.req.path);
+/** Trying a mapping sends the sample as base64 inside JSON, next to the mapping itself. */
+const MAX_SAMPLE_JSON = Math.ceil(MAX_CSV_BYTES / 3) * 4 + 64 * 1024;
+const isSampleTest = (c: Context<Env>) => c.req.method === "POST" && /\/csv-mappings\/test\/?$/.test(c.req.path);
+/** The body limit of a request: only `POST /v1/files` and a sample test may be large. */
+export const limitOf = (c: Context<Env>) => (isUpload(c) ? MAX_UPLOAD : isSampleTest(c) ? MAX_SAMPLE_JSON : MAX_JSON);
+/** The files of a multipart upload. */
+export const uploadsOf = async (c: Context<Env>) => ([] as unknown[]).concat((await c.req.parseBody({ all: true })).file ?? []).filter((f): f is File => f instanceof File);
 
 /**
  * Run the rest of the request (`next`) inside a transaction that carries the household and user the
@@ -21,13 +30,18 @@ export const limitOf = (c: Context<Env>) => (c.req.method === "POST" && /\/files
  * The request BODY is read in full, and size-limited, BEFORE the transaction opens: a client that
  * uploads slowly or stalls mid-body holds no pooled connection, only its own socket. Handlers then
  * read the body (`c.req.parseBody()`, `c.req.json()`) from the buffered copy. A body over the limit
- * is answered 413 without a database connection having been used.
+ * is answered 413 without a database connection having been used. For the same reason an upload's
+ * originals are written to the store before the transaction opens (`prestore`).
+ *
+ * A sample test reads no data, so it gets no transaction: parsing megabytes holds no connection.
  */
 export async function inRequest(pool: Sql, c: Context<Env>, next: Next, max = limitOf(c)): Promise<Response | void> {
   const limited = bodyLimit({ maxSize: max, onError: (cx) => cx.json({ error: "too large" }, 413) });
   let refused: Response | void;
   refused = await limited(c as never, async () => {
     if (c.req.raw.body) await c.req.arrayBuffer(); // the whole body, from the network, before any transaction
+    if (isSampleTest(c)) return next();
+    if (isUpload(c)) for (const f of await uploadsOf(c)) await prestore(f.name, new Uint8Array(await f.arrayBuffer()));
     try {
       await withCtx(pool, { householdId: c.get("householdId"), userId: c.get("userId") }, async (tx) => {
         c.set("tx", tx);

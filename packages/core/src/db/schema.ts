@@ -1,4 +1,4 @@
-// The database schema as Drizzle declares it. Migrations 001-018 (db/migrations/*.sql) are the
+// The database schema as Drizzle declares it. Migrations 001-022 (db/migrations/*.sql) are the
 // applied history and stay the source of truth for what runs; this file mirrors their result
 // exactly, and `bun run db:generate <name>` turns a change here into the next migration.
 // Constraint names below are the ones Postgres gave the hand-written SQL, so a generated
@@ -92,11 +92,25 @@ export const files = pgTable(
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
     uploadedBy: uuid("uploaded_by"), // null for files stored before 008
+    // 012 (RFC 0004): how the document came in, what detection said and where it stands
+    source: text().notNull().default("web"),
+    hint: text(),
+    docType: text("doc_type"), // the parser id ("postfinance.rep"), or null
+    detection: jsonb(), // [{ parser, confidence, reason }]
+    state: text().notNull().default("queued"),
+    csvMapping: text("csv_mapping"), // the mapping the uploader picked for a CSV; null means automatic
+    // 015: depots a member assigned to this file's fees, {fee dedupe_key: depot number}.
+    feeDepots: jsonb("fee_depots").notNull().default(sql`'{}'`),
+    // 022_scan_confirm (RFC 0009)
+    ocrConfirmed: text("ocr_confirmed"),
   },
   (t) => [
     foreignKey({ name: "files_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "files_uploaded_by_fkey", columns: [t.uploadedBy], foreignColumns: [users.id] }),
-    foreignKey({ name: "files_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),unique("files_household_id_sha256_key").on(t.householdId, t.sha256)],
+    foreignKey({ name: "files_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),unique("files_household_id_sha256_key").on(t.householdId, t.sha256),
+    check("files_source_check", sql`${t.source} in ('web', 'share', 'zip')`),
+    check("files_state_check", sql`${t.state} in ('queued', 'parsed', 'review', 'unrecognised', 'held', 'archived')`),
+  ],
 );
 
 export const parses = pgTable(
@@ -154,6 +168,7 @@ export const statements = pgTable(
     opening: rappen("opening").notNull(),
     closing: rappen("closing").notNull(),
     reconciled: boolean().notNull(),
+    viaOcr: boolean("via_ocr").notNull().default(false), // 022_scan_confirm
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
   },
@@ -311,12 +326,14 @@ export const holdings = pgTable(
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
     account: text(), // depot number when the document prints one
+    source: text().notNull().default("statement"), // 'tax': an e-tax statement, counted instead of a bank's row
   },
   (t) => [
+    check("holdings_source_check", sql`${t.source} in ('statement', 'tax')`),
     foreignKey({ name: "holdings_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "holdings_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "holdings_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
-    uniqueIndex("holdings_depot_key").on(t.householdId, t.asOf, t.isin, t.account).where(sql`${t.account} is not null`),
+    uniqueIndex("holdings_depot_key").on(t.householdId, t.asOf, t.isin, t.account, t.source).where(sql`${t.account} is not null`),
     index("holdings_position").on(t.householdId, t.asOf, t.isin),
   ],
 );

@@ -143,7 +143,7 @@ export async function freshDb(opts: { migrate?: boolean } = {}): Promise<Db> {
 const householdOfFile = async (sql: Sql, fileId: string) => ((await sql`select household_id from files where id = ${fileId}`)[0]?.household_id as string | undefined) ?? crypto.randomUUID();
 
 /** What the worker does with a parse job. */
-export async function parseFile(sql: Sql, fileId: string, ...rest: [extract?: Parameters<typeof parseFileIn>[2], parse?: Parameters<typeof parseFileIn>[3]]) {
+export async function parseFile(sql: Sql, fileId: string, ...rest: [extract?: Parameters<typeof parseFileIn>[2], parse?: Parameters<typeof parseFileIn>[3], opts?: Parameters<typeof parseFileIn>[4]]) {
   return parseFileIn(workerRun(appOf(sql), await householdOfFile(sql, fileId)), fileId, ...rest);
 }
 /** What the worker does with a categorise job. */
@@ -151,7 +151,7 @@ export const categoriseHousehold = (sql: Sql, householdId: string) => categorise
 export const loadMappings = (sql: Sql, householdId: string) => withCtx(appOf(sql), { householdId, worker: true }, (tx) => loadMappingsIn(tx, householdId));
 export const matchOnUpload = (sql: Sql, householdId: string, bytes: Uint8Array) => withCtx(appOf(sql), { householdId, worker: true }, (tx) => matchOnUploadIn(tx, householdId, bytes));
 /** What a request does with an upload, as the member. */
-export const ingest = (sql: Sql, who: Ctx, name: string, bytes: Uint8Array) => withCtx(appOf(sql), who, (tx) => ingestIn(tx as Scoped, who, name, bytes));
+export const ingest = (sql: Sql, who: Ctx, name: string, bytes: Uint8Array, csvMapping?: string) => withCtx(appOf(sql), who, (tx) => ingestIn(tx as Scoped, who, { name, bytes, source: "web", csvMapping }));
 /** Identity resolution and the ingest token lookup run before any context exists, on the app pool. */
 export const resolveIdentity = (sql: Sql, who: Identity, issuer?: string, log?: (m: string) => void) => resolveIdentityIn(appOf(sql), who, issuer, log);
 export const authMiddleware = (sql: Sql, token: string, issuer?: string) => authMiddlewareIn(appOf(sql), token, issuer);

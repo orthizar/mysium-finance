@@ -1,24 +1,40 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { KIND, StatusChip } from "@/components/doc-meta";
-import { backend } from "@/lib/api";
-import { money } from "@/lib/format";
+import { KIND, StatusChip, type FileRow } from "@/components/doc-meta";
+import { backend, backendJson } from "@/lib/api";
+import { day, money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
 import { PrivateBadge } from "@/components/private-badge";
+import { Actions, type DocActions } from "./actions";
+import { DeleteDocument } from "./delete";
 import { Review, type ReviewTxn } from "./review";
+import { Reading, Replace, Scan, type ScanInfo } from "./scan";
 
 interface Detail {
-  file: { id: string; name: string; kind: string; mime: string; private?: boolean };
+  file: { id: string; name: string; kind: string; mime: string; state: string; private?: boolean };
   parse: {
     status: "ok" | "review" | "failed";
     parser_version: string;
     checks: { name: string; expected: number; actual: number; ok: boolean }[];
     pages: { width: number; height: number }[];
-    summary: { opening?: number; closing?: number; count?: number; proof?: boolean };
+    summary: {
+      opening?: number;
+      closing?: number;
+      count?: number;
+      proof?: boolean;
+      account?: string;
+      periodStart?: string;
+      periodEnd?: string;
+      scan?: ScanInfo & { lines: { date: string; amount: number; text: string; details: string[]; boxes: ReviewTxn["boxes"] }[] };
+      replacedBy?: string;
+      replaces?: string[];
+      unmoved?: { date: string; amount: number; text: string; what: string }[];
+    };
     error: string | null;
   } | null;
   transactions: ReviewTxn[];
   parserVersion: string;
+  actions?: DocActions;
 }
 
 export const metadata = { title: "Document" };
@@ -28,30 +44,63 @@ export default async function Document({ params }: { params: Promise<{ id: strin
   if (r.status === 404) notFound();
   const d = (await r.json()) as Detail;
   const p = d.parse;
+  const job = (await backendJson<{ files: FileRow[] }>("/v1/files")).files.find((f) => f.id === d.file.id)?.job ?? null;
+  const reading = job === "queued" || job === "running";
+  const scan = p?.summary.scan;
+  // Until it is booked, the reading itself is what is compared with the image.
+  const lines: ReviewTxn[] =
+    scan && !scan.booked
+      ? scan.lines.map((l, i) => ({ id: `line-${i}`, booking_date: l.date, amount: String(l.amount), text: [l.text, ...l.details].join(" · "), counterparty: null, category_hint: null, boxes: l.boxes }))
+      : d.transactions;
   return (
     <div className="space-y-4">
-      <Link href="/documents" className="text-sm text-brand-ink">← Documents</Link>
+      <Link href="/documents" className="inline-flex min-h-11 items-center text-sm text-brand-ink">← Documents</Link>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">{KIND[d.file.kind] ?? d.file.kind}</h1>
         {isPrivate(d.file) && <PrivateBadge />}
-        {p && <StatusChip f={{ status: p.status, job: null }} />}
+        {(p || d.file.state === "archived") && <StatusChip f={{ status: p?.status ?? null, job, state: d.file.state }} />}
       </div>
       <p className="break-all text-xs text-muted-foreground">
         {d.file.name}
         {p && ` · parser ${p.parser_version}${p.parser_version !== d.parserVersion ? " (outdated)" : ""}`}
       </p>
+      {reading && <Reading />}
       {p?.error && <p className="rounded-lg bg-warning/15 p-3 text-sm">{p.error}</p>}
+      {p?.summary.replacedBy && (
+        <Link href={`/documents/${p.summary.replacedBy}`} className="inline-flex min-h-11 items-center text-sm text-brand-ink underline">
+          Open the original
+        </Link>
+      )}
+      {!!p?.summary.unmoved?.length && (
+        <section className="rounded-lg bg-warning/15 p-3 text-sm">
+          <h2 className="font-medium">Not carried over from the scan</h2>
+          <p>Date and amount did not name one booking. Set these again by hand.</p>
+          <ul className="mt-1 list-disc pl-5">
+            {p.summary.unmoved.map((u, i) => (
+              <li key={i} className="break-words">
+                {u.what}: {day(u.date)} · {money(u.amount)} · {u.text}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {p && p.checks.length > 0 && (
         <ul className="grid gap-1 text-sm">
           {p.checks.map((c, i) => (
-            <li key={`${i}-${c.name}`} className={c.ok ? "text-good" : "text-critical"}>
+            <li key={`${i}-${c.name}`} className={c.ok ? "text-good-ink" : "text-critical-ink"}>
               {c.ok ? "✓" : "✗"} {c.name}
               {!c.ok && ` — expected ${money(c.expected)}, parsed ${money(c.actual)}`}
             </li>
           ))}
         </ul>
       )}
-      <Review fileId={d.file.id} pages={p?.pages ?? []} txns={d.transactions} mime={d.file.mime} />
+      {d.actions && <Actions fileId={d.file.id} actions={d.actions} />}
+      {!!p?.summary.replaces?.length && !reading && <Replace fileId={d.file.id} scans={p.summary.replaces} />}
+      {p && scan && !reading && (
+        <Scan fileId={d.file.id} scan={scan} account={p.summary.account ?? ""} period={[p.summary.periodStart, p.summary.periodEnd]} opening={p.summary.opening ?? 0} closing={p.summary.closing ?? 0} />
+      )}
+      <Review fileId={d.file.id} pages={p?.pages ?? []} txns={lines} mime={d.file.mime} full={!!scan} />
+      <DeleteDocument id={d.file.id} name={d.file.name} />
     </div>
   );
 }

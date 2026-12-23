@@ -1,0 +1,97 @@
+{
+ "synthetic": true,
+ "parser": "ch.ech0196",
+ "name": "steuerauszug.pdf",
+ "pages": [
+  {
+   "width": 595,
+   "height": 842
+  }
+ ],
+ "words": [
+  {
+   "page": 1,
+   "text": "Relevé",
+   "x0": 50,
+   "y0": 80,
+   "x1": 83,
+   "y1": 90
+  },
+  {
+   "page": 1,
+   "text": "fiscal",
+   "x0": 95,
+   "y0": 80,
+   "x1": 128,
+   "y1": 90
+  },
+  {
+   "page": 1,
+   "text": "2025",
+   "x0": 140,
+   "y0": 80,
+   "x1": 162,
+   "y1": 90
+  },
+  {
+   "page": 1,
+   "text": "GE",
+   "x0": 174,
+   "y0": 80,
+   "x1": 185,
+   "y1": 90
+  },
+  {
+   "page": 1,
+   "text": "Valeur",
+   "x0": 50,
+   "y0": 100,
+   "x1": 83,
+   "y1": 110
+  },
+  {
+   "page": 1,
+   "text": "imposable",
+   "x0": 95,
+   "y0": 100,
+   "x1": 144.5,
+   "y1": 110
+  },
+  {
+   "page": 1,
+   "text": "5'000.00",
+   "x0": 156.5,
+   "y0": 100,
+   "x1": 200.5,
+   "y1": 110
+  },
+  {
+   "page": 1,
+   "text": "Revenu",
+   "x0": 50,
+   "y0": 120,
+   "x1": 83,
+   "y1": 130
+  },
+  {
+   "page": 1,
+   "text": "brut",
+   "x0": 95,
+   "y0": 120,
+   "x1": 117,
+   "y1": 130
+  },
+  {
+   "page": 1,
+   "text": "370.00",
+   "x0": 129,
+   "y0": 120,
+   "x1": 162,
+   "y1": 130
+  }
+ ],
+ "ech": {
+  "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<taxStatement xmlns=\"http://www.ech.ch/xmlns/eCH-0196/2\" id=\"CH0000000000000000000000000000001\" creationDate=\"2026-01-15T08:00:00\" taxPeriod=\"2025\" periodFrom=\"2025-01-01\" periodTo=\"2025-12-31\" canton=\"GE\" totalTaxValue=\"5000.00\" totalGrossRevenueA=\"250.00\" totalGrossRevenueB=\"120.00\" totalWithHoldingTaxClaim=\"87.50\" totalGrossRevenueBCanton=\"80.00\" minorVersion=\"22\"><institution name=\"Muster Bank AG\"/><client clientNumber=\"000001\" firstName=\"Anna\" lastName=\"Muster\"/><listOfLiabilities totalTaxValue=\"2000.00\" totalGrossRevenueB=\"30.00\"><liabilityAccount bankAccountName=\"Kredit\" bankAccountCountry=\"CH\" bankAccountCurrency=\"CHF\" totalTaxValue=\"2000.00\" totalGrossRevenueB=\"30.00\"><taxValue referenceDate=\"2025-12-31\" balanceCurrency=\"CHF\" value=\"2000.00\"/><payment paymentDate=\"2025-12-31\" amountCurrency=\"CHF\" grossRevenueB=\"30.00\"/></liabilityAccount></listOfLiabilities><listOfExpenses totalExpenses=\"45.00\"><expense name=\"Depotgebuehr\" amountCurrency=\"CHF\" expenses=\"45.00\" expenseType=\"22\"/></listOfExpenses><listOfSecurities totalTaxValue=\"5000.00\" totalGrossRevenueA=\"0\" totalGrossRevenueB=\"120.00\" totalWithHoldingTaxClaim=\"0\" totalGrossRevenueBCanton=\"80.00\" totalLumpSumTaxCredit=\"0\" totalNonRecoverableTax=\"0\" totalAdditionalWithHoldingTaxUSA=\"0\" totalGrossRevenueIUP=\"0\" totalGrossRevenueConversion=\"0\"><depot depotNumber=\"333.333\"><security positionId=\"1\" isin=\"CH0000000002\" country=\"CH\" currency=\"CHF\" quotationType=\"PIECE\" securityCategory=\"FUND\" securityName=\"Muster Obligation\"><taxValue referenceDate=\"2025-12-31\" quotationType=\"PIECE\" quantity=\"50\" balanceCurrency=\"CHF\" unitPrice=\"100\" value=\"5000.00\"/><payment paymentDate=\"2025-06-30\" quotationType=\"PIECE\" quantity=\"10\" amountCurrency=\"CHF\" grossRevenueB=\"120.00\" grossRevenueBCanton=\"80.00\"/></security></depot></listOfSecurities><listOfBankAccounts totalTaxValue=\"0\" totalGrossRevenueA=\"250.00\" totalGrossRevenueB=\"0\" totalWithHoldingTaxClaim=\"87.50\"><bankAccount bankAccountNumber=\"12-345\" bankAccountName=\"Sparkonto\" bankAccountCountry=\"CH\" bankAccountCurrency=\"CHF\" totalTaxValue=\"0\" totalGrossRevenueA=\"250.00\" totalGrossRevenueB=\"0\" totalWithHoldingTaxClaim=\"87.50\"><payment paymentDate=\"2025-12-31\" amountCurrency=\"CHF\" grossRevenueA=\"250.00\" grossRevenueB=\"0\" withHoldingTaxClaim=\"87.50\"/></bankAccount></listOfBankAccounts></taxStatement>",
+  "from": "attachment"
+ }
+}

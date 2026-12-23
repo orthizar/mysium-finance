@@ -63,6 +63,20 @@ integration("prices", (db) => {
     expect((await call("p-other", "GET", "/prices")).json).toMatchObject({ total: "0", positions: [], coins: [] });
   });
 
+  test("a position that a tax statement states too is valued once, and the bank's returns without it", async () => {
+    await asOwner(db().sql, "p-tax");
+    await holding("p-tax", { isin: A, asOf: "2025-12-31", units: "1", price: "100", value: 10000, account: "111.111" });
+    await holding("p-tax", { isin: A, asOf: "2025-12-31", units: "1", price: "101", value: 10100, account: "111111" });
+    await db().sql`update holdings set source = 'tax' where household_id = ${hid(db().sql, "p-tax")} and value = 10100`;
+    const valued = async () => {
+      const { json } = await call("p-tax", "GET", "/prices");
+      return [json.total, json.positions.map((p: any) => p.value)];
+    };
+    expect(await valued()).toEqual(["10100", ["10100"]]);
+    await db().sql`delete from holdings where household_id = ${hid(db().sql, "p-tax")} and source = 'tax'`;
+    expect(await valued()).toEqual(["10000", ["10000"]]);
+  });
+
   test("bad input stores nothing", async () => {
     for (const body of [{ instrument: A, date: "2025-01-01", price: 1.5 }, { instrument: A, date: "2999-01-01", price: "1" }, { instrument: "x", date: "2025-01-01", price: "1" }])
       expect((await call("p-bad", "POST", "/prices", body)).status).toBe(400);

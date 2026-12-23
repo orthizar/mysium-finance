@@ -1,4 +1,5 @@
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { EchSource } from "./parsers/ch/ech0196/source";
 
 /** A word on a page, in PDF points with the origin at the top left. */
 export interface Word {
@@ -13,6 +14,10 @@ export interface Word {
 export interface PdfText {
   pages: { width: number; height: number }[];
   words: Word[];
+  /** The XML of an e-tax statement (eCH-0196) that the PDF carries, attached or as barcode sheets. */
+  ech?: EchSource;
+  /** Set by extractWords(): the PDF has attached files (their content is read by attachments.ts). */
+  hasAttachments?: boolean;
 }
 
 /**
@@ -38,8 +43,10 @@ export async function extractWords(data: Uint8Array): Promise<PdfText> {
       words.push({ page: n, text: item.str.trim(), x0: e, x1: e + item.width, y0: vp.height - f - h, y1: vp.height - f });
     }
   }
+  // Names only: nothing is decompressed here.
+  const hasAttachments = !!(await doc.getAttachments())?.size;
   await task.destroy();
-  return { pages, words };
+  return { pages, words, ...(hasAttachments && { hasAttachments }) };
 }
 
 /** Group words into visual lines (same page, baselines within `tol`). */

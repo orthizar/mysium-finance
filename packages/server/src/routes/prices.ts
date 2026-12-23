@@ -1,7 +1,9 @@
 import { cryptoSetting, instrumentOf, isStale, orm, parsePriceCsv, priceDate, priceText, schema, zurichDay, type PriceRow } from "@finance/core";
 import { Hono, type Context } from "hono";
 import type { Env } from "../identity";
-import { ctxOf, dbOf, visible, type Ctx } from "../scope";
+import { ctxOf, dbOf, txOf, visible, type Ctx } from "../scope";
+import { depotId } from "../fee-key";
+import { effectiveHoldings } from "../holdings";
 
 const { and, eq, inArray, like, sql: q } = orm;
 const { files, holdings, parses, prices, priceStatus } = schema;
@@ -56,6 +58,8 @@ async function positions(c: Context<Env>, ctx: Ctx) {
     })
     .from(holdings)
     .where(visible(holdings, ctx));
+  // A position stated by both the bank and a tax statement counts once (holdings.ts).
+  const counted = new Set((await effectiveHoldings(txOf(c), ctx)).map((h) => h.id));
   // Only reconciled statements whose parse recorded the depot (or that it has none).
   const statements = await d
     .select({ account: q<string | null>`${parses.summary}->>'account'`, asOf: q<string>`${parses.summary}->>'date'` })
@@ -63,8 +67,9 @@ async function positions(c: Context<Env>, ctx: Ctx) {
     .innerJoin(files, and(eq(files.id, parses.fileId), visible(files, ctx)))
     .where(and(visible(parses, ctx), eq(parses.current, true), eq(parses.status, "ok"), q`${parses.summary}->>'doc' = 'dep_holdings'`, q`jsonb_exists(${parses.summary}, 'account')`));
   const newest = new Map<string, string>(); // depot -> date of its latest statement
-  for (const r of [...rows, ...statements]) if (r.asOf && r.asOf > (newest.get(r.account ?? "") ?? "")) newest.set(r.account ?? "", r.asOf);
-  const current = rows.filter((r) => r.asOf === newest.get(r.account ?? ""));
+  const depot = (account: string | null) => depotId(account ?? "");
+  for (const r of [...rows.filter((r) => counted.has(r.id)), ...statements]) if (r.asOf && r.asOf > (newest.get(depot(r.account)) ?? "")) newest.set(depot(r.account), r.asOf);
+  const current = rows.filter((r) => counted.has(r.id) && r.asOf === newest.get(depot(r.account)));
   const unnumbered = newest.get("") ?? "";
   const depots = [...newest].filter(([depot]) => depot !== "");
   return current

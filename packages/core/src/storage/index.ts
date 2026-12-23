@@ -17,7 +17,7 @@ type Env = Record<string, string | undefined>;
  */
 export function storeFromEnv(env: Env = process.env): BlobStore {
   const driver = env.FINANCE_STORAGE || "local";
-  if (driver === "local") return new LocalStore(env.FINANCE_FILES_DIR || "/data/files");
+  if (driver === "local") return new LocalStore(env.FINANCE_FILES_DIR || "/data/files", { volumeDir: env.FINANCE_VOLUME_DIR });
   if (driver !== "s3") throw new Error(`FINANCE_STORAGE must be "local" or "s3", not "${driver}"`);
   const need = (name: string) => {
     const value = env[name];
@@ -46,7 +46,8 @@ function secret(env: Env, name: string): string {
   try {
     read = readFileSync(file, "utf8").trim();
   } catch (e) {
-    throw new Error(`cannot read ${name}_FILE: ${(e as Error).message}`);
+    // The code only: the message quotes the path, and a key pasted into the wrong variable is one.
+    throw new Error(`cannot read ${name}_FILE: ${(e as NodeJS.ErrnoException).code ?? "unknown error"}`);
   }
   if (!read) throw new Error(`${name}_FILE names an empty file`);
   return read;

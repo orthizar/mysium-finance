@@ -1,32 +1,78 @@
-import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, versionOf } from "@finance/core";
-import { Hono } from "hono";
+import { BlobNotFoundError, bigintsToStrings, jobs, orm, registry, schema, UNCATEGORISED, versionOf } from "@finance/core";
+import { Hono, type Context } from "hono";
+import { chosen } from "../choice";
 import { ingest } from "../ingest";
+import { lockReparse } from "../keep-user-data";
+import { storageReport } from "../scrub";
+import { confirmation, type ScanSummary } from "../scan";
 import { rawHeaders } from "../raw";
-import { categoriesOf, ctxOf, dbOf, txOf, visible, visibleIncomeIds } from "../scope";
-import { MAX_UPLOAD } from "../request";
+import { asHint } from "../route";
+import { categoriesOf, ctxOf, dbOf, lockPrivacy, netsSpending, txOf, visible, visibleIncomeIds } from "../scope";
+import { MAX_UPLOAD, uploadsOf } from "../request";
+import { fail } from "./errors";
 import { blobs } from "../store";
 
 export { MAX_UPLOAD };
 
 import type { Env } from "../identity";
-const { and, asc, desc, eq, ilike, notInArray, or, sql: q } = orm;
-const { accounts, categories, files, jobs: jobsTable, parses, reimbursements, transactions } = schema;
+const { and, asc, desc, eq, ilike, inArray, isNull, notInArray, or, sql: q } = orm;
+const { accounts, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, transactions } = schema;
+
+/** The state of a file's latest parse job. */
+const latestJob = q<string | null>`(select ${jobsTable.status} from ${jobsTable} where ${jobsTable.kind} = 'parse' and ${jobsTable.payload}->>'fileId' = ${files.id}::text order by ${jobsTable.id} desc limit 1)`;
 
 /** Postgres `date` columns are read as strings; the API has always sent them as ISO timestamps (midnight UTC). */
 const asDate = (d: string | null) => (d === null ? null : new Date(d));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const month = (col: typeof transactions.bookingDate) => q<string>`to_char(date_trunc('month', ${col}), 'YYYY-MM')`;
 
-/** Files (upload, list, detail, raw, reparse), the transaction list and the monthly summary. Mounted under /v1, household and user already set. */
+/** Parsers read PDFs, and photos through OCR; XML and CSV have routes of their own. */
+const readable = (mime: string) => mime === "application/pdf" || mime.startsWith("image/");
+
+/**
+ * Whether anything that counts was stored from the file; the review inbox actions never touch such a
+ * file. Trades and holdings count only once a parse of it has reconciled: older versions also stored
+ * them from parses that did not.
+ */
+async function hasRecords(c: Context<Env>, fileId: string) {
+  const [ok] = await dbOf(c).select({ id: parses.id }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.status, "ok"), visible(parses, ctxOf(c)))).limit(1);
+  for (const t of ok ? [statements, transactions, fees, trades, holdings] : [statements, transactions, fees]) {
+    const [row] = await dbOf(c).select({ id: t.id }).from(t).where(and(eq(t.fileId, fileId), visible(t, ctxOf(c)))).limit(1);
+    if (row) return true;
+  }
+  return false;
+}
+
+/** Remove the trades and holdings that never reconciled, once the user decides what the document is. */
+async function dropUnreconciled(c: Context<Env>, fileId: string) {
+  for (const t of [trades, holdings]) await dbOf(c).delete(t).where(and(eq(t.fileId, fileId), visible(t, ctxOf(c))));
+}
+
+/** The file of a review inbox action, its row locked against a parse job writing at the same time; or the refusal. */
+async function actionable(c: Context<Env>) {
+  const [file] = await dbOf(c)
+    .select({ id: files.id, mime: files.mime, state: files.state })
+    .from(files)
+    .where(and(eq(files.id, c.req.param("id")!), visible(files, ctxOf(c))))
+    .for("update");
+  if (!file) return { refused: c.json({ error: "not found" }, 404) };
+  if (file.state === "parsed" || (await hasRecords(c, file.id))) return { refused: c.json({ error: "the document is already booked", code: "already_parsed" }, 409) };
+  return { file };
+}
+
+/** Files (upload, list, detail, raw, reparse, review actions, delete), the transaction list and the monthly summary. Mounted under /v1, household and user already set. */
 export function fileRoutes() {
   const app = new Hono<Env>();
 
   app.post("/files", async (c) => {
-    const body = await c.req.parseBody({ all: true });
-    const uploads = ([] as unknown[]).concat(body.file ?? []).filter((f): f is File => f instanceof File);
+    const uploads = await uploadsOf(c);
     if (!uploads.length) return c.json({ error: "no file" }, 400);
     if (uploads.reduce((a, f) => a + f.size, 0) > MAX_UPLOAD) return c.json({ error: "too large" }, 413);
+    const body = await c.req.parseBody({ all: true });
+    const hint = asHint(body.hint);
+    const picked = typeof body.mapping === "string" && body.mapping ? body.mapping : undefined;
     const results = [];
-    for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), f.name, new Uint8Array(await f.arrayBuffer()))));
+    for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), source: "web", hint, csvMapping: picked })));
     return c.json({ results });
   });
 
@@ -36,6 +82,7 @@ export function fileRoutes() {
         id: files.id,
         name: files.name,
         kind: files.kind,
+        state: files.state,
         size: files.size,
         uploaded_at: files.uploadedAt,
         private: q<boolean>`${files.privateTo} is not null`,
@@ -43,7 +90,7 @@ export function fileRoutes() {
         summary: parses.summary,
         checks: parses.checks,
         error: parses.error,
-        job: q<string | null>`(select ${jobsTable.status} from ${jobsTable} where ${jobsTable.kind} = 'parse' and ${jobsTable.payload}->>'fileId' = ${files.id}::text order by ${jobsTable.id} desc limit 1)`,
+        job: latestJob,
       })
       .from(files)
       .leftJoin(parses, and(eq(parses.fileId, files.id), eq(parses.current, true)))
@@ -56,7 +103,7 @@ export function fileRoutes() {
     const d = dbOf(c);
     const ctx = ctxOf(c);
     const [file] = await d
-      .select({ id: files.id, name: files.name, kind: files.kind, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt, private: q<boolean>`${files.privateTo} is not null` })
+      .select({ id: files.id, name: files.name, kind: files.kind, state: files.state, doc_type: files.docType, detection: files.detection, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt, private: q<boolean>`${files.privateTo} is not null` })
       .from(files)
       .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)));
     if (!file) return c.json({ error: "not found" }, 404);
@@ -82,7 +129,13 @@ export function fileRoutes() {
       .where(and(eq(transactions.fileId, file.id), visible(transactions, ctx)))
       .orderBy(asc(transactions.bookingDate), asc(transactions.id));
     const transactionsOut = txns.map((t) => ({ ...t, booking_date: asDate(t.booking_date), value_date: asDate(t.value_date) }));
-    return c.json({ file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), parserVersion: versionOf(p?.parser) });
+    const open = file.state !== "parsed" && !(await hasRecords(c, file.id));
+    const actions = {
+      classify: open && readable(file.mime) ? registry.map((r) => ({ id: r.id, kind: r.kind })) : [],
+      archive: open && file.state !== "archived",
+      unarchive: file.state === "archived",
+    };
+    return c.json({ file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), parserVersion: versionOf(p?.parser), actions });
   });
 
   app.get("/files/:id/raw", async (c) => {
@@ -111,6 +164,140 @@ export function fileRoutes() {
     if (!file) return c.json({ error: "not found" }, 404);
     await jobs.enqueue(txOf(c), "parse", { fileId: file.id }, "cpu", c.get("householdId"));
     return c.json({ queued: true });
+  });
+
+  /**
+   * Delete a file: its row and, by cascade, its parses, statements, bookings, trades, holdings and fees.
+   * The worker removes the original after this commits, if no household has a file with the same bytes.
+   */
+  app.delete("/files/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!UUID.test(id)) return fail(c, "not_found");
+    const ctx = ctxOf(c);
+    const sql = txOf(c);
+    await lockReparse(dbOf(c), ctx.householdId); // no parse is moving what a person entered; taken before any row lock, as a parse does
+    await lockPrivacy(sql, ctx.householdId); // no account turns private between the check and the delete
+    // The row lock holds off a parse that is writing this file's bookings.
+    const [file] = await dbOf(c).select({ sha256: files.sha256 }).from(files).where(and(eq(files.id, id), visible(files, ctx))).for("update");
+    if (!file) return fail(c, "not_found");
+    // Nobody links a payback to these bookings between the check and the delete.
+    await dbOf(c).select({ id: transactions.id }).from(transactions).where(and(eq(transactions.fileId, id), visible(transactions, ctx))).for("update");
+    const [others] = await sql`select file_has_foreign_private_rows(${id}) as found`;
+    if (others?.found !== false) return fail(c, "others_private");
+    // What another document also shows was stored once: read those again when this one is gone.
+    for (const f of await sql`select files_supporting(${id}) as id`) await jobs.enqueue(sql, "parse", { fileId: f.id }, "cpu", ctx.householdId);
+    await dbOf(c).delete(files).where(and(eq(files.id, id), visible(files, ctx)));
+    await jobs.enqueue(sql, "blob-delete", { sha256: file.sha256 }, "cpu", ctx.householdId);
+    return c.json({ deleted: true });
+  });
+
+  /** "This is a …": parse again with this parser. The choice is kept, so a later reparse uses it too. */
+  app.post("/files/:id/classify", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { parser?: unknown } | null;
+    const parser = registry.find((r) => r.id === body?.parser);
+    if (!parser) return c.json({ error: "unknown parser", code: "unknown_parser" }, 400);
+    const { file, refused } = await actionable(c);
+    if (refused) return refused;
+    if (!readable(file.mime)) return c.json({ error: "no parser reads this file type", code: "unsupported_type" }, 400);
+    await dropUnreconciled(c, file.id);
+    await dbOf(c)
+      .update(files)
+      .set({ detection: [chosen(parser.id)], state: "queued" })
+      .where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
+    await jobs.enqueue(txOf(c), "parse", { fileId: file.id }, "cpu", c.get("householdId"));
+    return c.json({ queued: true });
+  });
+
+  /** "Keep as document": no bookings, out of the review inbox, and no parse job touches it again. */
+  app.post("/files/:id/archive", async (c) => {
+    const { file, refused } = await actionable(c);
+    if (refused) return refused;
+    await dropUnreconciled(c, file.id);
+    await dbOf(c).update(files).set({ state: "archived" }).where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
+    return c.json({ state: "archived" });
+  });
+
+  /** Undo "keep as document": the parse job decides again where the file stands. */
+  app.post("/files/:id/unarchive", async (c) => {
+    const { file, refused } = await actionable(c);
+    if (refused) return refused;
+    if (file.state !== "archived") return c.json({ error: "the document is not archived", code: "not_archived" }, 409);
+    await dbOf(c).update(files).set({ state: "queued" }).where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
+    await jobs.enqueue(txOf(c), "parse", { fileId: file.id }, "cpu", c.get("householdId"));
+    return c.json({ queued: true });
+  });
+
+  /**
+   * "Book from scan" (RFC 0009): the person confirms the reading they were shown, named by its hash.
+   * The worker reads the file again and books only if it reads the same and the gate still holds.
+   */
+  app.post("/files/:id/confirm-scan", async (c) => {
+    const ctx = ctxOf(c);
+    const d = dbOf(c);
+    const body = await c.req.json<{ hash?: unknown; newAccount?: unknown }>().catch(() => ({}) as { hash?: unknown; newAccount?: unknown });
+    const [row] = await d
+      .select({ id: files.id, state: files.state, summary: parses.summary })
+      .from(files)
+      .innerJoin(parses, and(eq(parses.fileId, files.id), eq(parses.current, true), visible(parses, ctx)))
+      .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)));
+    if (!row) return c.json({ error: "not found" }, 404);
+    const scan = (row.summary as { scan?: ScanSummary }).scan;
+    // Kept as a document: no parse job would act on the confirmation, and it must not wait for one.
+    if (row.state === "archived" || !scan || !scan.bookable || scan.booked) return c.json({ error: "this document cannot be booked from the scan", code: "not_bookable" }, 409);
+    if (body.hash !== scan.hash) return c.json({ error: "the reading has changed", code: "changed" }, 409);
+    if (scan.newAccount && body.newAccount !== true) return c.json({ error: "confirm the new account number", code: "new_account" }, 400);
+    await d.update(files).set({ ocrConfirmed: confirmation(scan.hash, ctx.userId, scan.newAccount) }).where(and(eq(files.id, row.id), visible(files, ctx)));
+    await jobs.enqueue(txOf(c), "parse", { fileId: row.id }, "cpu", ctx.householdId);
+    return c.json({ queued: true });
+  });
+
+  /** A text PDF held back because it would take a scan's place: the person has seen which and confirms. */
+  app.post("/files/:id/replace-scans", async (c) => {
+    const ctx = ctxOf(c);
+    const d = dbOf(c);
+    const body = await c.req.json<{ scans?: unknown }>().catch(() => ({}) as { scans?: unknown });
+    const [row] = await d
+      .select({ id: files.id, state: files.state, summary: parses.summary })
+      .from(files)
+      .innerJoin(parses, and(eq(parses.fileId, files.id), eq(parses.current, true), visible(parses, ctx)))
+      .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)));
+    if (!row) return c.json({ error: "not found" }, 404);
+    const held = row.state === "archived" ? [] : ((row.summary as { replaces?: string[] }).replaces ?? []);
+    const shown = Array.isArray(body.scans) ? body.scans : [];
+    // The caller must see the bookings that go: the same visibility as their account.
+    const seen = held.length ? await d.select({ file: statements.fileId }).from(statements).where(and(inArray(statements.fileId, held), eq(statements.viaOcr, true), visible(statements, ctx))) : [];
+    if (!held.length || shown.length !== held.length || !held.every((h) => shown.includes(h) && seen.some((s) => s.file === h))) return c.json({ error: "what would be replaced has changed", code: "changed" }, 409);
+    await jobs.enqueue(txOf(c), "parse", { fileId: row.id, replace: { scans: held, userId: ctx.userId } }, "cpu", ctx.householdId);
+    return c.json({ queued: true });
+  });
+
+  /** Take back a scan's bookings: the confirmation is dropped and the file read again. Originals it held back are queued by the database (022). */
+  app.post("/files/:id/unbook-scan", async (c) => {
+    const ctx = ctxOf(c);
+    const d = dbOf(c);
+    const [row] = await d
+      .select({ id: files.id })
+      .from(files)
+      .innerJoin(statements, and(eq(statements.fileId, files.id), eq(statements.viaOcr, true), visible(statements, ctx)))
+      .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)))
+      .limit(1);
+    if (!row) return c.json({ error: "not found" }, 404);
+    await d.update(files).set({ ocrConfirmed: null }).where(and(eq(files.id, row.id), visible(files, ctx)));
+    await jobs.enqueue(txOf(c), "parse", { fileId: row.id }, "cpu", ctx.householdId);
+    return c.json({ queued: true });
+  });
+
+  /** "Read scans again" (RFC 0009): documents stored before OCR, or waiting in review. Books nothing by itself. */
+  app.post("/files/read-scans", async (c) => {
+    const ctx = ctxOf(c);
+    const rows = await dbOf(c)
+      .select({ id: files.id, job: latestJob })
+      .from(files)
+      .innerJoin(parses, and(eq(parses.fileId, files.id), eq(parses.current, true), visible(parses, ctx)))
+      .where(and(visible(files, ctx), eq(parses.status, "review"), notInArray(files.state, ["archived"]), isNull(files.ocrConfirmed), notInArray(files.kind, ["camt053", "csv"]), inArray(files.mime, ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"])));
+    const due = rows.filter((r) => r.job !== "queued" && r.job !== "running");
+    for (const r of due) await jobs.enqueue(txOf(c), "parse", { fileId: r.id, scansOnly: true }, "cpu", ctx.householdId);
+    return c.json({ queued: due.length });
   });
 
   app.get("/transactions", async (c) => {
@@ -150,7 +337,8 @@ export function fileRoutes() {
 
   /**
    * Monthly in/out by category kind: transfers between own accounts and saving/investing are
-   * neither income nor spending, and a linked payback nets its expense instead of being income.
+   * neither income nor spending, and a linked payback nets its expense instead of being income. Unlinked
+   * money in under an expense category is a refund there; uncategorised money in counts as neither.
    */
   app.get("/summary/monthly", async (c) => {
     const ctx = ctxOf(c);
@@ -161,7 +349,7 @@ export function fileRoutes() {
       .select({
         month: monthOf,
         income: q<string | null>`sum(${amount}) filter (where ${amount} > 0 and ${categories.kind} = 'income')`,
-        spending: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'expense')`,
+        spending: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'expense' and ${netsSpending(transactions)})`,
         saved: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'savings')`,
       })
       .from(transactions)
@@ -177,6 +365,8 @@ export function fileRoutes() {
       .from(reimbursements)
       .innerJoin(e, eq(e.id, reimbursements.expenseId))
       .innerJoin(i, eq(i.id, reimbursements.incomeId))
+      // Only what is spending can be netted: a payback of a transfer or a saving lowers neither.
+      .innerJoin(categories, and(eq(categories.id, q`coalesce(${e.categoryId}, ${UNCATEGORISED})`), categoriesOf(ctx.householdId), eq(categories.kind, "expense")))
       .where(and(visible(reimbursements, ctx), visible(e, ctx), visible(i, ctx)))
       .groupBy(q`1`);
     const m = new Map(back.map((b) => [b.month, Number(b.amount)]));
@@ -190,7 +380,7 @@ export function fileRoutes() {
       .from(jobsTable)
       .where(visible(jobsTable, ctxOf(c)))
       .groupBy(jobsTable.requires, jobsTable.status);
-    return c.json({ jobs: counts });
+    return c.json({ jobs: counts, storage: await storageReport(txOf(c), dbOf(c), ctxOf(c)) });
   });
 
   return app;

@@ -45,4 +45,7 @@ Files in this directory, in numeric order. Numbers are never reused.
 | 0003 | [Storage interface for original documents](0003-storage-interface.md) | Accepted (2026-12-17) | 0.3 Foundations |
 | 0004 | [One ingest path for every document](0004-generic-document-ingest.md) | Accepted (2026-12-17) | 0.3 Foundations |
 | 0005 | [Parser plug-in contract and synthetic documents](0005-parser-contract-and-synthetic-documents.md) | Accepted (2026-12-17) | 0.3 Foundations |
+| 0006 | [Inference provider adapters](0006-inference-provider-adapters.md) | Accepted | 0.7 Inference, any provider |
 | 0007 | [Price source for funds and crypto](0007-price-source-funds-crypto.md) | Accepted (2026-12-22) | 0.5 Investments |
+| 0008 | [eCH-0196 e-tax statement](0008-ech-0196-tax-statement.md) | Accepted | 0.6 Swiss documents |
+| 0009 | [Safe de-duplication so OCR-read documents can book](0009-ocr-safe-deduplication.md) | Accepted | 0.7 Inference, any provider |
