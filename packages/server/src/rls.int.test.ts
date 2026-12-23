@@ -494,12 +494,12 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     const fns = await db().sql`
       select p.proname, pg_get_userbyid(p.proowner) owner, p.proconfig, has_function_privilege('public', p.oid, 'execute') public_exec, has_function_privilege('finance_app', p.oid, 'execute') app_exec
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prosecdef order by 1`;
-    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "blob_hashes", "blob_referenced", "file_has_foreign_private_rows", "files_private_to_only", "files_supporting", "find_ingest_token", "forget_held", "list_household_members", "remove_household_member", "resolve_identity", "set_household_member_role"]);
+    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "blob_hashes", "blob_referenced", "file_has_foreign_private_rows", "files_private_to_only", "files_supporting", "find_ingest_token", "forget_held", "list_household_members", "remove_household_member", "requeue_held", "resolve_identity", "set_household_member_role"]);
     for (const f of fns) {
       expect(f.owner).toBe("finance_owner");
       expect(f.proconfig).toEqual(["search_path=pg_catalog, public, pg_temp"]);
       expect(f.public_exec).toBe(false);
-      expect(f.app_exec).toBe(true);
+      expect(f.app_exec).toBe(f.proname !== "requeue_held"); // a trigger function: nobody calls it
     }
     // The helpers they call are not callable by the app, and there are no views that could read past a policy.
     expect((await db().sql`select count(*)::int n from pg_views where schemaname = 'public'`)[0]!.n).toBe(0);

@@ -6,7 +6,7 @@ export interface FileRow {
   job: string | null;
   /** files.state; "archived" means kept as a document without bookings. */
   state?: string;
-  summary: { periodStart?: string; periodEnd?: string; count?: number; proof?: boolean } | null;
+  summary: { periodStart?: string; periodEnd?: string; count?: number; proof?: boolean; ocr?: boolean } | null;
   error: string | null;
   /** Additive: only its owner can see it. Missing means shared. */
   private?: boolean;

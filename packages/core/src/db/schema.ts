@@ -1,4 +1,4 @@
-// The database schema as Drizzle declares it. Migrations 001-018 (db/migrations/*.sql) are the
+// The database schema as Drizzle declares it. Migrations 001-022 (db/migrations/*.sql) are the
 // applied history and stay the source of truth for what runs; this file mirrors their result
 // exactly, and `bun run db:generate <name>` turns a change here into the next migration.
 // Constraint names below are the ones Postgres gave the hand-written SQL, so a generated
@@ -101,6 +101,8 @@ export const files = pgTable(
     csvMapping: text("csv_mapping"), // the mapping the uploader picked for a CSV; null means automatic
     // 015: depots a member assigned to this file's fees, {fee dedupe_key: depot number}.
     feeDepots: jsonb("fee_depots").notNull().default(sql`'{}'`),
+    // 022_scan_confirm (RFC 0009)
+    ocrConfirmed: text("ocr_confirmed"),
   },
   (t) => [
     foreignKey({ name: "files_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
@@ -166,6 +168,7 @@ export const statements = pgTable(
     opening: rappen("opening").notNull(),
     closing: rappen("closing").notNull(),
     reconciled: boolean().notNull(),
+    viaOcr: boolean("via_ocr").notNull().default(false), // 022_scan_confirm
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
   },

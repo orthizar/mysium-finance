@@ -143,7 +143,7 @@ export async function freshDb(opts: { migrate?: boolean } = {}): Promise<Db> {
 const householdOfFile = async (sql: Sql, fileId: string) => ((await sql`select household_id from files where id = ${fileId}`)[0]?.household_id as string | undefined) ?? crypto.randomUUID();
 
 /** What the worker does with a parse job. */
-export async function parseFile(sql: Sql, fileId: string, ...rest: [extract?: Parameters<typeof parseFileIn>[2], parse?: Parameters<typeof parseFileIn>[3]]) {
+export async function parseFile(sql: Sql, fileId: string, ...rest: [extract?: Parameters<typeof parseFileIn>[2], parse?: Parameters<typeof parseFileIn>[3], opts?: Parameters<typeof parseFileIn>[4]]) {
   return parseFileIn(workerRun(appOf(sql), await householdOfFile(sql, fileId)), fileId, ...rest);
 }
 /** What the worker does with a categorise job. */

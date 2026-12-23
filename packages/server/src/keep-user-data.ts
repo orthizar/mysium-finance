@@ -158,28 +158,79 @@ async function current(tx: Tx, householdId: string, m: Mark): Promise<Row | unde
   return hit && (m.privateTo === null || hit.privateTo === null || hit.privateTo === m.privateTo) ? hit : undefined;
 }
 
+/** Apply one set-aside entry where `resolve` names its bookings for certain; false leaves it set aside. */
+async function apply(tx: Tx, householdId: string, c: Carried, resolve: (m: Mark) => Promise<Row | undefined>): Promise<boolean> {
+  if ("category" in c) {
+    const t = await resolve(c.booking);
+    const [known] = t ? await tx.select({ id: categories.id }).from(categories).where(and(eq(categories.id, c.category), or(isNull(categories.householdId), eq(categories.householdId, householdId)))) : [];
+    if (!t || !known) return false;
+    await tx
+      .update(transactions)
+      .set({ categoryId: c.category, categorySource: "user", categoryConfidence: 1 })
+      .where(and(eq(transactions.id, t.id), eq(transactions.householdId, householdId), sql`${transactions.categorySource} is distinct from 'user'`));
+    return true;
+  }
+  if (!("expense" in c)) return false;
+  const expense = await resolve(c.expense);
+  const income = await resolve(c.income);
+  if (!expense || !income) return false;
+  // An income pays back one expense only: a link made since then stays.
+  await tx.insert(reimbursements).values({ householdId, expenseId: expense.id, incomeId: income.id }).onConflictDoNothing({ target: reimbursements.incomeId });
+  return true;
+}
+
+const forget = (tx: Tx, householdId: string, id: string) => tx.delete(reparseCarry).where(and(eq(reparseCarry.id, id), eq(reparseCarry.householdId, householdId)));
+
 /** Put back whatever can now be placed with certainty; newest first, and newer input wins. */
 async function putBack(tx: Tx, householdId: string) {
   const entries = await tx.select({ id: reparseCarry.id, data: reparseCarry.data }).from(reparseCarry).where(eq(reparseCarry.householdId, householdId)).orderBy(desc(reparseCarry.createdAt));
   for (const e of entries) {
-    const c = e.data as Carried;
-    if ("category" in c) {
-      const t = await current(tx, householdId, c.booking);
-      const [known] = t ? await tx.select({ id: categories.id }).from(categories).where(and(eq(categories.id, c.category), or(isNull(categories.householdId), eq(categories.householdId, householdId)))) : [];
-      if (!t || !known) continue;
-      await tx
-        .update(transactions)
-        .set({ categoryId: c.category, categorySource: "user", categoryConfidence: 1 })
-        .where(and(eq(transactions.id, t.id), eq(transactions.householdId, householdId), sql`${transactions.categorySource} is distinct from 'user'`));
-    } else if ("expense" in c) {
-      const expense = await current(tx, householdId, c.expense);
-      const income = await current(tx, householdId, c.income);
-      if (!expense || !income) continue;
-      // An income pays back one expense only: a link made since then stays.
-      await tx.insert(reimbursements).values({ householdId, expenseId: expense.id, incomeId: income.id }).onConflictDoNothing({ target: reimbursements.incomeId });
-    } else continue;
-    await tx.delete(reparseCarry).where(and(eq(reparseCarry.id, e.id), eq(reparseCarry.householdId, householdId)));
+    if (await apply(tx, householdId, e.data as Carried, (m) => current(tx, householdId, m))) await forget(tx, householdId, e.id);
   }
+}
+
+/** Something a person had entered on a scan's booking that no single booking of the original takes over. */
+export interface Unmoved {
+  date: string;
+  amount: number;
+  text: string;
+  what: "category" | "payback link";
+}
+
+/**
+ * A text original replaces the bookings of scans (RFC 0009). `replace` deletes theirs and stores the
+ * original's. A hand-set category or payback link moves when date and amount name exactly one
+ * booking on both sides; the rest stays set aside and is returned, to be listed for the user. The
+ * caller holds the re-parse lock of the household (`keepingUserData`).
+ */
+export async function movingUserData(tx: Tx, householdId: string, scanFiles: string[], originalFile: string, replace: () => Promise<void>): Promise<Unmoved[]> {
+  for (const scan of scanFiles) await setAside(tx, householdId, scan);
+  await replace();
+  const entries = await tx
+    .select({ id: reparseCarry.id, data: reparseCarry.data })
+    .from(reparseCarry)
+    .where(and(eq(reparseCarry.householdId, householdId), or(inArray(reparseCarry.fileId, scanFiles), inArray(reparseCarry.otherFileId, scanFiles))))
+    .orderBy(desc(reparseCarry.createdAt));
+  const resolve = async (m: Mark): Promise<Row | undefined> => {
+    if (!scanFiles.includes(m.file)) return current(tx, householdId, m);
+    const hits = await bookings(tx).where(
+      and(eq(transactions.householdId, householdId), eq(transactions.fileId, originalFile), eq(transactions.bookingDate, m.date), sql`${transactions.amount} = ${m.amount}::bigint`, eq(accounts.number, m.account)),
+    );
+    const hit = m.peers === 1 && hits.length === 1 ? hits[0] : undefined;
+    return hit && (m.privateTo === null || hit.privateTo === null || hit.privateTo === m.privateTo) ? hit : undefined;
+  };
+  const unmoved = new Map<string, Unmoved>();
+  for (const e of entries) {
+    const c = e.data as Carried;
+    if (await apply(tx, householdId, c, resolve)) await forget(tx, householdId, e.id);
+    else {
+      // Only the scan's side is named: the other booking of a link may be private to somebody else.
+      const m = "category" in c ? c.booking : scanFiles.includes(c.expense.file) ? c.expense : c.income;
+      const u: Unmoved = { date: m.date, amount: Number(m.amount), text: m.text, what: "category" in c ? "category" : "payback link" };
+      unmoved.set(JSON.stringify([u, m.key]), u);
+    }
+  }
+  return [...unmoved.values()];
 }
 
 /**

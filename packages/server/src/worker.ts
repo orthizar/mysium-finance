@@ -17,7 +17,7 @@ const sql = await openDatabase();
  */
 const handlers: Record<string, (run: Run, job: jobs.Job<any>) => Promise<void>> = {
   parse: async (run, job) => {
-    await parseFile(run, job.payload.fileId);
+    await parseFile(run, job.payload.fileId, undefined, undefined, { scansOnly: !!job.payload.scansOnly, replace: job.payload.replace });
     // One pending categorise per household is enough: it covers every file parsed before it runs.
     await run(async (tx) => {
       const [f] = await tx`select household_id from files where id = ${job.payload.fileId}`;

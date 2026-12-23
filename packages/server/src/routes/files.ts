@@ -4,6 +4,7 @@ import { chosen } from "../choice";
 import { ingest } from "../ingest";
 import { lockReparse } from "../keep-user-data";
 import { storageReport } from "../scrub";
+import { confirmation, type ScanSummary } from "../scan";
 import { rawHeaders } from "../raw";
 import { asHint } from "../route";
 import { categoriesOf, ctxOf, dbOf, lockPrivacy, netsSpending, txOf, visible, visibleIncomeIds } from "../scope";
@@ -14,8 +15,11 @@ import { blobs } from "../store";
 export { MAX_UPLOAD };
 
 import type { Env } from "../identity";
-const { and, asc, desc, eq, ilike, notInArray, or, sql: q } = orm;
+const { and, asc, desc, eq, ilike, inArray, isNull, notInArray, or, sql: q } = orm;
 const { accounts, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, transactions } = schema;
+
+/** The state of a file's latest parse job. */
+const latestJob = q<string | null>`(select ${jobsTable.status} from ${jobsTable} where ${jobsTable.kind} = 'parse' and ${jobsTable.payload}->>'fileId' = ${files.id}::text order by ${jobsTable.id} desc limit 1)`;
 
 /** Postgres `date` columns are read as strings; the API has always sent them as ISO timestamps (midnight UTC). */
 const asDate = (d: string | null) => (d === null ? null : new Date(d));
@@ -86,7 +90,7 @@ export function fileRoutes() {
         summary: parses.summary,
         checks: parses.checks,
         error: parses.error,
-        job: q<string | null>`(select ${jobsTable.status} from ${jobsTable} where ${jobsTable.kind} = 'parse' and ${jobsTable.payload}->>'fileId' = ${files.id}::text order by ${jobsTable.id} desc limit 1)`,
+        job: latestJob,
       })
       .from(files)
       .leftJoin(parses, and(eq(parses.fileId, files.id), eq(parses.current, true)))
@@ -221,6 +225,79 @@ export function fileRoutes() {
     await dbOf(c).update(files).set({ state: "queued" }).where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
     await jobs.enqueue(txOf(c), "parse", { fileId: file.id }, "cpu", c.get("householdId"));
     return c.json({ queued: true });
+  });
+
+  /**
+   * "Book from scan" (RFC 0009): the person confirms the reading they were shown, named by its hash.
+   * The worker reads the file again and books only if it reads the same and the gate still holds.
+   */
+  app.post("/files/:id/confirm-scan", async (c) => {
+    const ctx = ctxOf(c);
+    const d = dbOf(c);
+    const body = await c.req.json<{ hash?: unknown; newAccount?: unknown }>().catch(() => ({}) as { hash?: unknown; newAccount?: unknown });
+    const [row] = await d
+      .select({ id: files.id, state: files.state, summary: parses.summary })
+      .from(files)
+      .innerJoin(parses, and(eq(parses.fileId, files.id), eq(parses.current, true), visible(parses, ctx)))
+      .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)));
+    if (!row) return c.json({ error: "not found" }, 404);
+    const scan = (row.summary as { scan?: ScanSummary }).scan;
+    // Kept as a document: no parse job would act on the confirmation, and it must not wait for one.
+    if (row.state === "archived" || !scan || !scan.bookable || scan.booked) return c.json({ error: "this document cannot be booked from the scan", code: "not_bookable" }, 409);
+    if (body.hash !== scan.hash) return c.json({ error: "the reading has changed", code: "changed" }, 409);
+    if (scan.newAccount && body.newAccount !== true) return c.json({ error: "confirm the new account number", code: "new_account" }, 400);
+    await d.update(files).set({ ocrConfirmed: confirmation(scan.hash, ctx.userId, scan.newAccount) }).where(and(eq(files.id, row.id), visible(files, ctx)));
+    await jobs.enqueue(txOf(c), "parse", { fileId: row.id }, "cpu", ctx.householdId);
+    return c.json({ queued: true });
+  });
+
+  /** A text PDF held back because it would take a scan's place: the person has seen which and confirms. */
+  app.post("/files/:id/replace-scans", async (c) => {
+    const ctx = ctxOf(c);
+    const d = dbOf(c);
+    const body = await c.req.json<{ scans?: unknown }>().catch(() => ({}) as { scans?: unknown });
+    const [row] = await d
+      .select({ id: files.id, state: files.state, summary: parses.summary })
+      .from(files)
+      .innerJoin(parses, and(eq(parses.fileId, files.id), eq(parses.current, true), visible(parses, ctx)))
+      .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)));
+    if (!row) return c.json({ error: "not found" }, 404);
+    const held = row.state === "archived" ? [] : ((row.summary as { replaces?: string[] }).replaces ?? []);
+    const shown = Array.isArray(body.scans) ? body.scans : [];
+    // The caller must see the bookings that go: the same visibility as their account.
+    const seen = held.length ? await d.select({ file: statements.fileId }).from(statements).where(and(inArray(statements.fileId, held), eq(statements.viaOcr, true), visible(statements, ctx))) : [];
+    if (!held.length || shown.length !== held.length || !held.every((h) => shown.includes(h) && seen.some((s) => s.file === h))) return c.json({ error: "what would be replaced has changed", code: "changed" }, 409);
+    await jobs.enqueue(txOf(c), "parse", { fileId: row.id, replace: { scans: held, userId: ctx.userId } }, "cpu", ctx.householdId);
+    return c.json({ queued: true });
+  });
+
+  /** Take back a scan's bookings: the confirmation is dropped and the file read again. Originals it held back are queued by the database (022). */
+  app.post("/files/:id/unbook-scan", async (c) => {
+    const ctx = ctxOf(c);
+    const d = dbOf(c);
+    const [row] = await d
+      .select({ id: files.id })
+      .from(files)
+      .innerJoin(statements, and(eq(statements.fileId, files.id), eq(statements.viaOcr, true), visible(statements, ctx)))
+      .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)))
+      .limit(1);
+    if (!row) return c.json({ error: "not found" }, 404);
+    await d.update(files).set({ ocrConfirmed: null }).where(and(eq(files.id, row.id), visible(files, ctx)));
+    await jobs.enqueue(txOf(c), "parse", { fileId: row.id }, "cpu", ctx.householdId);
+    return c.json({ queued: true });
+  });
+
+  /** "Read scans again" (RFC 0009): documents stored before OCR, or waiting in review. Books nothing by itself. */
+  app.post("/files/read-scans", async (c) => {
+    const ctx = ctxOf(c);
+    const rows = await dbOf(c)
+      .select({ id: files.id, job: latestJob })
+      .from(files)
+      .innerJoin(parses, and(eq(parses.fileId, files.id), eq(parses.current, true), visible(parses, ctx)))
+      .where(and(visible(files, ctx), eq(parses.status, "review"), notInArray(files.state, ["archived"]), isNull(files.ocrConfirmed), notInArray(files.kind, ["camt053", "csv"]), inArray(files.mime, ["application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif", "image/webp"])));
+    const due = rows.filter((r) => r.job !== "queued" && r.job !== "running");
+    for (const r of due) await jobs.enqueue(txOf(c), "parse", { fileId: r.id, scansOnly: true }, "cpu", ctx.householdId);
+    return c.json({ queued: due.length });
   });
 
   app.get("/transactions", async (c) => {
