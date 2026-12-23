@@ -4,7 +4,7 @@
 //
 // drizzle-kit wants a folder per migration; we keep one file only (schema.snapshot.json). So:
 // put it into a temp `out` dir as "the previous migration", let drizzle-kit generate against it,
-// then move the new migration.sql to the next NNN_<name>.sql and the new snapshot over the old.
+// then move the new migration.sql to the next NNN_<name>.sql and a fresh full snapshot over the old.
 // See docs/rfcs/0002-drizzle.md. Drizzle's own migrator is not used; db/index.ts runs the SQL.
 import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -60,7 +60,15 @@ try {
   if (fresh.length > 1) throw new Error(`expected one new migration, found ${fresh.join(", ")}`);
   const out = join(tmp, fresh[0]!);
 
-  await cp(join(out, "snapshot.json"), snapshotFile);
+  // After a previous snapshot drizzle-kit writes only the change ("type": "diff"), which the next
+  // run cannot start from. Generating from nothing gives the whole schema ("type": "base").
+  let base = out;
+  if (!baseline) {
+    const full = join(tmp, "full");
+    await run(["bunx", "drizzle-kit", "generate", "--name", "snapshot"], { DRIZZLE_OUT: full });
+    base = join(full, (await readdir(full))[0]!);
+  }
+  await cp(join(base, "snapshot.json"), snapshotFile);
   if (baseline) {
     console.log("wrote db/schema.snapshot.json (baseline; generated SQL discarded)");
   } else {
