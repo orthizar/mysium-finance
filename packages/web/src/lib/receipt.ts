@@ -32,7 +32,7 @@ export interface Data {
 export const CANNOT_READ: Record<Exclude<Data["canRead"], "yes">, string> = {
   not_configured: "No model that reads images is set up on this server.",
   unsupported: "Only PNG, JPEG and HEIC photos can be read.",
-  not_allowed: "This photo may not be sent to the model. An admin turns that on for the household and whoever uploaded it for themself, under Settings, Household.",
+  not_allowed: "This photo may not be sent to the model. An admin turns that on for the household and whoever uploaded it for themself, under Settings, Household. A photo from before that was possible has to be parsed again first.",
 };
 
 const ERRORS: Record<string, string> = {

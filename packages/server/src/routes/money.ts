@@ -307,7 +307,7 @@ export function money() {
       .from(receipts)
       .innerJoin(files, and(eq(files.id, receipts.fileId), visible(files, ctx)))
       .where(and(visible(receipts, ctx), eq(receipts.transactionId, r.id), eq(receipts.status, "applied"), q`exists (select 1 from ${receiptParts} where ${receiptParts.transactionId} = ${r.id})`));
-    return c.json(bigintsToStrings({ transaction: t, linked: dated(linked), candidates: dated(candidates), receipt: receipt ?? null }));
+    return c.json(bigintsToStrings({ transaction: t, linked: dated(linked), candidates: dated(candidates), ...(receipt && { receipt }) }));
   });
   app.post("/transactions/:id/reimbursements", async (c) => {
     const d = dbOf(c);

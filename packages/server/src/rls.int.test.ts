@@ -15,6 +15,7 @@ const TABLES: Record<string, Kind> = {
   files: "private", accounts: "private", statements: "private", transactions: "private", trades: "private", holdings: "private", fees: "private",
   rules: "household", budgets: "household", goals: "household", reimbursements: "household", parses: "household",
   settings: "personal", ingest_tokens: "personal", categories: "categories",
+  receipts: "private",
   reparse_carry: "worker", // no member reads or writes it
 };
 const NAMES = Object.keys(TABLES);
@@ -57,6 +58,8 @@ async function seedHousehold(sql: Sql, key: string, members: string[], presets: 
     await sql`insert into holdings (household_id, private_to, file_id, as_of, isin, name, currency, units, price, value) values (${h}, ${p}, ${f}, '2025-01-31', ${"CH00000000" + n}, 'Muster Fonds', 'CHF', 1, 1, 1)`;
     await sql`insert into fees (household_id, private_to, file_id, kind, fee_date, amount, dedupe_key) values (${h}, ${p}, ${f}, 'custody', '2025-01-31', 5, ${key + "fee" + n})`;
   }
+  // Not on f1: an insert below needs a file without a receipt.
+  for (const [p, f] of [[null, await file("f3", null)], [U, f2]] as const) await sql`insert into receipts (household_id, private_to, file_id, total, provider, model, prompt_version) values (${h}, ${p}, ${f}, 100, 'p', 'm', 'v')`;
   await sql`insert into rules (household_id, field, pattern, category_id) values (${h}, 'merchant', ${key + "roma"}, ${presets[0]})`;
   await sql`insert into budgets (household_id, category_id, monthly_limit) values (${h}, ${presets[0]}, 500)`;
   await sql`insert into goals (household_id, name, target) values (${h}, 'Ferien', 1000)`;
@@ -81,6 +84,7 @@ function insertInto(q: Scoped, t: string, h: string, p: string | null, ids: Hous
     case "fees": return q`insert into fees (household_id, private_to, file_id, kind, fee_date, amount, dedupe_key) values (${h}, ${p}, ${ids.file}, 'custody', '2025-02-28', 1, ${k})`;
     case "rules": return q`insert into rules (household_id, field, pattern, category_id) values (${h}, 'merchant', ${k}, ${ids.cat1})`;
     case "budgets": return q`insert into budgets (household_id, category_id, monthly_limit) values (${h}, ${ids.cat2}, 1)`;
+    case "receipts": return q`insert into receipts (household_id, private_to, file_id, total, provider, model, prompt_version) values (${h}, ${p}, ${ids.file}, 1, 'p', 'm', 'v')`;
     case "reparse_carry": return q`insert into reparse_carry (household_id, file_id, data) values (${h}, ${ids.file}, '{}'::jsonb)`;
     case "goals": return q`insert into goals (household_id, name, target) values (${h}, 'x', 1)`;
     case "reimbursements": return q`insert into reimbursements (household_id, expense_id, income_id) values (${h}, ${ids.expense}, ${ids.incomeFree})`;
@@ -500,8 +504,9 @@ integration("row-level security (finance_app, no application filters)", (db) => 
       expect(f.public_exec).toBe(false);
       expect(f.app_exec).toBe(true);
     }
-    // The helpers they call are not callable by the app, and there are no views that could read past a policy.
-    expect((await db().sql`select count(*)::int n from pg_views where schemaname = 'public'`)[0]!.n).toBe(0);
+    // The helpers they call are not callable by the app, and every view reads as its caller (security_invoker).
+    expect((await db().sql`select count(*)::int n from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind in ('v', 'm') and not coalesce(c.reloptions @> array['security_invoker=true'], false)`)[0]!.n).toBe(0);
   });
 
   test("j) every table with a household is covered: RLS enabled and forced, and a policy", async () => {
@@ -539,9 +544,11 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     const file10 = await Bun.file(new URL("../../core/src/db/migrations/010_household_management.sql", import.meta.url)).text();
     await db().owner.begin(async (tx) => { await tx.unsafe(file10); });
     await db().owner.begin(async (tx) => { await tx.unsafe(file10); });
-    // 009 revokes every grant and names only its own tables, so a re-run of it takes 018 with it (docs/architecture.md).
+    // 009 revokes every grant and names only its own tables, so a re-run of it takes 018 and 024 with it (docs/architecture.md).
     const file18 = await Bun.file(new URL("../../core/src/db/migrations/018_reparse_keeps_user_data.sql", import.meta.url)).text();
     await db().owner.begin(async (tx) => { await tx.unsafe(file18); });
+    const file24 = await Bun.file(new URL("../../core/src/db/migrations/024_receipts.sql", import.meta.url)).text();
+    await db().owner.begin(async (tx) => { await tx.unsafe(file24); });
     expect(await violations(db(), A, B)).toEqual([]);
     // Leftovers of an earlier run that died between the renames below.
     for (const r of ["finance_app", "finance_owner"]) {

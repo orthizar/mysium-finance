@@ -142,7 +142,7 @@ endpoint (for example, a laptop) is offline, without blocking anything else.
 
 Optional and off by default (RFC 0006). `packages/core/src/inference` holds one contract
 (`complete`, `vision`, `available`) and three adapters over `fetch`: `openai` (and compatible servers), `anthropic` and `ollama`.
-No feature calls a model yet; receipts (#23) and the fallback for unknown layouts (#24) will.
+Receipt photos (below) call one; the fallback for unknown layouts (#24) will.
 
 **Every switch that applies is required** before a document leaves the server:
 
@@ -191,6 +191,20 @@ lock. `bun run db:generate <name>` diffs `schema.ts` against the single committe
 `db/schema.snapshot.json`, writes the next `NNN_name.sql` and replaces the snapshot. The
 `schema drift` CI job applies all migrations to a fresh Postgres and compares the result with
 what `schema.ts` produces; it runs only when `packages/core/src/db/**` changes.
+
+## Receipts
+
+A PNG, JPEG or HEIC photo is read when a person asks for it on its document page (an `llm` job of kind `receipt`,
+`packages/server/src/receipts.ts`; the consent rules above apply). The answer is stored in `receipts` (migration 024) as
+evidence that waits for review: it creates no booking, matches none and chooses no category. The person checks the lines, picks
+their categories and picks a booking of exactly the total. Applying it requires, in integer Rappen, lines summing to the total
+and the total equal to the booking's amount; the booking must be spending, in CHF, and visible to the same people (a shared
+photo of one's own upload becomes private with a private booking). A booking takes one split.
+
+Spending and insights read the split through the view `receipt_parts`, which counts it only while amount, privacy and kind still
+match; a payback is shared over the lines without losing a Rappen. The booking and its category stay as they are. A re-parse
+carries the link to the new booking like a hand-set category; deleting the statement leaves the receipt unlinked; deleting the
+photo removes the split.
 
 ## Integration tests (real Postgres)
 
@@ -381,7 +395,7 @@ What fails closed at each wrong step (the process exits, nothing is half-applied
 |---|---|
 | `DATABASE_URL` is still the old superuser (or any BYPASSRLS role) | backend and worker, before anything else: `refusing to start: database role "finance" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Row-level security).` |
 | The backend or worker starts on a database that was not migrated (step 4 skipped) | `refusing to start: cannot read schema_migrations (permission denied for table schema_migrations); the database is not migrated for this version. Run the migrate service first (docs/architecture.md, Row-level security).` On a partly migrated database: `refusing to start: the database is not fully migrated (missing 009_households_rls.sql). Run the migrate service first (...)`. Compose never starts them without a completed `migrate`. |
-| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '018_reparse_keeps_user_data.sql');` as the superuser and redo step 4 (both are idempotent; 009 revokes every grant, so 018 must run again after it). |
+| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '018_reparse_keeps_user_data.sql', '024_receipts.sql');` as the superuser and redo step 4 (both are idempotent; 009 revokes every grant, so 018 and 024 must run again after it). |
 | Step 4 as `finance_owner` before the tables were handed over (the default `migrate` service on an old volume) | `[migrate] failed: permission denied for table jobs` (the first table statement of 009; `permission denied for schema public` if step 3's `alter database` was skipped), exit code 1; 009 rolls back completely and `docker compose up` stops with `service "migrate" didn't complete successfully`. |
 | `DATABASE_MIGRATE_URL` unset in the migrate service | `[migrate] DATABASE_MIGRATE_URL is not set: it names the schema owner (finance_owner), docs/architecture.md, Row-level security`, exit code 1. |
 | `finance_app` does not exist or has another password | `role "finance_app" does not exist` or `password authentication failed for user "finance_app"` from the first query. |
@@ -420,7 +434,7 @@ queue itself (`jobs`, ids not finances) has no RLS.
 
 **Policies** (migration 009; `app_household()` and `app_user()` read the settings and are null when unset, so an unset context matches no row):
 
-- tables with `private_to` (files, accounts, statements, transactions, trades, holdings, fees):
+- tables with `private_to` (files, accounts, statements, transactions, trades, holdings, fees, receipts):
   `household_id = app_household() and (private_to is null or private_to = app_user())`;
 - rules, budgets, goals, reimbursements, parses: `household_id = app_household()`;
 - `reparse_carry` (migration 018, user input set aside by a re-parse): the worker policy only, no member reads it. A member

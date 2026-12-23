@@ -28,7 +28,7 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
     transaction: Record<string, any>;
     linked: Mini[];
     candidates: Mini[];
-    receipt: { fileId: string; items: { name: string; amount: number; categoryId: string | null }[] } | null;
+    receipt?: { fileId: string; items: { name: string; amount: number; categoryId: string | null }[] };
   };
   const { categories: cats, label } = await categories();
   const amount = Number(t.amount);

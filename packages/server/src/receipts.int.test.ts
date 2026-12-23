@@ -126,7 +126,7 @@ integration("receipts (migration 024)", (database) => {
     expect(await spending("bruno")).toEqual(before);
     expect((await apply("bruno", id, t)).status).toBe(200);
     expect(await spending("bruno")).toMatchObject({ "food.groceries": [-333, 1], "other.uncategorised": [-667 - 999 + 100, 3] });
-    expect((await app()("bruno", "GET", "/summary/monthly")).json.months[0].spending).toBe("1999");
+    expect((await app()("bruno", "GET", "/summary/monthly")).json.months[0].spending).toBe("1899");
     expect((await app()("bruno", "GET", `/transactions/${t}`)).json.receipt).toMatchObject({ fileId: id, items: LINES });
 
     // A second receipt cannot take the same booking.
