@@ -89,9 +89,9 @@ docker compose up -d
 - Uploading a document again answers "already uploaded" and books nothing.
 
 Documents now show their parser as **(outdated)**: parser ids and versions changed (migration 011).
-Nothing needs to be done. **Do not re-parse documents for that alone:** re-parsing a document
-replaces its bookings, which drops categories you set by hand on them (categories that come from a
-rule return) and payback links to or from them.
+Nothing needs to be done. Re-parsing is safe: it replaces a document's bookings and puts the
+categories you set by hand and the payback links back on them. Where a booking cannot be told apart
+from another one, what you entered is held until a later parse can place it.
 
 ### Going back to 0.4.0
 

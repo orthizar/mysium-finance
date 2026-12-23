@@ -323,6 +323,7 @@ jobs:
           # The backend and the worker run as finance_app only, with no DATABASE_MIGRATE_* at all.
           cid=$(docker run -d --network host \
             -e DATABASE_URL=postgres://finance_app:verify-only@127.0.0.1:5432/finance \
+            -e OIDC_ISSUER=https://auth.example/ \
             -e FINANCE_INTERNAL_TOKEN_FILE=/run/secrets/internal_token \
             -e FINANCE_FILES_DIR=/tmp/files -e PORT=8080 \
             -v "$PWD/internal_token:/run/secrets/internal_token:ro" "$img" backend)
