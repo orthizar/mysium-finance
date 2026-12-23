@@ -267,9 +267,10 @@ CLA and no DCO sign-off requirement.
 ## Releases
 
 Releases are automated. [release-please](https://github.com/googleapis/release-please) reads
-Conventional Commits on `main`, opens a release PR, and merging it tags and publishes
-immutable images. Do not tag or bump versions by hand. Details in
-[docs/releasing.md](docs/releasing.md).
+Conventional Commits on `main` and opens a release PR, which merges by itself once its checks
+pass: every merge that changes something releases. A change that needs an upgrade step must be
+marked with `!` in the title, which keeps the release PR for a maintainer to merge. Do not tag or
+bump versions by hand. Details in [docs/releasing.md](docs/releasing.md).
 
 ## AI-assisted contributions
 
