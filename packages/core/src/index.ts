@@ -16,3 +16,4 @@ export * from "./categorise";
 export * from "./insights";
 export * from "./storage";
 export * from "./prices";
+export * from "./inference";

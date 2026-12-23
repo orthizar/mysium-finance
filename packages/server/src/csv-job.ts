@@ -76,7 +76,7 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
     const state = (to: "parsed" | "review" | "held") => tx.update(files).set({ state: to }).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
     const review = async (checks: Check[], error: string | null, summary: object = {}, parser = "csv") => {
       await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-      await tx.insert(parses).values({ fileId, householdId: file.householdId, parser, parserVersion: versionOf(parser), status: "review", checks, pages: [], summary, error });
+      await tx.insert(parses).values({ fileId, householdId: file.householdId, parser, parserVersion: versionOf(parser), consentKeys: true, status: "review", checks, pages: [], summary, error });
     };
     if (!pick.ok) {
       if (pick.matched) await state("review");
@@ -104,7 +104,7 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
       await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
       await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
       const unmoved = [...listed, ...(await replaceScans(tx, hid, scans!.covered, fileId, () => storeStatement(tx, file, r)))];
-      await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: versionOf("csv"), status: "ok", checks, pages: [], summary: { ...summary, ...(unmoved.length ? { unmoved } : {}) } });
+      await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: versionOf("csv"), consentKeys: true, status: "ok", checks, pages: [], summary: { ...summary, ...(unmoved.length ? { unmoved } : {}) } });
     });
   }));
 }

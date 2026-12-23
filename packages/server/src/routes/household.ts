@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { Env } from "../identity";
+import type { ProviderInfo } from "../llm";
 import { ctxOf, txOf } from "../scope";
 import { fail, raised, type ErrorCode } from "./errors";
 
@@ -37,20 +38,37 @@ export async function guarded<T>(c: Context<Env>, fn: (tx: ReturnType<typeof txO
  * household from the request context and checks the caller's role itself; this file only maps its
  * answers.
  */
-export function householdRoutes() {
+export function householdRoutes(provider: ProviderInfo | null = null) {
   const app = new Hono<Env>();
 
   app.get("/household", async (c) => {
     const { householdId, userId } = ctxOf(c);
     const r = await guarded(c, async (tx) => ({
       rows: (await tx`select user_id, username, display_name, role from list_household_members()`) as unknown as Row[],
-      household: (await tx`select id, name from households where id = ${householdId}`)[0] as { id: string; name: string } | undefined,
+      household: (await tx`select id, name, llm_enabled from households where id = ${householdId}`)[0] as { id: string; name: string; llm_enabled: boolean } | undefined,
+      own: (await tx`select llm_enabled from memberships where household_id = ${householdId} and user_id = ${userId}`)[0] as { llm_enabled: boolean } | undefined,
     }));
     if ("code" in r) return fail(c, r.code);
     const mine = r.ok.rows.find((m) => m.user_id === userId);
     if (!r.ok.household || !mine) return fail(c, "not_found");
-    return c.json({ id: r.ok.household.id, name: r.ok.household.name, role: mine.role, members: r.ok.rows.map((m) => member(m, userId)) });
+    return c.json({ id: r.ok.household.id, name: r.ok.household.name, role: mine.role, members: r.ok.rows.map((m) => member(m, userId)), inference: { enabled: r.ok.household.llm_enabled, mine: r.ok.own?.llm_enabled === true, provider } });
   });
+
+  // The opt-ins (RFC 0006): the household's (admins) and each member's own, for their private
+  // documents. Turning one on needs a provider, so nobody consents to an address they were never
+  // shown; turning it off always works.
+  const optIn = (path: string, set: (tx: ReturnType<typeof txOf>, enabled: boolean) => PromiseLike<unknown>) =>
+    app.put(path, async (c) => {
+      const b = await body(c);
+      if (!b || typeof b.enabled !== "boolean") return fail(c, "invalid");
+      const enabled = b.enabled;
+      if (enabled && !provider) return fail(c, "not_configured");
+      const r = await guarded(c, async (tx) => await set(tx, enabled));
+      if ("code" in r) return fail(c, r.code);
+      return c.json({ enabled });
+    });
+  optIn("/household/inference", (tx, enabled) => tx`select set_household_llm(${enabled})`);
+  optIn("/household/inference/me", (tx, enabled) => tx`select set_member_llm(${enabled})`);
 
   app.post("/household/members", async (c) => {
     const b = await body(c);

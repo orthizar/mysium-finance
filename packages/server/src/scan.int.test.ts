@@ -323,7 +323,7 @@ integration("statements from scans", (database) => {
     await sql()`update files set uploaded_by = ${ben.userId} where id = ${bs}`;
     await scan(bs, doc(FEB, { account: IBAN2, ...february(AFTER_JAN) }));
     const p = await current(bs);
-    expect(p.summary).toEqual({ kind: "account", ocr: true, count: 0 });
+    expect(p.summary).toEqual({ kind: "account", ocr: true, count: 0, readAccount: IBAN2 });
     expect(await failed(bs)).toEqual(["this account number is already registered in your household"]);
     // Anna's own original replaces her scan, and it stays private.
     const mine = await file("s-priv", "mine.pdf");

@@ -45,6 +45,13 @@ async function readOrFlag(file: { sha256: string; mime: string }, extract: typeo
 /** Whose rows a parse of this file may compare with: the person the file is private to, else its uploader (nobody for a legacy shared file). */
 export const viewerOf = (f: { privateTo: string | null; uploadedBy: string | null }) => f.privateTo ?? f.uploadedBy;
 
+/**
+ * The account a document names when nothing is booked from it (a scan, evidence). Not `account`,
+ * which means bookings: `llm_file_allowed` asks a private account's owner before the file goes to a
+ * model. Every parse written sets `consentKeys`, which says these keys were recorded.
+ */
+const readAccount = (r: { account?: string }) => (r.account ? { readAccount: r.account } : {});
+
 /** Whether a parse may create an account, a statement and bookings. */
 export function mayBook(r: { reconciled: boolean; proof?: boolean; account?: string }): boolean {
   return r.reconciled && !r.proof && !!r.account;
@@ -154,7 +161,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
       await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
     }
-    const base = { fileId, householdId: file.householdId, parser: parserId(kind), parserVersion: versionOf(parserId(kind)) };
+    const base = { fileId, householdId: file.householdId, parser: parserId(kind), parserVersion: versionOf(parserId(kind)), consentKeys: true };
     await tx.update(files).set({ kind }).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
     const mark = (state: FileState) => setState(tx, file, state, { docType: routed.ambiguous ? null : docTypeFor(kind), detection: routed.candidates });
     // A scan that an original replaced stays marked so, however often it is read, while the original is booked.
@@ -172,7 +179,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     if (ocr && (r.kind !== "account" || r.proof)) {
       // Card bills, proofs and evidence from a scan never create bookings, trades or holdings.
       await mark("review");
-      await tx.insert(parses).values({ ...base, status: "review", checks: r.checks, pages: pdf.pages, summary: { kind: r.kind, ocr: true, count: 0 }, error: OCR_NOT_BOOKED });
+      await tx.insert(parses).values({ ...base, status: "review", checks: r.checks, pages: pdf.pages, summary: { kind: r.kind, ocr: true, count: 0, ...readAccount(r) }, error: OCR_NOT_BOOKED });
       return;
     }
     if (ocr && r.kind === "account") {
@@ -190,7 +197,8 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       if (own?.privateTo) await tx.update(files).set({ privateTo: own.privateTo }).where(and(eq(files.id, fileId), eq(files.householdId, hid), isNull(files.privateTo)));
       const replaced = !books && replacedBy ? replacedBy : undefined;
       const summary = gate.taken || replaced
-        ? { kind: r.kind, ocr: true, count: 0, ...(replaced ? { replacedBy: replaced } : {}) }
+        // The number is kept aside (never shown as booked): its owner is asked before this goes to a model.
+        ? { kind: r.kind, ocr: true, count: 0, ...readAccount(r), ...(replaced ? { replacedBy: replaced } : {}) }
         : {
             account: r.account, kind: r.kind, ocr: true, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing,
             count: books ? r.txns.length : 0,
@@ -210,7 +218,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
         status,
         checks: r.checks,
         pages: pdf.pages,
-        summary: { kind: "evidence", doc: r.doc, account: r.account ?? null, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0 },
+        summary: { kind: "evidence", doc: r.doc, account: r.account ?? null, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0, ...readAccount(r) },
       });
       // A document that does not reconcile may be misread, or read by the wrong parser: no rows from it.
       if (!r.reconciled) return;
@@ -366,7 +374,7 @@ async function holdFile(run: Run, file: FileRow, reason: string) {
   await run((sql) => db(sql).transaction(async (tx) => {
     if (!(await stillWanted(tx, file))) return;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, file.id), eq(parses.householdId, file.householdId)));
-    await tx.insert(parses).values({ fileId: file.id, householdId: file.householdId, parser: "xml", parserVersion: versionOf("xml"), status: "review", checks: [], pages: [], summary: {}, error: reason });
+    await tx.insert(parses).values({ fileId: file.id, householdId: file.householdId, parser: "xml", parserVersion: versionOf("xml"), consentKeys: true, status: "review", checks: [], pages: [], summary: {}, error: reason });
     await setState(tx, file, "held");
   }));
 }
@@ -414,10 +422,11 @@ async function parseCamtFile(run: Run, file: FileRow) {
       householdId: file.householdId,
       parser: "camt053",
       parserVersion: versionOf("camt053"),
+      consentKeys: true,
       status: ok ? "ok" : error ? "failed" : "review",
       checks,
       pages: [],
-      summary: { account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length, ...(blockedBy.length ? { blockedBy } : {}), ...(unmoved.length ? { unmoved } : {}) },
+      summary: { account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length, accounts: stmts.flatMap((s) => (s.account ? [s.account] : [])), ...(blockedBy.length ? { blockedBy } : {}), ...(unmoved.length ? { unmoved } : {}) },
       error,
     });
   })));

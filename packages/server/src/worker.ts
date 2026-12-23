@@ -1,7 +1,8 @@
-import { cryptoSetting, jobs, krakenSource } from "@finance/core";
+import { cryptoSetting, Gate, inferenceFromEnv, jobs, krakenSource } from "@finance/core";
 import { removeIfUnreferenced } from "./blob-gc";
 import { categoriseHousehold, enqueueCategorise, householdOfJob, type CategorisePayload } from "./categorise-job";
 import { openDatabase } from "./database";
+import { runLlmJob, type LlmHandler } from "./llm";
 import { parseFile } from "./parse-job";
 import { refreshCryptoPrices } from "./prices-job";
 import { enqueueScrubIfDue, runScrubJob } from "./scrub";
@@ -10,6 +11,7 @@ import { blobs } from "./store";
 
 await blobs().check(); // a misconfigured or unusable store stops the start, not the first job
 const crypto = cryptoSetting(); // so does a misspelled price source
+const inference = inferenceFromEnv(); // null unless configured; a half-set configuration stops the start
 const sql = await openDatabase();
 
 /**
@@ -36,9 +38,26 @@ const handlers: Record<string, (run: Run, job: jobs.Job<any>) => Promise<void>> 
   },
 };
 
+/** Jobs that need a model (`jobs.requires = 'llm'`). None yet: #23 and #24. */
+const llmHandlers: Record<string, LlmHandler> = {};
+
 let stopping = false;
 process.on("SIGTERM", () => (stopping = true));
-console.log("[worker] started");
+console.log(`[worker] started${inference ? `, inference: ${inference.id}` : ""}`);
+
+/** Its own loop, so a slow or absent provider never holds up parsing. */
+async function llmLoop() {
+  if (!inference) return;
+  const gate = new Gate((signal) => inference.available(signal));
+  while (!stopping) {
+    const ran = await runLlmJob(sql, inference, gate, llmHandlers).catch((e) => {
+      console.error(`[worker] llm queue: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    });
+    if (!ran) await Bun.sleep(2000);
+  }
+}
+const llm = llmLoop();
 
 let scrubChecked = 0;
 
@@ -81,4 +100,5 @@ while (!stopping) {
     await jobs.fail(sql, job.id, msg);
   }
 }
+await llm;
 await sql.end();

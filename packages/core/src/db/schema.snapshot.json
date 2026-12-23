@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "88709c0c-ca96-44a5-a195-8c815a59fb5e",
+  "id": "4d445df0-6cdc-4ffc-9fe4-1b6129533fdc",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -2989,6 +2989,19 @@
     },
     {
       "schema": "public",
+      "table": "households",
+      "name": "llm_enabled",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "ingest_tokens",
       "name": "id",
       "type": "uuid",
@@ -3275,6 +3288,19 @@
     },
     {
       "schema": "public",
+      "table": "jobs",
+      "name": "busy_count",
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "0",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "memberships",
       "name": "household_id",
       "type": "uuid",
@@ -3308,6 +3334,19 @@
       "notNull": true,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "memberships",
+      "name": "llm_enabled",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -3464,6 +3503,19 @@
       "notNull": true,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "parses",
+      "name": "consent_keys",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
       "generated": null,
       "identity": null,
       "entityType": "columns"

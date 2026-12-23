@@ -258,6 +258,37 @@ lease. An expired lease returns the job to the queue, and failures retry with ba
 job has a `requires` column (`cpu` or `llm`), so inference jobs can wait while the inference
 endpoint (for example, a laptop) is offline, without blocking anything else.
 
+## Model inference
+
+Optional and off by default (RFC 0006). `packages/core/src/inference` holds one contract
+(`complete`, `vision`, `available`) and three adapters over `fetch`: `openai` (and compatible servers), `anthropic` and `ollama`.
+No feature calls a model yet; receipts (#23) and the fallback for unknown layouts (#24) will.
+
+**Every switch that applies is required** before a document leaves the server:
+
+1. The operator sets `FINANCE_LLM_PROVIDER` and its settings (`.env.example`). A half-set configuration stops the start. Only
+   the worker is given the key; the backend reads the address and the model names, to show them.
+2. An admin of the household switches it on under Settings, Household (`households.llm_enabled`, migration 020).
+3. Members have their own switch (`memberships.llm_enabled`; leaving the household drops it). It is required of the owner of
+   anything private the document concerns (a private file, a private account it feeds, or one whose number a parse read), and of
+   the uploader unless a clean parse booked it (a scan, an unknown layout, a parse in review). No known uploader: not sent. A file
+   whose parse predates migration 020 did not record every account it read, and is not sent until it is parsed again.
+
+Both switches are written only by definer functions. They are not tied to the address: they stay on when the operator names
+another provider, and the confirm dialog says so.
+
+The worker runs `llm` jobs in a second loop (`packages/server/src/llm.ts`), longest waiting first. A job's payload names one
+document (`fileId`), and it sends nothing else. It is claimed only while `available()` answers (cached 30 s) and
+`llm_file_allowed` says yes, so otherwise jobs wait without spending attempts, and `consented` asks again before every call.
+Rate limit and overload (429, 503, 529) cost no attempt, close the gate and delay the job twice as long each time in a row (30 s
+up to 4 h). Any other `Unavailable` (network, timeout, other
+5xx, 401/403/404) is free if the provider then fails the check too; if it still answers, the job is at fault and spends an
+attempt, so it cannot be retried forever.
+`BadAnswer` (refusal, truncation, invalid JSON, schema mismatch, a rejected request, a response over 4 MiB) spends one. The
+host checks every answer against the schema. Redirects are refused, no tools are offered to the model, and keys, prompts,
+answers and provider error bodies are not logged. An answer is a suggestion for review: there is no path from it to a booking.
+A feature records the model and a prompt version with what it derives.
+
 ## Money
 
 All amounts are integer Rappen (`bigint`). Floats never touch money.
@@ -517,7 +548,7 @@ returns one live token's id, user and household. The tables themselves are unrea
 ### Household management (RFC 0001, stage 4)
 
 `finance_app` cannot read other users or write memberships, so the management endpoints (`routes/household.ts`) call five `security definer`
-functions of migration 010: `list_household_members`, `add_household_member`, `remove_household_member`, `set_household_member_role` and
+functions of migration 010 (migration 020 adds `set_household_llm` and `set_member_llm` for the inference opt-ins, and `llm_file_allowed`, which answers the worker yes or no for one file of one household): `list_household_members`, `add_household_member`, `remove_household_member`, `set_household_member_role` and
 `files_private_to_only`. Like the stage 3 functions they are owned by `finance_owner`, pin `search_path`, qualify every name, and are executable by
 `finance_app` only. None takes a household: it is `app_household()`, and the caller is `app_user()`; a context whose user is not a member of its
 household is refused. The admin check, the last-admin rule and the empty-household rule live inside the functions (a mutation test removes the

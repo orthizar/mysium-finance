@@ -56,3 +56,10 @@ test("the init script applies exactly the hardening the integration harness test
     expect(script).toContain(stmt.replace("@DB@", ':"db"'));
   }
 });
+
+test("compose: only the worker is given the inference key", () => {
+  const { backend, worker, web } = compose.services;
+  expect(Object.keys(worker!.environment ?? {})).toContain("FINANCE_LLM_API_KEY_FILE");
+  for (const svc of [backend, web]) expect(JSON.stringify(svc)).not.toMatch(/LLM_API_KEY|llm_api_key/);
+  expect(Object.keys(backend!.environment ?? {})).toContain("FINANCE_LLM_PROVIDER");
+});

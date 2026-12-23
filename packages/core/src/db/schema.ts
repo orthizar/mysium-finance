@@ -58,6 +58,8 @@ export const households = pgTable(
     createdAt: createdAt(),
     /** Transitional: the `owner` string this household's rows carried; dropped together with `owner`. */
     legacyOwner: text("legacy_owner"),
+    /** 020: the household's opt-in to model inference (RFC 0006); written by set_household_llm only. */
+    llmEnabled: boolean("llm_enabled").notNull().default(false),
   },
   (t) => [unique("households_legacy_owner_key").on(t.legacyOwner)],
 );
@@ -68,6 +70,8 @@ export const memberships = pgTable(
     householdId: uuid("household_id").notNull(),
     userId: uuid("user_id").notNull(),
     role: text().notNull(),
+    /** 020: the member's own opt-in, for their private documents; written by set_member_llm only. */
+    llmEnabled: boolean("llm_enabled").notNull().default(false),
   },
   (t) => [
     primaryKey({ name: "memberships_pkey", columns: [t.householdId, t.userId] }),
@@ -128,6 +132,8 @@ export const parses = pgTable(
     current: boolean().notNull().default(true),
     createdAt: createdAt(),
     householdId: uuid("household_id").notNull(),
+    /** 020: the parse recorded every account it read. False on older parses, which are not sent to a model. */
+    consentKeys: boolean("consent_keys").notNull().default(false),
   },
   (t) => [
     foreignKey({ name: "parses_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
@@ -259,6 +265,8 @@ export const jobs = pgTable(
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     householdId: uuid("household_id"), // nullable by design (RFC 0001): a job may be system-wide
+    /** 020: rate-limit or overload answers in a row, for the backoff. */
+    busyCount: integer("busy_count").notNull().default(0),
   },
   (t) => [
     foreignKey({ name: "jobs_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
