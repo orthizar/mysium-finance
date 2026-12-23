@@ -55,7 +55,8 @@ export function Extraction({ fileId, data }: { fileId: string; data: ExtractionD
       {pending && <p role="status">Asking the model…</p>}
       {data.job === "failed" && <p className="text-critical-ink">The model gave no usable answer.</p>}
       {error && <p role="alert" className="text-critical-ink">{error}</p>}
-      {s && (
+      {s && s.bookings.length === 0 && <p>{s.model} found no account statement in this document.</p>}
+      {s && s.bookings.length > 0 && (
         <>
           <p className="rounded-lg bg-warning/15 p-3">
             Suggested by {s.model}. Nothing is booked. {s.reconciled ? "The figures add up and are printed in the document; dates and texts may still be wrong." : "The figures do not check out."}

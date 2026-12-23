@@ -38,6 +38,12 @@ describe("measurement", () => {
     expect(m.classifier.answered).toBe(0);
     expect(m.passed).toBe(true);
   });
+  test("a model that hardly answers does not, however right", async () => {
+    const once = fake((req) => ({ answers: [{ n: (JSON.parse(req.prompt.split("\n")[1]!) as { n: number }).n, category: "personal.gifts" }] }));
+    const m = await measureCategories(once, data);
+    expect(m.model).toEqual({ asked: 60, answered: 1, correct: 1 });
+    expect(m.passed).toBe(false);
+  });
   test("a wrong model, or too little data, does not", async () => {
     expect((await measureCategories(answering(false), data)).passed).toBe(false);
     expect((await measureCategories(answering(true), data.slice(0, 100))).passed).toBe(false);
@@ -59,6 +65,10 @@ describe("statement reading", () => {
   });
   test("figures that do not add up do not", async () => {
     expect((await askStatement(fake(() => ({ ...answer, closing: 100000 })), pdf)).reconciled).toBe(false);
+  });
+  test("no statement in the document is an answer, not a failure", async () => {
+    const r = await askStatement(fake(() => ({ ...answer, bookings: [] })), pdf);
+    expect(r).toMatchObject({ bookings: [], checks: [], reconciled: false });
   });
   test("nothing is sent for an empty document", async () => {
     let calls = 0;

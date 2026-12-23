@@ -33,7 +33,18 @@ export function suggestionRoutes(provider: ProviderInfo | null = null, categorie
       .from(suggestions)
       .innerJoin(transactions, and(eq(transactions.id, suggestions.transactionId), visible(transactions, ctx)))
       .where(and(visible(suggestions, ctx), eq(suggestions.kind, "category"), uncategorised(), q`${suggestions.data} ->> 'category' is not null`));
-    const [row] = await d.select({ n: q<number>`count(*)::int` }).from(jobsTable).where(and(visible(jobsTable, ctx), eq(jobsTable.kind, "suggest-categories"), active));
+    // Only what the worker is on or may claim, for a file the caller sees: a job waiting for an opt-in is not under way.
+    const [row] = await d
+      .select({ n: q<number>`count(*)::int` })
+      .from(jobsTable)
+      .innerJoin(files, and(q`${files.id}::text = ${jobsTable.payload}->>'fileId'`, visible(files, ctx)))
+      .where(
+        and(
+          visible(jobsTable, ctx),
+          eq(jobsTable.kind, "suggest-categories"),
+          q`(${jobsTable.status} = 'running' or (${jobsTable.status} = 'queued' and llm_file_allowed(${ctx.householdId}, ${files.id})))`,
+        ),
+      );
     return c.json({ enabled: true, pending: row?.n ?? 0, destination: provider!.destination, items });
   });
 

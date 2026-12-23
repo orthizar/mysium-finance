@@ -301,17 +301,18 @@ far as the file and booking it is about.
   hint and amount). A person accepts a suggestion for that one booking; it creates no rule. **Off by default:** `AGENTS.md` wants
   a layer to beat the one above on held-out data, so export labelled bookings, one JSON object per line, and measure:
 
-  ```sql
-  select json_build_object('amount', amount, 'counterparty', counterparty, 'text', text, 'hint', category_hint, 'category', category_id)
-  from transactions where category_source in ('user', 'rule', 'seed') order by booking_date;
+  ```bash
+  psql -At -v household=<household id> -v member=<your user id> -f packages/core/scripts/export-bookings.sql > /path/outside/the/repo.jsonl
   ```
+
+  The export holds that household's shared bookings and that member's own, from documents the opt-ins allow to be sent.
 
   ```bash
   cd packages/core && FINANCE_LLM_PROVIDER=... bun scripts/measure-categories.ts /path/outside/the/repo.jsonl
   ```
 
-  It holds out every fifth line, and passes when, with at least 50 held-out bookings without a rule, the model adds correct
-  labels to what the classifier leaves open at a precision of at least 80 % and not below the classifier's. The export is real
+  It holds out every fifth line, and passes when, with at least 50 held-out bookings without a rule, the model answers at least
+  30 of those the classifier leaves open, at a precision of at least 80 % and not below the classifier's. The export is real
   data and the measurement sends the held-out part to the provider.
 
 ## Money

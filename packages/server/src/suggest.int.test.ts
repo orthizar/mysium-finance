@@ -120,4 +120,64 @@ integration("model suggestions (migration 025)", (database) => {
     expect((await sql()`select status, attempts from jobs where kind = 'extract' and payload->>'fileId' = ${id}`)[0]).toMatchObject({ status: "queued", attempts: 0 });
     expect(await jobs.claimLlm(appOf(sql()), ["extract"])).toBeUndefined();
   });
+
+  test("a document without a statement is finished after one call", async () => {
+    const id = await upload("jan", () => undefined);
+    await optIn("jan");
+    await app()("jan", "POST", `/files/${id}/extraction`);
+    reply = { ...figures, bookings: [] };
+    const before = sent.length;
+    expect(await work()).toBe(true);
+    expect(sent.length).toBe(before + 1);
+    expect((await sql()`select status from jobs where kind = 'extract' and payload->>'fileId' = ${id}`)[0]).toMatchObject({ status: "done" });
+    expect((await app()("jan", "GET", `/files/${id}/extraction`)).json.suggestion).toMatchObject({ bookings: [] });
+  });
+
+  /** Another member of the household of `owner`, opted in. */
+  async function member(owner: string, name: string) {
+    const [u] = await sql()`insert into users (username) values (${name}) returning id`;
+    await sql()`insert into memberships (household_id, user_id, role, llm_enabled) values (${hid(sql(), owner)}, ${u!.id}, 'member', true)`;
+    return u!.id as string;
+  }
+
+  test("only jobs that can be claimed, for files the caller sees, are pending", async () => {
+    const id = await upload("ida", () => statement);
+    await optIn("ida");
+    await app()("ida", "POST", "/suggestions/categories");
+    const pending = async () => (await app()("ida", "GET", "/suggestions")).json.pending;
+    expect(await pending()).toBe(1);
+    await app()("ida", "PUT", "/household/inference", { enabled: false });
+    expect(await pending()).toBe(0);
+    await optIn("ida");
+    expect(await pending()).toBe(1);
+    await sql()`update files set private_to = ${await member("ida", "kim")} where id = ${id}`;
+    expect(await pending()).toBe(0);
+  });
+
+  test("the measurement export holds one household's shared and own bookings that may be sent", async () => {
+    await upload("lea", () => statement);
+    await upload("max", () => statement);
+    await optIn("lea");
+    await optIn("max");
+    const { userId: lea, householdId: household } = await asOwner(sql(), "lea");
+    const add = async (text: string, privateTo: string) => {
+      const file = await addFile(sql(), "lea", `${text}.pdf`, "rep", "application/pdf", text);
+      await sql()`update files set private_to = ${privateTo}, uploaded_by = ${lea} where id = ${file}`;
+      await sql()`insert into parses (household_id, file_id, parser, parser_version, status, consent_keys) values (${household}, ${file}, 'p', 'v', 'ok', true)`;
+      const [a] = await sql()`insert into accounts (household_id, private_to, kind, number) values (${household}, ${privateTo}, 'account', ${text}) returning id`;
+      await sql()`insert into transactions (household_id, private_to, account_id, file_id, booking_date, amount, text, dedupe_key, category_id, category_source)
+        values (${household}, ${privateTo}, ${a!.id}, ${file}, '2025-01-03', -100, ${text}, ${text}, 'personal.gifts', 'user')`;
+    };
+    await add("Muster Own", lea);
+    await add("Muster Other", await member("lea", "nils"));
+    await sql()`update transactions set category_id = 'personal.gifts', category_source = 'user' where household_id in (${household}, ${hid(sql(), "max")})`;
+    const query = await Bun.file(new URL("../../core/scripts/export-bookings.sql", import.meta.url)).text();
+    const run = async () =>
+      (await sql().unsafe(query.replaceAll(":'household'", `'${household}'`).replaceAll(":'member'", `'${lea}'`))).map((r) => (Object.values(r)[0] as { text: string }).text).sort();
+    expect(await run()).toEqual(["Muster Own", "Qqabc"]);
+    await app()("lea", "PUT", "/household/inference/me", { enabled: false });
+    expect(await run()).toEqual(["Qqabc"]);
+    await app()("lea", "PUT", "/household/inference", { enabled: false });
+    expect(await run()).toEqual([]);
+  });
 });

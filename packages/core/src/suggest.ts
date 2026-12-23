@@ -60,6 +60,8 @@ export type Labelled = Bookable & { category: string };
 
 export const MIN_MEASURED = 50;
 export const MIN_PRECISION = 0.8;
+/** Precision over a handful of answers says nothing. */
+export const MIN_ANSWERED = 30;
 
 export interface Measurement {
   /** Held-out bookings no rule labels. */
@@ -76,9 +78,9 @@ const precision = (r: { answered: number; correct: number }) => (r.answered ? r.
 /**
  * Whether the model beats the layer above it on held-out data (AGENTS.md). Every fifth booking is
  * held out; the classifier learns from the rest. The model is asked only about the held-out bookings
- * that neither a rule nor the classifier labels, and passes when it adds correct labels there at a
- * precision no lower than the classifier's and at least `MIN_PRECISION`, with at least `MIN_MEASURED`
- * held-out bookings without a rule.
+ * that neither a rule nor the classifier labels, and passes when it answers at least `MIN_ANSWERED` of
+ * them at a precision no lower than the classifier's and at least `MIN_PRECISION`, with at least
+ * `MIN_MEASURED` held-out bookings without a rule.
  */
 export async function measureCategories(inference: Inference, data: Labelled[], threshold = 0.8): Promise<Measurement> {
   const txn = (t: Labelled, i: number): TxnIn => ({ id: String(i), amount: t.amount, text: t.text, details: [], counterparty: t.counterparty, hint: t.hint });
@@ -106,7 +108,7 @@ export async function measureCategories(inference: Inference, data: Labelled[], 
       if (c === batch[j]!.category) model.correct++;
     });
   }
-  const passed = heldOut >= MIN_MEASURED && model.correct > 0 && precision(model) >= Math.max(MIN_PRECISION, precision(classifier));
+  const passed = heldOut >= MIN_MEASURED && model.answered >= MIN_ANSWERED && precision(model) >= Math.max(MIN_PRECISION, precision(classifier));
   return { heldOut, classifier, model, passed };
 }
 
@@ -170,12 +172,13 @@ export async function askStatement(inference: Inference, pdf: PdfText): Promise<
   if (text.length > MAX_EXTRACT_CHARS) throw new BadAnswer("the document is too long; not sent");
   const res = await inference.complete({ system: STATEMENT_SYSTEM, prompt: `<document>\n${text}\n</document>`, schema: STATEMENT_SCHEMA, maxTokens: 16000, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
   const a = res.json as { opening: number; closing: number; currency: string; bookings: { date: string; amount: number; text: string }[] };
-  if (!a.bookings.length) throw new BadAnswer("no statement was found");
   if (a.bookings.length > MAX_EXTRACT_BOOKINGS) throw new BadAnswer("too many bookings");
   // Postgres takes no NUL.
   const clean = (s: string) => s.replaceAll("\u0000", "").trim().slice(0, 200);
   const bookings = a.bookings.map((b) => ({ date: isoDay(b.date), amount: b.amount, text: clean(b.text) }));
   const currency = clean(a.currency).toUpperCase().slice(0, 3);
+  // No statement in the document is an answer, kept like any other: asking again would not change it.
+  if (!bookings.length) return { opening: 0, closing: 0, currency, bookings, checks: [], reconciled: false, model: res.model.slice(0, 200) };
   const printed = printedAmounts(lines);
   const found = (xs: number[]) => xs.filter((x) => printed.has(Math.abs(x))).length;
   const statement: ParsedStatement = {
