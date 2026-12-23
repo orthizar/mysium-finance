@@ -23,7 +23,10 @@
 Documents that only confirm money already shown on a statement (single-booking
 confirmations, fund trade confirmations, interest closings) are kept as **evidence** and
 never create bookings. Counting them would count the money twice. Fund data goes to `trades`
-and `holdings`.
+and `holdings`. These and `fees` are kept twice when both documents print a depot number and the
+numbers differ, or they are private to different members. Without a number, a trade or fee is the
+same row when its content is, a holding when date and security are. A fee with a number and one
+without are two rows.
 
 ## Storing originals
 
@@ -105,8 +108,9 @@ bookings or spending totals; it only says what part of that money was a cost.
   the fee kind and a sequence number inside the document, never the file. The same document
   uploaded twice counts once; two identical fees in one document, or in two depots, stay apart.
 - The depot number is read where a line says `Depot-Nr.` or `Depotnummer`, and stored on the
-  fee. Without one, the same fee on the same day in two different files is taken to be one
-  re-issued document, as trades are.
+  fee and the trade. Without one, the same fee on the same day in two different files is taken to be
+  one re-issued document, as trades are. A fee with a number and one without are both kept, as a
+  possible duplicate.
 - Migration `006_fees.sql` backfills fees from trades already stored, with the same rules.
 
 `GET /v1/fees` returns totals per year and kind (summed as bigint in `totalFees`). Each `amount` is integer Rappen as a string
@@ -274,8 +278,9 @@ Known limits (accepted): privacy hides contents, not existence.
 - A payback income can be linked once: if anna links a shared income to her private expense, bea's
   later attempt to link it to a shared expense is accepted but is a silent no-op.
 - Any member's private upload can claim an IBAN first.
-- Evidence rows share household-wide unique keys: an identical trade, fee or holding recorded
-  privately by one member makes another member's identical shared row a silent no-op. The worker acts for a household,
+- Evidence rows are never counted twice for a person: a row another member recorded privately makes
+  the same shared row a silent no-op. (A fee with a depot number and one without are both kept.)
+  The worker acts for a household,
 not a person, so parsing and categorising see private rows of that one household
 (`householdOf`); a categorise job's payload is `{ householdId }`, and a job an older backend queued
 with `{ owner }` is resolved once through `households.legacy_owner`: since migration 009 that
