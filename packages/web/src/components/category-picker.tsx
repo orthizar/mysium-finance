@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { call, saveError } from "@/lib/call";
 
 export interface Option {
   id: string;
@@ -16,12 +17,9 @@ export function CategoryPicker({ txnId, value, options, groups, merchant }: { tx
   const [error, setError] = useState<string>();
   const save = (category: string) =>
     start(async () => {
-      const r = await fetch(`/api/v1/transactions/${txnId}/category`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ category, similar }),
-      });
-      if (!r.ok) setError("Could not save");
+      setError(undefined);
+      const r = await call("POST", `/transactions/${txnId}/category`, { category, similar });
+      if (!r.ok) setError(saveError(r));
       else router.refresh();
     });
   return (
@@ -47,7 +45,7 @@ export function CategoryPicker({ txnId, value, options, groups, merchant }: { tx
           Always for {merchant}
         </label>
       )}
-      {error && <span role="alert" className="text-sm text-critical">{error}</span>}
+      {error && <span role="alert" className="text-sm text-critical-ink">{error}</span>}
     </div>
   );
 }

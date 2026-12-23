@@ -18,6 +18,8 @@ COPY packages/web/package.json packages/web/
 RUN bun install --frozen-lockfile --production --filter '@finance/server'
 COPY packages/core packages/core
 COPY packages/server packages/server
+# A new `files` volume copies the ownership of this directory; without it, it belongs to root and uploads fail.
+RUN mkdir -p /data/files && chown 99:100 /data/files
 USER 99:100
 EXPOSE 8080
 ENTRYPOINT ["bun", "run", "--cwd", "packages/server"]

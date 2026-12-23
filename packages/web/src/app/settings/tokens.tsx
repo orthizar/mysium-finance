@@ -66,7 +66,7 @@ export function Tokens({ initial }: { initial: Token[] }) {
         </div>
       )}
       {error && (
-        <p role="alert" className="text-sm text-critical">
+        <p role="alert" className="text-sm text-critical-ink">
           {error}
         </p>
       )}
@@ -79,7 +79,7 @@ export function Tokens({ initial }: { initial: Token[] }) {
                 Created {day(t.created_at)} · {t.last_used_at ? `last used ${day(t.last_used_at)}` : "never used"}
               </p>
             </div>
-            <button type="button" onClick={() => revoke(t.id)} className="min-h-11 rounded-lg px-3 text-sm text-critical">
+            <button type="button" onClick={() => revoke(t.id)} className="min-h-11 rounded-lg px-3 text-sm text-critical-ink">
               Revoke
             </button>
           </li>
