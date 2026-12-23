@@ -1,16 +1,21 @@
 /**
- * The parser plug-in contract (RFC 0005). A parser is a module in `<institution>/<doc>/` that
- * exports one `parser`. It reads positioned words and reports the document's own checks; whether
+ * The parser plug-in contract (RFC 0005). A parser is a module that exports one `parser`: PDF
+ * parsers in `<institution>/<doc>/`, camt.053 and CSV in `camt053.ts` and `csv.ts`. It reads a document and reports the document's own checks; whether
  * the result reconciles is decided by the host (host.ts), never by the parser.
  */
 import { wordLines, type PdfText } from "../pdf";
-import type { ParsedDoc } from "./common";
+import type { ParsedDoc, ParsedStatement } from "./common";
+import type { CsvMapping } from "./csv";
 
 export interface DocInput {
   name: string;
   mime: string;
   /** Positioned words from extractWords(). */
   pdf?: PdfText;
+  /** The content of a text document (camt.053 XML, CSV): raw bytes, or text already decoded. */
+  data?: string | Uint8Array;
+  /** How to read a CSV export. */
+  mapping?: CsvMapping;
 }
 
 export interface Detection {
@@ -18,20 +23,26 @@ export interface Detection {
   reason: string;
 }
 
-export type ParseResult = ParsedDoc;
+/** A document that may hold several statements (camt.053) returns them all; the host gates each. */
+export type ParseResult = ParsedDoc | ParsedStatement[];
 
-export interface Parser {
-  /** "<institution>.<doc>"; also the directory: "postfinance.rep" lives in postfinance/rep/. */
+export interface Parser<R extends ParseResult = ParseResult> {
+  /**
+   * "<institution>.<doc>"; also the directory: "postfinance.rep" lives in postfinance/rep/.
+   * "camt053" and "csv" have no institution; their directories hold only README and fixtures.
+   */
   id: string;
   /** Short name stored in files.kind. */
   kind: string;
+  /** What parse() reads: positioned PDF words (`pdf`, the default) or a text document (`data`). */
+  input?: "text";
   institution: string;
   country: "CH";
   docType: "statement" | "card" | "evidence" | "tax" | "insurance" | "salary";
   /** Pure and fast, no I/O. */
   detect(doc: DocInput): Detection | null;
   /** Pure; throws only on malformed input. */
-  parse(doc: DocInput): ParseResult;
+  parse(doc: DocInput): R;
 }
 
 /**

@@ -1,0 +1,68 @@
+[
+  {
+    "kind": "account",
+    "account": "CH9300762011623852957",
+    "periodStart": "2025-01-01",
+    "periodEnd": "2025-01-31",
+    "opening": 100000,
+    "closing": 295725,
+    "txns": [
+      {
+        "date": "2025-01-25",
+        "amount": 200000,
+        "currency": "CHF",
+        "text": "MUSTER AG",
+        "details": [],
+        "boxes": []
+      },
+      {
+        "date": "2025-01-28",
+        "amount": -4275,
+        "currency": "CHF",
+        "text": "Pizzeria Roma",
+        "details": [],
+        "boxes": []
+      }
+    ],
+    "checks": [
+      {
+        "name": "account found",
+        "expected": 1,
+        "actual": 1,
+        "ok": true
+      },
+      {
+        "name": "opening and closing balance found",
+        "expected": 1,
+        "actual": 1,
+        "ok": true
+      },
+      {
+        "name": "every booked entry readable",
+        "expected": 0,
+        "actual": 0,
+        "ok": true
+      },
+      {
+        "name": "every date readable",
+        "expected": 0,
+        "actual": 0,
+        "ok": true
+      },
+      {
+        "name": "account is in CHF (other currencies are not supported)",
+        "expected": 1,
+        "actual": 1,
+        "ok": true
+      },
+      {
+        "name": "opening + entries = closing",
+        "expected": 295725,
+        "actual": 295725,
+        "ok": true,
+        "kind": "total"
+      }
+    ],
+    "reconciled": true
+  }
+]
