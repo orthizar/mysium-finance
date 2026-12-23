@@ -6,7 +6,7 @@ import { day, money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
 import { PrivateBadge } from "@/components/private-badge";
 import { Review, type ReviewTxn } from "./review";
-import { Reading, Scan, type ScanInfo } from "./scan";
+import { Reading, Replace, Scan, type ScanInfo } from "./scan";
 
 interface Detail {
   file: { id: string; name: string; kind: string; mime: string; private?: boolean };
@@ -25,6 +25,7 @@ interface Detail {
       periodEnd?: string;
       scan?: ScanInfo & { lines: { date: string; amount: number; text: string; details: string[]; boxes: ReviewTxn["boxes"] }[] };
       replacedBy?: string;
+      replaces?: string[];
       unmoved?: { date: string; amount: number; text: string; what: string }[];
     };
     error: string | null;
@@ -90,6 +91,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
           ))}
         </ul>
       )}
+      {!!p?.summary.replaces?.length && !reading && <Replace fileId={d.file.id} scans={p.summary.replaces} />}
       {p && scan && !reading && (
         <Scan fileId={d.file.id} scan={scan} account={p.summary.account ?? ""} period={[p.summary.periodStart, p.summary.periodEnd]} opening={p.summary.opening ?? 0} closing={p.summary.closing ?? 0} />
       )}

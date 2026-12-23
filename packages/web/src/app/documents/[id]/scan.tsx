@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -122,6 +123,54 @@ export function Scan({
         onConfirm={() => (scan.booked ? send("unbook-scan") : send("confirm-scan", { hash: scan.hash, newAccount: isNew }))}
       >
         <p>{scan.booked ? "The bookings from this scan are removed. The file stays and can be booked again." : "The lines become bookings. You confirm that they match the image."}</p>
+      </ConfirmDialog>
+    </section>
+  );
+}
+
+/** A text PDF that would take a scan's place waits for the person. */
+export function Replace({ fileId, scans }: { fileId: string; scans: string[] }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  return (
+    <section aria-label="Replace scan bookings" className="space-y-3 rounded-xl border border-border bg-card p-4 text-sm">
+      <h2 className="font-medium">Bookings from a scan cover this period</h2>
+      <p className="text-muted-foreground">Check the scan and this document. Replacing removes the scan bookings and books this one instead.</p>
+      <div className="flex flex-wrap items-center gap-3">
+        {scans.map((id, i) => (
+          <Link key={id} href={`/documents/${id}`} className="inline-flex min-h-11 items-center text-brand-ink underline">
+            Open scan {scans.length > 1 ? i + 1 : ""}
+          </Link>
+        ))}
+        <button type="button" onClick={() => setOpen(true)} className="min-h-11 rounded-lg bg-primary px-4 font-medium text-primary-foreground">
+          Replace scan bookings
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="text-critical">
+          {error}
+        </p>
+      )}
+      <ConfirmDialog
+        open={open}
+        title="Replace scan bookings?"
+        confirmLabel="Replace"
+        danger
+        busy={busy}
+        onCancel={() => setOpen(false)}
+        onConfirm={async () => {
+          setBusy(true);
+          setError(undefined);
+          const r = await call("POST", `/files/${encodeURIComponent(fileId)}/replace-scans`, { scans });
+          setBusy(false);
+          setOpen(false);
+          if (!r.ok) setError(r.status === 401 ? "You are signed out." : "That did not work. Reload the page and check again.");
+          router.refresh();
+        }}
+      >
+        <p>The bookings read from the scan are removed and this document is booked.</p>
       </ConfirmDialog>
     </section>
   );

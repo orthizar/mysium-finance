@@ -1,11 +1,11 @@
-import type { Extracted, ParsedDoc } from "@finance/core";
+import { withCtx, type Extracted, type ParsedDoc } from "@finance/core";
 import { expect, test } from "bun:test";
 import { Hono } from "hono";
 
-import { addFile, asOwner, hid, integration, ownerMiddleware, parseFile, routes } from "./int-support";
+import { addFile, appOf, asOwner, hid, integration, ownerMiddleware, parseFile, routes } from "./int-support";
 import type { Env } from "./identity";
 import { fileRoutes } from "./routes/files";
-import { SCAN_BLOCKED, SCAN_CHANGED, SCAN_CONFIRM, SCAN_REPLACED } from "./scan";
+import { SCAN_BLOCKED, SCAN_CHANGED, SCAN_CONFIRM, SCAN_REPLACE, SCAN_REPLACED } from "./scan";
 
 // RFC 0009: statements read from a scan book only after a person confirms, and nothing is ever
 // counted twice, whatever arrives first. Synthetic data only: MUSTER ANNA, Pizzeria Roma, example IBANs.
@@ -70,6 +70,17 @@ integration("statements from scans", (database) => {
     expect((await confirm(owner, id)).status).toBe(200);
     await scan(id, d);
   };
+  const queued = async () => (await sql()`select payload->>'fileId' as f from jobs where kind = 'parse' order by id`).map((r) => r.f as string);
+  /** A text PDF over a scan: held, then confirmed by the person, then read by the worker with that confirmation. */
+  const replacing = async (owner: string, id: string, d: ParsedDoc) => {
+    await original(id, d);
+    const scans = (await current(id)).summary.replaces as string[];
+    expect(scans.length).toBeGreaterThan(0);
+    await sql()`delete from jobs`;
+    expect((await http(owner, "POST", `/files/${id}/replace-scans`, { scans })).status).toBe(200);
+    const [j] = await sql()`select payload from jobs where payload->>'fileId' = ${id}`;
+    await parseFile(sql(), id, texted, () => d, { replace: j!.payload.replace });
+  };
   const rows = async (owner: string) =>
     (await sql()`select booking_date::text as d, amount::int as a from transactions where household_id = ${hid(sql(), owner)} order by booking_date, amount`).map((r) => `${r.d} ${r.a}`);
   const once = (txns: T[]) => txns.map((t) => `${t[0]} ${t[1]}`).sort();
@@ -102,8 +113,10 @@ integration("statements from scans", (database) => {
     await scan(id, doc(cancelling));
     expect(await rows("s-changed")).toEqual([]);
     expect(await current(id)).toMatchObject({ status: "review", error: SCAN_CHANGED });
-    await scan(id, doc(JAN)); // the confirmed reading again
-    expect(await rows("s-changed")).toEqual(once(JAN));
+    // The refused confirmation is gone: the old reading does not come back unasked.
+    expect((await sql()`select ocr_confirmed from files where id = ${id}`)[0]!.ocr_confirmed).toBeNull();
+    await scan(id, doc(JAN));
+    expect(await rows("s-changed")).toEqual([]);
   });
 
   test("a reparse keeps a hand-set category", async () => {
@@ -123,7 +136,7 @@ integration("statements from scans", (database) => {
     expect((await call(owner, "POST", `/transactions/${dinner}/category`, { category: "food.restaurants" })).status).toBe(200);
     expect((await call(owner, "POST", `/transactions/${dinner}/reimbursements`, { incomeId: await idOf(owner, "2025-01-12") })).status).toBe(200);
     const o = await file(owner, "konto.pdf");
-    await original(o, doc(JAN));
+    await replacing(owner, o, doc(JAN));
     expect(await rows(owner)).toEqual(once(JAN));
     expect(await statementsOf(owner)).toEqual([{ file_id: o, via_ocr: false }]);
     expect((await sql()`select text, category_id, category_source from transactions where file_id = ${o} and booking_date = '2025-01-10'`)[0]).toMatchObject({ text: DINNER[2], category_id: "food.restaurants", category_source: "user" } as never);
@@ -146,7 +159,7 @@ integration("statements from scans", (database) => {
     await book(owner, s, doc(twins));
     await sql()`update transactions set category_id = 'food.restaurants', category_source = 'user' where id = (select id from transactions where file_id = ${s} limit 1)`;
     const o = await file(owner, "konto.pdf");
-    await original(o, doc(twins));
+    await replacing(owner, o, doc(twins));
     await original(o, doc(twins));
     expect(await rows(owner)).toEqual(once(twins));
     expect((await current(o)).summary.unmoved).toEqual([{ date: "2025-01-20", amount: -500, text: "kaffee", what: "category" }]);
@@ -176,7 +189,7 @@ integration("statements from scans", (database) => {
     expect(await rows(owner)).toEqual(once(JAN));
   });
 
-  test("scan and original parsed at the same time: once, the original's", async () => {
+  test("scan and original parsed at the same time: once", async () => {
     for (const owner of ["s-conc-1", "s-conc-2", "s-conc-3"]) {
       const s = await file(owner, "scan.pdf");
       await scan(s, doc(MISREAD));
@@ -184,7 +197,7 @@ integration("statements from scans", (database) => {
       const o = await file(owner, "konto.pdf");
       await Promise.all([scan(s, doc(MISREAD)), original(o, doc(JAN))]);
       expect(await rows(owner)).toEqual(once(JAN));
-      expect(await statementsOf(owner)).toEqual([{ file_id: o, via_ocr: false }]);
+      expect((await statementsOf(owner)).length).toBe(1);
     }
   });
 
@@ -225,8 +238,9 @@ integration("statements from scans", (database) => {
     expect(await failed(o)).toEqual(["no partly overlapping scan (remove the bookings of scan.pdf first)"]);
     await sql()`delete from jobs`;
     expect((await http(owner, "POST", `/files/${s}/unbook-scan`)).status).toBe(200);
-    expect((await sql()`select payload->>'fileId' as f from jobs where kind = 'parse' order by id`).map((r) => r.f)).toEqual([s, o]);
+    expect(await queued()).toEqual([s]);
     await scan(s, doc(JAN));
+    expect(await queued()).toEqual([s, o]);
     await original(o, doc(wide, half));
     expect(await rows(owner)).toEqual(once(wide));
     expect(await statementsOf(owner)).toEqual([{ file_id: o, via_ocr: false }]);
@@ -314,7 +328,7 @@ integration("statements from scans", (database) => {
     // Anna's own original replaces her scan, and it stays private.
     const mine = await file("s-priv", "mine.pdf");
     await sql()`update files set private_to = ${anna.userId}, uploaded_by = ${anna.userId} where id = ${mine}`;
-    await original(mine, doc(JAN, { account: IBAN2 }));
+    await replacing("s-priv", mine, doc(JAN, { account: IBAN2 }));
     expect(await rows("s-priv")).toEqual(once(JAN));
     expect((await sql()`select distinct private_to from transactions where file_id = ${mine}`).map((r) => r.private_to)).toEqual([anna.userId]);
   });
@@ -355,6 +369,132 @@ integration("statements from scans", (database) => {
     await parseFile(sql(), image, scanned, () => doc(JAN), { scansOnly: true });
     expect(await rows(owner)).toEqual([]);
     expect(await current(image)).toMatchObject({ error: SCAN_CONFIRM });
+  });
+
+  test("a text PDF never replaces a scan unasked", async () => {
+    const owner = "s-hold";
+    const s = await file(owner, "scan.pdf");
+    await book(owner, s, doc(JAN));
+    const o = await file(owner, "searchable.pdf");
+    await original(o, doc(MISREAD));
+    await original(o, doc(MISREAD));
+    expect(await statementsOf(owner)).toEqual([{ file_id: s, via_ocr: true }]);
+    expect(await rows(owner)).toEqual(once(JAN));
+    expect(await current(o)).toMatchObject({ status: "review", error: SCAN_REPLACE, summary: { replaces: [s] } });
+    expect((await http(owner, "POST", `/files/${o}/replace-scans`, { scans: [] })).json.code).toBe("changed");
+    expect((await http("s-stranger2", "POST", `/files/${o}/replace-scans`, { scans: [s] })).status).toBe(404);
+    // A confirmation for other scans than the ones it would delete does nothing.
+    await parseFile(sql(), o, texted, () => doc(MISREAD), { replace: { scans: [crypto.randomUUID()], userId: (await asOwner(sql(), owner)).userId } });
+    expect(await statementsOf(owner)).toEqual([{ file_id: s, via_ocr: true }]);
+  });
+
+  test("an original waiting for a scan is read again whenever the scan's bookings go", async () => {
+    const owner = "s-requeue";
+    const s = await file(owner, "scan.pdf");
+    await book(owner, s, doc(JAN));
+    const o = await file(owner, "konto.pdf");
+    await original(o, doc(JAN));
+    // Read again with the same result: nothing to wake.
+    await sql()`delete from jobs`;
+    await scan(s, doc(JAN));
+    expect(await queued()).toEqual([]);
+    await scan(s, doc([DINNER])); // a changed reading returns the scan to review
+    expect(await queued()).toEqual([o]);
+    await sql()`delete from jobs`;
+    await book(owner, s, doc(JAN));
+    await original(o, doc(JAN));
+    await sql()`delete from jobs`;
+    await sql()`delete from statements where file_id = ${s}`; // any other path, outside a parse
+    expect(await queued()).toEqual([]); // no household context: nothing is woken for anybody
+    await sql()`delete from transactions where file_id = ${s}`;
+    await sql()`update files set ocr_confirmed = null where id = ${s}`;
+    await book(owner, s, doc(JAN));
+    await original(o, doc(JAN));
+    await sql()`delete from jobs`;
+    const { householdId, userId } = await asOwner(sql(), owner);
+    await withCtx(appOf(sql()), { householdId, userId }, async (tx) => {
+      await tx`delete from transactions where file_id = ${s}`;
+      await tx`delete from statements where file_id = ${s}`;
+    });
+    expect(await queued()).toEqual([o]);
+  });
+
+  test("a camt or CSV original dated from its bookings still replaces the scan it covers", async () => {
+    // A camt.053 (or CSV) period runs from the first to the last booking, inside the scan's month.
+    const inner = { start: "2025-01-10", end: "2025-01-20" };
+    const camt = async (owner: string, d: ParsedDoc) => {
+      const id = await file(owner, "jan.xml");
+      await original(id, d);
+      return id;
+    };
+    // Same bookings by date and amount, whatever the balances of the export say.
+    let s = await file("s-derived", "scan.pdf");
+    await book("s-derived", s, doc(MISREAD));
+    let o = await camt("s-derived", doc(JAN, { ...inner, opening: 5 }));
+    expect((await current(o)).summary.replaces).toEqual([s]);
+    // Same balances and every scanned booking inside the period (an amount the scan misread and that cancels).
+    s = await file("s-derived2", "scan.pdf");
+    await book("s-derived2", s, doc([["2025-01-10", -8100, "x"], ["2025-01-12", 4100, "y"], COFFEE]));
+    o = await camt("s-derived2", doc(JAN, inner));
+    expect((await current(o)).summary.replaces).toEqual([s]);
+    // Neither: a booking of the scan the export does not have. Nothing is touched.
+    s = await file("s-derived3", "scan.pdf");
+    await book("s-derived3", s, doc(JAN));
+    o = await camt("s-derived3", doc([DINNER, BACK], { start: "2025-01-10", end: "2025-01-12" }));
+    expect((await current(o)).summary.blockedBy).toEqual([s]);
+    expect(await rows("s-derived3")).toEqual(once(JAN));
+  });
+
+  test("a CSV export dated from its bookings replaces the scan, once", async () => {
+    const owner = "s-csv";
+    const { householdId } = await asOwner(sql(), owner);
+    const s = await file(owner, "scan.pdf");
+    await book(owner, s, doc([["2025-01-05", -500, "Kaffec"]]));
+    const mapping = { name: "Example Bank", account: IBAN, accountAnchor: { line: 0, column: 2 }, delimiter: ";", skipLines: 2, openingBalance: { line: 0, column: 1 }, closingBalance: { line: 1, column: 1 }, columns: { date: "Date", text: ["Text"], amount: "Amount", balance: "Balance" }, dateFormat: "DD.MM.YYYY", number: { thousands: "'", decimal: "." }, sign: "signed", order: "oldest-first" };
+    await sql()`insert into settings (household_id, key, value) values (${householdId}, 'csv_mappings', ${sql().json([mapping])})`;
+    const o = await addFile(sql(), owner, "jan.csv", "csv", "text/csv", [`Opening;1'000.00;${IBAN}`, "Closing;995.00", "Date;Text;Amount;Balance", "05.01.2025;Kaffee;-5.00;995.00"].join("\n"));
+    await parseFile(sql(), o);
+    expect(await statementsOf(owner)).toEqual([{ file_id: o, via_ocr: false }]);
+    expect(await rows(owner)).toEqual(["2025-01-05 -500"]);
+  });
+
+  test("a booked scan read the same again keeps its bookings, whatever arrived since", async () => {
+    const owner = "s-rebook";
+    const jan = await file(owner, "jan.pdf");
+    await book(owner, jan, doc(JAN));
+    const feb = await file(owner, "feb.pdf");
+    await original(feb, doc(FEB, february(AFTER_JAN + 999))); // does not chain with the scan
+    await scan(jan, doc(JAN));
+    expect(await rows(owner)).toEqual(once([...JAN, ...FEB]));
+    expect(await current(jan)).toMatchObject({ status: "ok", summary: { count: 3 } });
+  });
+
+  test("a refused confirmation is cleared", async () => {
+    const owner = "s-refused";
+    const s = await file(owner, "scan.pdf");
+    await scan(s, doc(JAN));
+    await confirm(owner, s);
+    const o = await file(owner, "konto.pdf");
+    await original(o, doc(JAN));
+    await scan(s, doc(JAN));
+    expect((await sql()`select ocr_confirmed from files where id = ${s}`)[0]!.ocr_confirmed).toBeNull();
+    // Also when the parser cannot read it at all.
+    await sql()`update files set ocr_confirmed = ${`${"0".repeat(64)}:${crypto.randomUUID()}:`} where id = ${s}`;
+    await parseFile(sql(), s, scanned, () => undefined);
+    expect((await sql()`select ocr_confirmed from files where id = ${s}`)[0]!.ocr_confirmed).toBeNull();
+  });
+
+  test("read scans again keeps what replaced a scan", async () => {
+    const owner = "s-replaced-again";
+    const s = await file(owner, "scan.pdf");
+    await book(owner, s, doc(JAN));
+    const o = await file(owner, "konto.pdf");
+    await replacing(owner, o, doc(JAN));
+    await parseFile(sql(), s, scanned, () => doc(JAN), { scansOnly: true });
+    await parseFile(sql(), s, async () => ({ pdf: { pages: [], words: [] }, ocr: false, note: "OCR engine not available" }), undefined, { scansOnly: true });
+    await parseFile(sql(), s, scanned, () => doc(JAN), { scansOnly: true });
+    expect(await current(s)).toMatchObject({ status: "review", error: SCAN_REPLACED, summary: { replacedBy: o } });
+    expect(await rows(owner)).toEqual(once(JAN));
   });
 
   test("a confirmed scan keeps its bookings when it cannot be read this time", async () => {

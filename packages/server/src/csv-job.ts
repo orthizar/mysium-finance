@@ -69,7 +69,7 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
       ? accountRegistered()
       : await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId, file.privateTo ?? file.uploadedBy);
     // Scans of the period are replaced by this original, or keep it in review (RFC 0009).
-    const scans = cover.ok ? await scansUnder(tx, hid, r.account, r, fileId, file.privateTo ?? file.uploadedBy) : undefined;
+    const scans = cover.ok ? await scansUnder(tx, hid, r, fileId, file.privateTo ?? file.uploadedBy) : undefined;
     const checks = [...r.checks, cover, ...(scans && !scans.check.ok ? [scans.check] : [])];
     const [last] = await tx.select({ summary: parses.summary }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid), eq(parses.current, true)));
     const listed = (last?.summary as { unmoved?: unknown[] } | undefined)?.unmoved ?? [];

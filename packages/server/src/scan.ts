@@ -15,6 +15,7 @@ export const SCAN_CONFIRM = "read from a scan: compare every line with the image
 export const SCAN_CHANGED = "the scan was read differently from what was confirmed: check it again";
 export const SCAN_BLOCKED = "read from a scan; it cannot be booked, see the failed checks";
 export const SCAN_REPLACED = "replaced by a text original for the same period";
+export const SCAN_REPLACE = "would replace bookings read from a scan: confirm below to replace them";
 
 const isoDay = (s: string | undefined): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
 const dayAfter = (s: string) => new Date(Date.parse(s) + 86_400_000).toISOString().slice(0, 10);
@@ -123,29 +124,52 @@ export const scanLines = (r: ParsedStatement): ScanSummary["lines"] => r.txns.ma
 
 export interface Coverage {
   check: Check;
-  /** Scans lying wholly inside the period. */
+  /** Scans whose bookings the original holds: it may take their place. */
   covered: string[];
   /** Scans only partly inside it: a person has to remove their bookings first. */
   partial: string[];
 }
 
 /**
- * The scanned statements of the account that a text original's period touches. Call after
- * `coverageOf`, which takes the account's lock. The failed check names a partly overlapping scan
- * where the original's viewer may see it.
+ * The scanned statements of the account that a text original's period touches. A scan is covered,
+ * and so may be deleted for the original, when its bookings are certainly in the original: the
+ * period lies inside the original's; or (a camt.053 or CSV period runs from booking to booking) the
+ * balances are equal and every scanned booking is dated inside the original's period; or every
+ * scanned booking has its own booking of the same date and amount in the original. Booking text is
+ * never compared. Call after `coverageOf`, which takes the account's lock. The failed check names a
+ * partly overlapping scan where the original's viewer may see it.
  */
-export async function scansUnder(tx: Tx, householdId: string, account: string, p: { periodStart?: string; periodEnd?: string; opening: number; closing: number }, exceptFile: string, viewer: string | null): Promise<Coverage> {
-  const own = { start: p.periodStart, end: p.periodEnd, opening: p.opening, closing: p.closing };
-  const hits = (await statementsOf(tx, householdId, normaliseAccount(account), exceptFile)).filter((s) => s.viaOcr && collides(own, s));
-  const covers = (s: StoredRow) => !!own.start && !!own.end && !!s.start && !!s.end && own.start <= s.start && own.end >= s.end;
-  const partial = [...new Set(hits.filter((s) => !covers(s)).map((s) => s.fileId))];
+export async function scansUnder(tx: Tx, householdId: string, r: ParsedStatement, exceptFile: string, viewer: string | null): Promise<Coverage> {
+  const own = { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing };
+  const hits = (await statementsOf(tx, householdId, normaliseAccount(r.account), exceptFile)).filter((s) => s.viaOcr && collides(own, s));
+  // Each booking of the original stands for one scanned booking only.
+  const left = new Map<string, number>();
+  for (const t of r.txns) left.set(`${t.date}|${t.amount}`, (left.get(`${t.date}|${t.amount}`) ?? 0) + 1);
+  const covered = new Set<string>();
+  const partial = new Set<string>();
+  for (const s of hits) {
+    const lines = await tx
+      .select({ date: transactions.bookingDate, amount: transactions.amount })
+      .from(transactions)
+      .where(and(eq(transactions.householdId, householdId), eq(transactions.fileId, s.fileId)));
+    const want = new Map<string, number>();
+    for (const t of lines) want.set(`${t.date}|${t.amount}`, (want.get(`${t.date}|${t.amount}`) ?? 0) + 1);
+    const dated = !!own.start && !!own.end;
+    const within = dated && !!s.start && !!s.end && own.start! <= s.start && own.end! >= s.end;
+    const balanced = dated && s.opening === own.opening && s.closing === own.closing && lines.every((t) => t.date >= own.start! && t.date <= own.end!);
+    const matched = lines.length > 0 && [...want].every(([k, n]) => (left.get(k) ?? 0) >= n);
+    if (within || balanced || matched) {
+      covered.add(s.fileId);
+      for (const [k, n] of want) left.set(k, Math.max(0, (left.get(k) ?? 0) - n));
+    } else partial.add(s.fileId);
+  }
   const names: string[] = [];
   for (const id of partial) {
     const [f] = await tx.select({ name: files.name }).from(files).where(and(eq(files.id, id), visibleTo(files, householdId, viewer)));
     names.push(f?.name ?? "a scan of another member");
   }
   const name = names.length ? `no partly overlapping scan (remove the bookings of ${names.join(", ")} first)` : "no partly overlapping scan";
-  return { check: check(name, 0, partial.length), covered: [...new Set(hits.filter(covers).map((s) => s.fileId))], partial };
+  return { check: check(name, 0, partial.size), covered: [...covered], partial: [...partial] };
 }
 
 /**

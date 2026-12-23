@@ -140,7 +140,27 @@ export function fileRoutes() {
     return c.json({ queued: true });
   });
 
-  /** Take back a scan's bookings: the confirmation is dropped and the file read again; originals it held back follow. */
+  /** A text PDF held back because it would take a scan's place: the person has seen which and confirms. */
+  app.post("/files/:id/replace-scans", async (c) => {
+    const ctx = ctxOf(c);
+    const d = dbOf(c);
+    const body = await c.req.json<{ scans?: unknown }>().catch(() => ({}) as { scans?: unknown });
+    const [row] = await d
+      .select({ id: files.id, summary: parses.summary })
+      .from(files)
+      .innerJoin(parses, and(eq(parses.fileId, files.id), eq(parses.current, true), visible(parses, ctx)))
+      .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)));
+    if (!row) return c.json({ error: "not found" }, 404);
+    const held = (row.summary as { replaces?: string[] }).replaces ?? [];
+    const shown = Array.isArray(body.scans) ? body.scans : [];
+    // The caller must see the bookings that go: the same visibility as their account.
+    const seen = held.length ? await d.select({ file: statements.fileId }).from(statements).where(and(inArray(statements.fileId, held), eq(statements.viaOcr, true), visible(statements, ctx))) : [];
+    if (!held.length || shown.length !== held.length || !held.every((h) => shown.includes(h) && seen.some((s) => s.file === h))) return c.json({ error: "what would be replaced has changed", code: "changed" }, 409);
+    await jobs.enqueue(txOf(c), "parse", { fileId: row.id, replace: { scans: held, userId: ctx.userId } }, "cpu", ctx.householdId);
+    return c.json({ queued: true });
+  });
+
+  /** Take back a scan's bookings: the confirmation is dropped and the file read again. Originals it held back are queued by the database (022). */
   app.post("/files/:id/unbook-scan", async (c) => {
     const ctx = ctxOf(c);
     const d = dbOf(c);
@@ -153,11 +173,6 @@ export function fileRoutes() {
     if (!row) return c.json({ error: "not found" }, 404);
     await d.update(files).set({ ocrConfirmed: null }).where(and(eq(files.id, row.id), visible(files, ctx)));
     await jobs.enqueue(txOf(c), "parse", { fileId: row.id }, "cpu", ctx.householdId);
-    const held = await d
-      .select({ id: parses.fileId })
-      .from(parses)
-      .where(and(visible(parses, ctx), eq(parses.current, true), q`${parses.summary}->'blockedBy' ? ${row.id}`));
-    for (const h of held) await jobs.enqueue(txOf(c), "parse", { fileId: h.id }, "cpu", ctx.householdId);
     return c.json({ queued: true });
   });
 

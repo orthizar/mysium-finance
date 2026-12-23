@@ -73,9 +73,12 @@ a PDF that has one.
   with an adjacent statement. The user compares the lines with the image and presses *Book from
   scan* (a new account number is confirmed separately). `files.ocr_confirmed` holds a hash of what
   was confirmed: a reparse books again only for the same reading.
-- **The text original wins.** A PDF, camt.053 or CSV statement whose period covers a scanned one
-  (`statements.via_ocr`) deletes the scan's bookings and books its own, in one transaction; one
-  that only partly overlaps waits in review until the scan's bookings are removed. A hand-set
+- **The text original wins.** A camt.053 or CSV statement that holds a scanned one's bookings
+  (`statements.via_ocr`: its period covers the scan's, or the balances are equal and the bookings
+  are inside it, or every booking matches by date and amount) deletes them and books its own, in
+  one transaction. A text PDF does so only after a person confirms, since it may be a scan with a
+  text layer. Otherwise it waits in review, and is read again as soon as the scan's bookings are
+  gone (a database trigger, migration 022). A hand-set
   category or payback link moves when date and amount name exactly one booking, else it is listed.
   De-duplication of scans never compares booking texts. Before rolling back to a version without
   this, delete the booked scan files or remove their bookings.
