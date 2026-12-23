@@ -32,8 +32,9 @@ GitHub then waits for the required checks as usual. Skipped: drafts, PRs that al
 auto-merge, and heads not named `dependabot/*`.
 
 A malicious dependency release is the real risk, not the workflow. The 7-day `cooldown` in
-`dependabot.yml`, the required CI and `dependency-review.yml` are the defence. A merged bump
-still reaches users only through a release PR that a human merges.
+`dependabot.yml`, the required CI and `dependency-review.yml` are the defence. Note that nothing
+else stands between an auto-merged `deps` bump and users: it cuts a release, and the release PR
+merges by itself ([releasing.md](releasing.md)).
 
 ## Setup checklist (repository admin, one time)
 
@@ -50,9 +51,9 @@ still reaches users only through a release PR that a human merges.
 - [ ] Optional: with "Require branches to be up to date", Dependabot rebases and CI reruns; the
       next scheduled run enables auto-merge again if a push cleared it.
 
-## Known limit
+## Who merges
 
-The merge is made with `GITHUB_TOKEN`, and pushes made with it do not start other workflows.
-If `release.yml` (release-please) triggers on pushes to `main`, an auto-merged bump does not
-start it. The next human merge does. If that matters, enable auto-merge with a GitHub App token
-(the release app, see [releasing.md](releasing.md)) instead of `github.token`.
+Auto-merge is enabled with the release GitHub App's token, because a merge made with
+`GITHUB_TOKEN` starts no workflow and so no release. GitHub Actions bumps are the exception:
+they are `ci` commits, which release nothing, and merging a workflow change as the app would
+need a `workflows` permission it does not have. Forks without the app use `GITHUB_TOKEN`.
