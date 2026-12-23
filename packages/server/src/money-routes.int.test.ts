@@ -120,6 +120,9 @@ integration("money routes characterisation", (db) => {
     await world(sql, "char-c2");
     await sql`insert into rules (household_id, field, pattern, category_id) values (${hid(sql, owner)}, 'merchant', 'kiosk nord', 'food.restaurants')`;
     await sql`update transactions set category_id = 'food.restaurants', category_source = 'user', category_confidence = 1 where id = ${ids.unc2!}`;
+    // A second category: with only one the classifier abstains, and the model layer would go untested.
+    await sql`update transactions set category_id = 'income.salary', category_source = 'user', category_confidence = 1 where household_id = ${hid(sql, owner)} and text = 'Lohn'`;
+    await sql`update transactions set category_id = 'food.restaurants', category_source = 'user', category_confidence = 1 where id = (select id from transactions where household_id = ${hid(sql, owner)} and text = 'Pizzeria Roma' order by booking_date limit 1)`;
     await sql`insert into settings (household_id, key, value) values (${hid(sql, owner)}, 'auto_threshold', '0.9'::jsonb), (${hid(sql, owner)}, 'own_names', ${sql.json(["Muster Anna"] as never)})`;
     const res = await categoriseHousehold(sql, (await asOwner(sql, owner)).householdId);
     const rows = await sql`select text, counterparty, merchant, category_id, category_source, category_confidence from transactions where household_id = ${hid(sql, owner)} order by booking_date, text`;

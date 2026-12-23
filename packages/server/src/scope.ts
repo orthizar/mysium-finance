@@ -1,4 +1,4 @@
-import { alias, db, orm, schema, withCtx, type Db, type Scoped, type Sql } from "@finance/core";
+import { alias, db, orm, schema, UNCATEGORISED, withCtx, type Db, type Scoped, type Sql } from "@finance/core";
 import type { Context } from "hono";
 import type { Env } from "./identity";
 
@@ -89,3 +89,11 @@ export const householdOf = (t: InHousehold, householdId: string) => eq(t.househo
 
 /** The preset categories (household null) and the household's own. */
 export const categoriesOf = (householdId: string) => or(isNull(schema.categories.householdId), eq(schema.categories.householdId, householdId));
+
+/**
+ * False for money in that nobody has categorised: it is not known to be a refund, so it is not
+ * netted against spending. Money in under an expense category is a refund there and does net.
+ */
+export function netsSpending(t: { amount: orm.SQLWrapper; categoryId: orm.SQLWrapper }) {
+  return orm.sql`(${t.amount} <= 0 or coalesce(${t.categoryId}, ${UNCATEGORISED}) <> ${UNCATEGORISED})`;
+}

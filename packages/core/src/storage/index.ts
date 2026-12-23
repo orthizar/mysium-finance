@@ -46,7 +46,8 @@ function secret(env: Env, name: string): string {
   try {
     read = readFileSync(file, "utf8").trim();
   } catch (e) {
-    throw new Error(`cannot read ${name}_FILE: ${(e as Error).message}`);
+    // The code only: the message quotes the path, and a key pasted into the wrong variable is one.
+    throw new Error(`cannot read ${name}_FILE: ${(e as NodeJS.ErrnoException).code ?? "unknown error"}`);
   }
   if (!read) throw new Error(`${name}_FILE names an empty file`);
   return read;

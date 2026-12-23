@@ -1,10 +1,10 @@
-import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, versionOf } from "@finance/core";
+import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, UNCATEGORISED, versionOf } from "@finance/core";
 import { Hono } from "hono";
 import { ingest } from "../ingest";
 import { lockReparse } from "../keep-user-data";
 import { storageReport } from "../scrub";
 import { rawHeaders } from "../raw";
-import { categoriesOf, ctxOf, dbOf, lockPrivacy, txOf, visible, visibleIncomeIds } from "../scope";
+import { categoriesOf, ctxOf, dbOf, lockPrivacy, netsSpending, txOf, visible, visibleIncomeIds } from "../scope";
 import { MAX_UPLOAD, uploadsOf } from "../request";
 import { fail } from "./errors";
 import { blobs } from "../store";
@@ -178,7 +178,8 @@ export function fileRoutes() {
 
   /**
    * Monthly in/out by category kind: transfers between own accounts and saving/investing are
-   * neither income nor spending, and a linked payback nets its expense instead of being income.
+   * neither income nor spending, and a linked payback nets its expense instead of being income. Unlinked
+   * money in under an expense category is a refund there; uncategorised money in counts as neither.
    */
   app.get("/summary/monthly", async (c) => {
     const ctx = ctxOf(c);
@@ -189,7 +190,7 @@ export function fileRoutes() {
       .select({
         month: monthOf,
         income: q<string | null>`sum(${amount}) filter (where ${amount} > 0 and ${categories.kind} = 'income')`,
-        spending: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'expense')`,
+        spending: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'expense' and ${netsSpending(transactions)})`,
         saved: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'savings')`,
       })
       .from(transactions)
@@ -205,6 +206,8 @@ export function fileRoutes() {
       .from(reimbursements)
       .innerJoin(e, eq(e.id, reimbursements.expenseId))
       .innerJoin(i, eq(i.id, reimbursements.incomeId))
+      // Only what is spending can be netted: a payback of a transfer or a saving lowers neither.
+      .innerJoin(categories, and(eq(categories.id, q`coalesce(${e.categoryId}, ${UNCATEGORISED})`), categoriesOf(ctx.householdId), eq(categories.kind, "expense")))
       .where(and(visible(reimbursements, ctx), visible(e, ctx), visible(i, ctx)))
       .groupBy(q`1`);
     const m = new Map(back.map((b) => [b.month, Number(b.amount)]));
