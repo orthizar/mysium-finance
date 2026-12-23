@@ -3,6 +3,7 @@ const { and, eq, isNull } = orm;
 import { chosen, stillWanted, userParser } from "./choice";
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
+import { keepingUserData } from "./keep-user-data";
 import { detectAll, docTypeFor, route, type Route } from "./route";
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
 import { visibleTo, type Run } from "./scope";
@@ -103,7 +104,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   }
 
   // 3. A second short transaction writes everything; the reconcile, overlap and foreign-account decisions are made inside it.
-  await run((sql) => db(sql).transaction(async (tx) => {
+  await run((sql) => db(sql).transaction((tx) => keepingUserData(tx, file, async () => {
     const hid = file.householdId;
     if (!(await stillWanted(tx, file))) return;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
@@ -210,7 +211,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       summary: { account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length },
     });
     if (books && !taken && (cover?.ok ?? true)) await storeStatement(tx, file, r);
-  }));
+  })));
 }
 
 interface FileRow {
@@ -244,7 +245,7 @@ async function parseCamtFile(run: Run, file: FileRow) {
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
-  await run((sql) => db(sql).transaction(async (tx) => {
+  await run((sql) => db(sql).transaction((tx) => keepingUserData(tx, file, async () => {
     const hid = file.householdId;
     if (!(await stillWanted(tx, file))) return;
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
@@ -276,5 +277,5 @@ async function parseCamtFile(run: Run, file: FileRow) {
       summary: { account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length },
       error,
     });
-  }));
+  })));
 }

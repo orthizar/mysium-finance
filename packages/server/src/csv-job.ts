@@ -1,6 +1,7 @@
 import { db, decodeCsv, orm, parseCsv, schema, validateMapping, versionOf, type Check, type CsvMapping, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull } = orm;
 import { stillWanted } from "./choice";
+import { keepingUserData, lockReparse } from "./keep-user-data";
 import { accountRegistered, coverageOf, foreignAccount, storeStatement } from "./statements";
 import { type Run } from "./scope";
 import { blobs } from "./store";
@@ -61,6 +62,8 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
     // Existing bookings are replaced only by a parse that reconciles and is not already covered:
     // a deleted or edited mapping must not wipe good data, so otherwise they stay and only a review parse is recorded.
     const hid = file.householdId;
+    // Before the file row and before coverageOf's statement lock: the same order as in parse-job, or two jobs deadlock.
+    await lockReparse(tx, hid);
     if (!(await stillWanted(tx, file))) return;
     const state = (to: "parsed" | "review" | "held") => tx.update(files).set({ state: to }).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
     const review = async (checks: Check[], error: string | null, summary: object = {}, parser = "csv") => {
@@ -84,11 +87,13 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
     const summary = { account: r.account, kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
     await state(cover.ok ? "parsed" : "review");
     if (!cover.ok) return review(checks, null, summary, "csv:" + pick.mapping.name);
-    await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-    await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
-    await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
-    await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: versionOf("csv"), status: "ok", checks, pages: [], summary });
-    await storeStatement(tx, file, r);
+    await keepingUserData(tx, file, async () => {
+      await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
+      await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
+      await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
+      await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: versionOf("csv"), status: "ok", checks, pages: [], summary });
+      await storeStatement(tx, file, r);
+    });
   }));
 }
 
