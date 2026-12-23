@@ -1,10 +1,13 @@
-import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, versionOf } from "@finance/core";
+import { BlobNotFoundError, bigintsToStrings, jobs, orm, schema, UNCATEGORISED, versionOf } from "@finance/core";
 import { Hono } from "hono";
 import { ingest } from "../ingest";
+import { lockReparse } from "../keep-user-data";
+import { storageReport } from "../scrub";
 import { rawHeaders } from "../raw";
 import { asHint } from "../route";
-import { categoriesOf, ctxOf, dbOf, txOf, visible, visibleIncomeIds } from "../scope";
-import { MAX_UPLOAD } from "../request";
+import { categoriesOf, ctxOf, dbOf, lockPrivacy, netsSpending, txOf, visible, visibleIncomeIds } from "../scope";
+import { MAX_UPLOAD, uploadsOf } from "../request";
+import { fail } from "./errors";
 import { blobs } from "../store";
 
 export { MAX_UPLOAD };
@@ -15,19 +18,19 @@ const { accounts, categories, files, jobs: jobsTable, parses, reimbursements, tr
 
 /** Postgres `date` columns are read as strings; the API has always sent them as ISO timestamps (midnight UTC). */
 const asDate = (d: string | null) => (d === null ? null : new Date(d));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const month = (col: typeof transactions.bookingDate) => q<string>`to_char(date_trunc('month', ${col}), 'YYYY-MM')`;
 
-/** Files (upload, list, detail, raw, reparse), the transaction list and the monthly summary. Mounted under /v1, household and user already set. */
+/** Files (upload, list, detail, raw, reparse, delete), the transaction list and the monthly summary. Mounted under /v1, household and user already set. */
 export function fileRoutes() {
   const app = new Hono<Env>();
 
   app.post("/files", async (c) => {
-    const body = await c.req.parseBody({ all: true });
-    const uploads = ([] as unknown[]).concat(body.file ?? []).filter((f): f is File => f instanceof File);
+    const uploads = await uploadsOf(c);
     if (!uploads.length) return c.json({ error: "no file" }, 400);
     if (uploads.reduce((a, f) => a + f.size, 0) > MAX_UPLOAD) return c.json({ error: "too large" }, 413);
     const results = [];
-    const hint = asHint(body.hint);
+    const hint = asHint((await c.req.parseBody({ all: true })).hint);
     for (const f of uploads) results.push(...(await ingest(txOf(c), ctxOf(c), { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), source: "web", hint })));
     return c.json({ results });
   });
@@ -116,6 +119,31 @@ export function fileRoutes() {
     return c.json({ queued: true });
   });
 
+  /**
+   * Delete a file: its row and, by cascade, its parses, statements, bookings, trades, holdings and fees.
+   * The worker removes the original after this commits, if no household has a file with the same bytes.
+   */
+  app.delete("/files/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!UUID.test(id)) return fail(c, "not_found");
+    const ctx = ctxOf(c);
+    const sql = txOf(c);
+    await lockReparse(dbOf(c), ctx.householdId); // no parse is moving what a person entered; taken before any row lock, as a parse does
+    await lockPrivacy(sql, ctx.householdId); // no account turns private between the check and the delete
+    // The row lock holds off a parse that is writing this file's bookings.
+    const [file] = await dbOf(c).select({ sha256: files.sha256 }).from(files).where(and(eq(files.id, id), visible(files, ctx))).for("update");
+    if (!file) return fail(c, "not_found");
+    // Nobody links a payback to these bookings between the check and the delete.
+    await dbOf(c).select({ id: transactions.id }).from(transactions).where(and(eq(transactions.fileId, id), visible(transactions, ctx))).for("update");
+    const [others] = await sql`select file_has_foreign_private_rows(${id}) as found`;
+    if (others?.found !== false) return fail(c, "others_private");
+    // What another document also shows was stored once: read those again when this one is gone.
+    for (const f of await sql`select files_supporting(${id}) as id`) await jobs.enqueue(sql, "parse", { fileId: f.id }, "cpu", ctx.householdId);
+    await dbOf(c).delete(files).where(and(eq(files.id, id), visible(files, ctx)));
+    await jobs.enqueue(sql, "blob-delete", { sha256: file.sha256 }, "cpu", ctx.householdId);
+    return c.json({ deleted: true });
+  });
+
   app.get("/transactions", async (c) => {
     const text = c.req.query("q")?.trim();
     const limit = Math.min(Number(c.req.query("limit") ?? 100), 500);
@@ -153,7 +181,8 @@ export function fileRoutes() {
 
   /**
    * Monthly in/out by category kind: transfers between own accounts and saving/investing are
-   * neither income nor spending, and a linked payback nets its expense instead of being income.
+   * neither income nor spending, and a linked payback nets its expense instead of being income. Unlinked
+   * money in under an expense category is a refund there; uncategorised money in counts as neither.
    */
   app.get("/summary/monthly", async (c) => {
     const ctx = ctxOf(c);
@@ -164,7 +193,7 @@ export function fileRoutes() {
       .select({
         month: monthOf,
         income: q<string | null>`sum(${amount}) filter (where ${amount} > 0 and ${categories.kind} = 'income')`,
-        spending: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'expense')`,
+        spending: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'expense' and ${netsSpending(transactions)})`,
         saved: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'savings')`,
       })
       .from(transactions)
@@ -180,6 +209,8 @@ export function fileRoutes() {
       .from(reimbursements)
       .innerJoin(e, eq(e.id, reimbursements.expenseId))
       .innerJoin(i, eq(i.id, reimbursements.incomeId))
+      // Only what is spending can be netted: a payback of a transfer or a saving lowers neither.
+      .innerJoin(categories, and(eq(categories.id, q`coalesce(${e.categoryId}, ${UNCATEGORISED})`), categoriesOf(ctx.householdId), eq(categories.kind, "expense")))
       .where(and(visible(reimbursements, ctx), visible(e, ctx), visible(i, ctx)))
       .groupBy(q`1`);
     const m = new Map(back.map((b) => [b.month, Number(b.amount)]));
@@ -193,7 +224,7 @@ export function fileRoutes() {
       .from(jobsTable)
       .where(visible(jobsTable, ctxOf(c)))
       .groupBy(jobsTable.requires, jobsTable.status);
-    return c.json({ jobs: counts });
+    return c.json({ jobs: counts, storage: await storageReport(txOf(c), dbOf(c), ctxOf(c)) });
   });
 
   return app;

@@ -5,6 +5,7 @@
  */
 import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, schema, sniffImage, type BlobStore, type Scoped } from "@finance/core";
 import { unzipSync, type UnzipFileInfo } from "fflate";
+import { prestoreBlob, putBlob } from "./blob-gc";
 import { loadMappings, MAX_CSV_BYTES } from "./csv-job";
 import type { DocTypeHint } from "./route";
 import type { Ctx } from "./scope";
@@ -102,7 +103,7 @@ export async function ingest(sql: Scoped, who: Ctx, input: IngestInput, store: B
   }
   if (bytes.length > LIMITS[found.type]) return [{ name, skipped: "too-large" }];
 
-  const { sha256 } = await store.put(bytes);
+  const { sha256 } = await putBlob(sql, bytes, store);
   const kind = found.type === "pdf" ? kindFromName(name) : found.type === "image" ? "receipt" : found.type === "csv" ? "csv" : isCamt053(bytes) ? "camt053" : "xml";
   const [row] = await db(sql)
     .insert(schema.files)
@@ -115,43 +116,71 @@ export async function ingest(sql: Scoped, who: Ctx, input: IngestInput, store: B
   return [{ name, id: row.id }];
 }
 
-/** Archive limits are checked on the central directory, before anything is inflated. */
-async function unzip(sql: Scoped, who: Ctx, input: IngestInput, store: BlobStore): Promise<Ingested[]> {
+type Entry = { name: string; bytes: Uint8Array } | { name: string; skipped: SkipReason };
+
+/** The documents of an archive, one at a time. Archive limits are checked on the central directory, before anything is inflated. */
+function* entries(archive: string, zip: Uint8Array): Generator<Entry> {
   const all: UnzipFileInfo[] = [];
   try {
-    unzipSync(input.bytes, { filter: (f) => (all.push(f), false) });
+    unzipSync(zip, { filter: (f) => (all.push(f), false) });
   } catch {
-    return [{ name: input.name, skipped: "unsupported-type" }];
+    return yield { name: archive, skipped: "unsupported-type" };
   }
   // Office documents are ZIPs too: their parts are not documents of their own.
-  if (all.some((f) => f.name === "[Content_Types].xml")) return [{ name: input.name, skipped: "unsupported-type" }];
+  if (all.some((f) => f.name === "[Content_Types].xml")) return yield { name: archive, skipped: "unsupported-type" };
   const wanted = all
     .map((info, index) => ({ info, index, name: info.name.replace(/^.*\//, "") }))
     .filter((e) => e.name && !e.name.startsWith(".") && !e.info.name.split("/").includes("__MACOSX"));
-  if (!wanted.length) return [{ name: input.name, skipped: "empty" }];
+  if (!wanted.length) return yield { name: archive, skipped: "empty" };
   const expanded = wanted.reduce((a, e) => a + Math.max(e.info.originalSize, e.info.size), 0);
-  if (wanted.length > MAX_ZIP_ENTRIES || expanded > MAX_ZIP_TOTAL) return [{ name: input.name, skipped: "zip-limit" }];
+  if (wanted.length > MAX_ZIP_ENTRIES || expanded > MAX_ZIP_TOTAL) return yield { name: archive, skipped: "zip-limit" };
 
-  const out: Ingested[] = [];
   for (const { info, index, name } of wanted) {
     if (info.originalSize > MAX_ZIP_RATIO * Math.max(info.size, 1)) {
-      out.push({ name, skipped: "zip-limit" });
+      yield { name, skipped: "zip-limit" };
       continue;
     }
     if (info.originalSize > MAX_FILE) {
-      out.push({ name, skipped: "too-large" });
+      yield { name, skipped: "too-large" };
       continue;
     }
     let bytes: Uint8Array | undefined;
     try {
       // One entry at a time: only it is held in memory, bounded by what the directory declares.
       let i = 0;
-      bytes = unzipSync(input.bytes, { filter: () => i++ === index })[info.name];
+      bytes = unzipSync(zip, { filter: () => i++ === index })[info.name];
     } catch {
       bytes = undefined; // encrypted or damaged
     }
-    if (!bytes) out.push({ name, skipped: "unsupported-type" });
-    else out.push(...(await ingest(sql, who, { name, bytes, source: "zip", hint: input.hint }, store)));
+    yield bytes ? { name, bytes } : { name, skipped: "unsupported-type" };
+  }
+}
+
+/** Store every document of an archive. */
+async function unzip(sql: Scoped, who: Ctx, input: IngestInput, store: BlobStore): Promise<Ingested[]> {
+  const out: Ingested[] = [];
+  for (const e of entries(input.name, input.bytes)) {
+    if ("skipped" in e) out.push(e);
+    else out.push(...(await ingest(sql, who, { name: e.name, bytes: e.bytes, source: "zip", hint: input.hint }, store)));
   }
   return out;
+}
+
+/**
+ * Before the upload's transaction: put into the store what `ingest` is going to store (a CSV that only
+ * a mapping's own delimiter identifies is left to `putBlob`, since mappings are read in the transaction).
+ * Best effort: a failure is logged, and `putBlob` in the transaction still has to succeed.
+ */
+export async function prestore(name: string, bytes: Uint8Array, inZip = false): Promise<void> {
+  try {
+    const found = bytes.length ? sniff(bytes) : undefined;
+    if (!found || (inZip && found.type === "csv" && !/\.csv$/i.test(name))) return;
+    if (found.type !== "zip") {
+      if (bytes.length <= LIMITS[found.type]) await prestoreBlob(bytes);
+    } else if (!inZip) {
+      for (const e of entries(name, bytes)) if ("bytes" in e) await prestore(e.name, e.bytes, true);
+    }
+  } catch (e) {
+    console.warn(`[upload] could not write to the store ahead of the transaction: ${e instanceof Error ? e.message : e}`);
+  }
 }

@@ -187,7 +187,7 @@ async function putBack(tx: Tx, householdId: string) {
  * A parse job takes this before any other lock (the statement lock of `coverageOf`), or two jobs
  * deadlock. Taking it again in the same transaction is free.
  */
-export async function lockReparse(tx: Tx, householdId: string) {
+export async function lockReparse(tx: Pick<Tx, "execute">, householdId: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`reparse|${householdId}`}, 0))`);
 }
 

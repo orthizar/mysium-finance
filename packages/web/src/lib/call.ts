@@ -31,3 +31,7 @@ export async function call(method: string, path: string, body?: unknown): Promis
     return { ok: false, status: null };
   }
 }
+
+/** What to say when a small inline write fails: signed out is the one case the person can act on. */
+export const saveError = (r: CallResult) =>
+  r.status === 401 ? "You are signed out. Reload the page and sign in again." : "Could not save. Try again.";
