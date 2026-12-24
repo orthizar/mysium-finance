@@ -62,7 +62,7 @@ integration("bookings routes", (db) => {
     expect(ids.length).toBe(2);
     const exported = await call("book-a", "/bookings/export?month=2025-03&sort=amount:asc");
     expect(exported.text).toContain(`"'=HYPERLINK(1) 100% Kiosk"`);
-    expect(exported.text).toContain(",-200.00");
+    expect(exported.text).toContain(`,"-200.00"`);
     expect((await call("book-a", "/bookings/export", { ids })).text.trim().split("\r\n").length).toBe(3);
     expect((await call("book-a", "/bookings/export", { ids: ["x"] })).status).toBe(400);
 
@@ -80,5 +80,52 @@ integration("bookings routes", (db) => {
     expect((await call("book-b", "/bookings/category", { ids, category: "food.bakery" })).json.changed).toBe(0);
     expect((await call("book-a", "/bookings/category", { ids, category: "food.bakery" })).json.changed).toBe(2);
     expect((await get("/bookings?category=food.bakery")).total).toBe(2);
+  });
+
+  test("a boundary day is counted once, split bookings once, texts cannot start a formula, accounts sort as shown", async () => {
+    const { sql } = db();
+    const call = await api(sql);
+    const owner = "book-c";
+    const get = async (path: string) => (await call(owner, path)).json;
+    await asOwner(sql, owner);
+    const account = async (kind: string, number: string, name: string | null) =>
+      (await sql`insert into accounts (household_id, kind, number, name) values (${hid(sql, owner)}, ${kind}, ${number}, ${name}) returning id`)[0]!.id as string;
+    const a = await account("account", "CH0000000001", null);
+    const card = await account("card", "4111000000000002", "Zebra");
+    const file = (n: string) => addFile(sql, owner, `${n}.xml`, "camt053", "application/xml", `boundary-${n}`);
+    const [first, second] = [await file("first"), await file("second")];
+    let n = 0;
+    const add = async (acct: string, fileId: string, date: string, amount: number, category: string, text: string) =>
+      (await sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, category_id, dedupe_key)
+                 values (${hid(sql, owner)}, ${acct}, ${fileId}, ${date}, ${amount}, ${text}, ${category}, ${`c${n++}`}) returning id`)[0]!.id as string;
+    const statement = (fileId: string, start: string, end: string, opening: number, closing: number) =>
+      sql`insert into statements (household_id, account_id, file_id, period_start, period_end, opening, closing, reconciled)
+          values (${hid(sql, owner)}, ${a}, ${fileId}, ${start}, ${end}, ${opening}, ${closing}, true)`;
+    // camt.053: the second statement starts on the day the first one closed, and both book on it.
+    await add(a, first, "2025-04-10", -1000, "food.groceries", "a;=1+1");
+    await add(a, second, "2025-04-10", -200, "food.restaurants", "b");
+    const split = await add(a, second, "2025-04-20", -3000, "food.groceries", "split");
+    await add(a, second, "2025-04-21", -500, "transfer.own", "own");
+    await add(card, second, "2025-04-22", -100, "shopping.general", "card");
+    await statement(first, "2025-04-01", "2025-04-10", 10000, 9000);
+    await statement(second, "2025-04-10", "2025-04-30", 9000, 5300);
+
+    const { days } = await get("/bookings/balance?month=2025-04");
+    const on = (d: string) => days.find((x: any) => x.day === d)?.balance;
+    expect([on("2025-04-09"), on("2025-04-10"), on("2025-04-20"), on("2025-04-30")]).toEqual(["10000", "8800", "5800", "5300"]);
+
+    const [receipt] = await sql`insert into files (household_id, sha256, name, mime, size, kind) values (${hid(sql, owner)}, 'split', 'r.jpg', 'image/jpeg', 1, 'receipt') returning id`;
+    await sql`insert into receipts (household_id, file_id, transaction_id, status, total, items, provider, model, prompt_version)
+              values (${hid(sql, owner)}, ${receipt!.id}, ${split}, 'applied', 3000,
+                      ${sql.json([{ name: "Brot", amount: 2000, categoryId: "food.bakery" }, { name: "Milch", amount: 1000, categoryId: "food.groceries" }])}, 'test', 'test', 'test')`;
+    expect(await get("/bookings/counts?month=2025-04")).toEqual({ total: 4, groups: { food: 3, shopping: 1 } });
+
+    const exported = await call(owner, "/bookings/export?month=2025-04");
+    expect(exported.text).toContain(`"a;'=1+1"`);
+    expect(exported.text.split("\r\n")[1]).toStartWith(`"2025-04-22",`);
+
+    // Shown as "Bank account 0001" and "Zebra".
+    expect((await get("/bookings?month=2025-04&sort=account:asc")).rows.at(-1).text).toBe("card");
+    expect((await get("/bookings?month=2025-04&sort=account:desc")).rows[0].text).toBe("card");
   });
 });

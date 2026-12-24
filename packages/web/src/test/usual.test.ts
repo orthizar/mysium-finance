@@ -43,4 +43,18 @@ describe("usual", () => {
     expect(monthSummary(rows, cats, "2026-12", "2026-12-10", ["2026-12"]).usual).toBeNull();
     expect(against(100, null)).toBeNull();
   });
+
+  test("ring parts add up to the income also when refunds push one below zero", () => {
+    const leisure: Category[] = [...cats, { id: "leisure", name: "Leisure", kind: "expense" }, { id: "leisure.travel", name: "Travel", kind: "expense", parent: "leisure" }];
+    const at = (rent: number, food: number, travel: number) =>
+      monthSummary([row("2026-11", "housing.rent", rent), row("2026-11", "food.groceries", food), row("2026-11", "leisure.travel", travel), row("2026-11", "income.salary", 100000)], leisure, "2026-11", "2026-12-10", have).parts.map((p) => p.amount);
+    expect(at(-40000, -10000, 15000)).toEqual([25000, 10000, 0, 65000]);
+    expect(at(-40000, 5000, -10000)).toEqual([35000, 0, 10000, 55000]);
+    expect(at(10000, 0, 0)).toEqual([0, 0, 0, 100000]);
+  });
+
+  test("counts bookings as the server does, once each", () => {
+    const s = monthSummary(rows, cats, "2026-12", "2026-12-10", have, { total: 2, groups: { food: 7 } });
+    expect([s.bookings, s.groups.find((g) => g.id === "food")!.n]).toEqual([2, 7]);
+  });
 });

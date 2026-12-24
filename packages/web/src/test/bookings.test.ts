@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { apiQuery, nextSort, parseView, rappen, viewSearch } from "../lib/bookings";
+import { apiQuery, nextSort, parseView, rappen, selectionKey, viewSearch } from "../lib/bookings";
 
 describe("bookings view", () => {
   test("reads CHF as integer Rappen", () => {
@@ -16,6 +16,14 @@ describe("bookings view", () => {
     const view = parseView(new URLSearchParams("min=10.50&max=x"));
     expect(apiQuery(view, "2026-11")).toBe("month=2026-11&min=1050");
     expect(apiQuery({ ...view, all: true, min: "" }, "2026-11")).toBe("");
+  });
+  test("a selection lasts only while the same rows match", () => {
+    const view = parseView(new URLSearchParams());
+    const key = (change: Partial<typeof view>, month = "2026-11") => selectionKey({ ...view, ...change }, month);
+    for (const change of [{ q: "roma" }, { dir: "in" as const }, { cats: ["food"] }, { accts: ["a"] }, { min: "1" }, { max: "2" }, { all: true }]) expect(key(change)).not.toBe(key({}));
+    expect(key({}, "2026-10")).not.toBe(key({}));
+    // Sorting and paging show the same rows in another order.
+    expect(key({ page: 2, size: 50, sort: [["amount", "asc"]] })).toBe(key({}));
   });
   test("sorts by one key, or with shift by several", () => {
     expect(nextSort([["date", "desc"]], "date", false)).toEqual([["date", "asc"]]);

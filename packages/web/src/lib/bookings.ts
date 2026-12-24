@@ -107,6 +107,9 @@ export function apiQuery(v: BookingsView, month: string): string {
   return p.toString();
 }
 
+/** What a selection belongs to: any change to which rows match starts a new one. Sorting and paging do not. */
+export const selectionKey = (v: BookingsView, month: string) => apiQuery({ ...v, sort: DEFAULT_SORT, page: 1, size: SIZES[0]! }, month) + `|${v.min}|${v.max}`;
+
 /** A header was clicked: sort by it alone, or with shift as a further key; again turns it around. */
 export function nextSort(sort: Sort[], key: SortKey, add: boolean): Sort[] {
   const has = sort.find(([k]) => k === key);

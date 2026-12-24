@@ -9,7 +9,7 @@ import { Empty } from "@/components/ui/empty";
 import { Field, Input, Select } from "@/components/ui/field";
 import { Section } from "@/components/ui/section";
 import { Sheet, SheetActions } from "@/components/ui/sheet";
-import { apiQuery, hasFilters, nextSort, SIZES, viewSearch, type BookingRow, type BookingsPage, type BookingsView, type SortKey } from "@/lib/bookings";
+import { apiQuery, hasFilters, nextSort, selectionKey, SIZES, viewSearch, type BookingRow, type BookingsPage, type BookingsView, type SortKey } from "@/lib/bookings";
 import { call, saveError } from "@/lib/call";
 import type { Category } from "@/lib/categories";
 import { cx } from "@/lib/cx";
@@ -61,6 +61,7 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
   const [error, setError] = useState<string>();
   const [focusRow, setFocusRow] = useState(0);
   const searchBox = useRef<HTMLInputElement>(null);
+  const listed = useRef("");
   const body = useRef<HTMLTableSectionElement>(null);
 
   const go = (change: Partial<BookingsView>) => {
@@ -85,13 +86,17 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
     return () => clearTimeout(t);
   });
 
-  // Another month or "All time" starts a new selection.
-  const scope = view.all ? "all" : month;
+  // A change to the month, the search or a filter starts a new selection: a bulk change must not
+  // reach rows that are no longer listed.
+  const scope = selectionKey(view, month);
   const [selectionScope, setSelectionScope] = useState(scope);
   if (selectionScope !== scope) {
     setSelectionScope(scope);
     setSelected(new Set());
   }
+  useEffect(() => {
+    listed.current = scope;
+  }, [scope]);
 
   useEffect(() => {
     try {
@@ -140,7 +145,8 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
     setError(undefined);
     const r = await fetch(`/api/v1/bookings/ids?${apiSearch}`).catch(() => null);
     if (!r?.ok) return setError("Could not select them. Try again.");
-    setSelected(new Set(((await r.json()) as { ids: string[] }).ids));
+    const { ids } = (await r.json()) as { ids: string[] };
+    if (listed.current === scope) setSelected(new Set(ids));
   };
 
   const open = (id: string) => router.push(`/transactions/${id}`);

@@ -14,7 +14,7 @@ import { categories } from "@/lib/categories";
 import { day, money } from "@/lib/format";
 import { addMonths } from "@/lib/month";
 import { monthHref, monthTitle, resolveMonth, todayZurich } from "@/lib/period";
-import { against, monthSummary, type SpendRow } from "@/lib/usual";
+import { against, monthSummary, type Counts, type SpendRow } from "@/lib/usual";
 
 interface MonthInfo {
   month: string;
@@ -72,13 +72,14 @@ async function Month({ month, today, months }: { month: string; today: string; m
     );
   }
   const have = months.map((x) => x.month);
-  const [{ rows }, balance, { categories: cats }] = await Promise.all([
+  const [{ rows }, balance, { categories: cats }, counts] = await Promise.all([
     // Three months either side: what "usual" may rest on.
     backendJson<{ rows: SpendRow[] }>(`/v1/spending?from=${addMonths(month, -3)}&to=${addMonths(month, 3)}`),
     backendJson<{ days: { day: string; balance: string }[]; accounts: number; left: number }>(`/v1/bookings/balance?month=${month}`),
     categories(),
+    backendJson<Counts>(`/v1/bookings/counts?month=${month}`),
   ]);
-  const s = monthSummary(rows, cats, month, today, have);
+  const s = monthSummary(rows, cats, month, today, have, counts);
   const pct = against(s.spent, s.usual);
   const top = s.movers[0];
   const status = pct === null ? "No earlier month to compare with yet." : Math.abs(pct) < 4 ? "About usual." : `${Math.abs(pct)} % ${pct > 0 ? "more" : "less"} than usual.`;

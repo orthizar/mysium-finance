@@ -46,7 +46,13 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 /** `a / b` rounded half up, for Rappen. */
 const div = (a: number, b: number) => Math.floor((2 * a + b) / (2 * b));
 
-export function monthSummary(rows: SpendRow[], cats: Category[], month: string, today: string, have: readonly string[]) {
+/** Bookings in the month, each once (`/v1/bookings/counts`): the spending rows count a split one per category. */
+export interface Counts {
+  total: number;
+  groups: Record<string, number>;
+}
+
+export function monthSummary(rows: SpendRow[], cats: Category[], month: string, today: string, have: readonly string[], counts: Counts = { total: 0, groups: {} }) {
   const byId = new Map(cats.map((c) => [c.id, c]));
   const base = baseMonths(month, today, have);
   const partial = month === today.slice(0, 7);
@@ -57,7 +63,7 @@ export function monthSummary(rows: SpendRow[], cats: Category[], month: string, 
   const at = (mo: string, id: string) => sum(rows.filter((r) => r.month === mo && r.category === id).map((r) => Number(r.amount)));
   const expenses = cats
     .filter((c) => c.parent && c.kind === "expense")
-    .map((c) => ({ ...c, spent: -at(month, c.id) || 0, before: -sum(base.map((mo) => at(mo, c.id))) || 0, n: sum(rows.filter((r) => r.month === month && r.category === c.id).map((r) => r.n)) }));
+    .map((c) => ({ ...c, spent: -at(month, c.id) || 0, before: -sum(base.map((mo) => at(mo, c.id))) || 0 }));
 
   const groups: Group[] = cats
     .filter((c) => !c.parent && c.kind === "expense")
@@ -67,7 +73,7 @@ export function monthSummary(rows: SpendRow[], cats: Category[], month: string, 
       const fixed = sum(mine.filter((c) => isFixed(c.id)).map((c) => c.before));
       const rest = sum(mine.filter((c) => !isFixed(c.id)).map((c) => c.before));
       const usual = base.length ? div(fixed * length + rest * elapsed, base.length * length) : null;
-      return { id: g.id, name: g.name, spent: sum(mine.map((c) => c.spent)), usual, n: sum(mine.map((c) => c.n)) };
+      return { id: g.id, name: g.name, spent: sum(mine.map((c) => c.spent)), usual, n: counts.groups[g.id] ?? 0 };
     });
 
   const spent = sum(groups.map((g) => g.spent));
@@ -80,12 +86,22 @@ export function monthSummary(rows: SpendRow[], cats: Category[], month: string, 
 
   const fixed = sum(expenses.filter((c) => isFixed(c.id)).map((c) => c.spent));
   const leisure = sum(expenses.filter((c) => c.parent === "leisure" && !isFixed(c.id)).map((c) => c.spent));
-  // A category that refunds pushed below zero takes no share of the ring.
+  // Refunds can push a part below zero. It takes no share, and what it gave back comes off the
+  // others, the largest first, so that the parts still add up to the spending.
+  const shares = [fixed, spent - fixed - leisure, leisure];
+  let excess = sum(shares.map((v) => Math.max(0, v))) - Math.max(0, spent);
+  const ring = shares.map((v) => Math.max(0, v));
+  while (excess > 0) {
+    const i = ring.indexOf(Math.max(...ring));
+    const off = Math.min(excess, ring[i]!);
+    ring[i]! -= off;
+    excess -= off;
+  }
   const parts = [
-    { id: "fixed", name: "Fixed costs", amount: Math.max(0, fixed) },
-    { id: "everyday", name: "Everyday", amount: Math.max(0, spent - fixed - leisure) },
-    { id: "leisure", name: "Leisure and travel", amount: Math.max(0, leisure) },
-    { id: "saved", name: "Saved", amount: Math.max(0, income - spent) },
+    { id: "fixed", name: "Fixed costs", amount: ring[0]! },
+    { id: "everyday", name: "Everyday", amount: ring[1]! },
+    { id: "leisure", name: "Leisure and travel", amount: ring[2]! },
+    { id: "saved", name: "Saved", amount: Math.max(0, income - Math.max(0, spent)) },
   ];
 
   const uncategorised = expenses.find((c) => c.id === "other.uncategorised");
@@ -103,7 +119,7 @@ export function monthSummary(rows: SpendRow[], cats: Category[], month: string, 
     parts,
     largest: largest && largest.spent > 0 ? largest : null,
     uncategorised: uncategorised?.spent ?? 0,
-    bookings: sum(rows.filter((r) => r.month === month).map((r) => r.n)),
+    bookings: counts.total,
   };
 }
 

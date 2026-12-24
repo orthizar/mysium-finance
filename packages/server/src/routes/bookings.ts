@@ -1,10 +1,11 @@
 // The Transactions table and the Overview's balance line (UI rework spec 5.1 and 5.2). Search,
 // filters, sorting and paging happen here, so the browser only ever holds the page it shows.
-import { alias, bigintsToStrings, orm, schema, UNCATEGORISED, VALID } from "@finance/core";
+import { alias, bigintsToStrings, CATEGORIES, orm, schema, UNCATEGORISED, VALID } from "@finance/core";
 import { Hono, type Context } from "hono";
 import type { Env } from "../identity";
 import { forgetHeld } from "../keep-user-data";
 import { categoriesOf, ctxOf, dbOf, visible } from "../scope";
+import { netSpending } from "./money";
 
 const { and, asc, desc, eq, gt, inArray, lt, or, sql: q } = orm;
 const { accounts, categories, statements, transactions } = schema;
@@ -18,6 +19,9 @@ export const MAX_IDS = 5000;
 type Query = Partial<Record<string, string[]>>;
 const one = (p: Query, k: string) => p[k]?.[0]?.trim() || undefined;
 const wholeRappen = (s: string | undefined) => (s && /^\d{1,15}$/.test(s) ? BigInt(s) : undefined);
+
+/** The categories that are money earned or spent: transfers and savings are neither. */
+const FLOWS = CATEGORIES.filter((c) => c.kind === "income" || c.kind === "expense").map((c) => c.id);
 
 const categoryId = q`coalesce(${transactions.categoryId}, ${UNCATEGORISED})`;
 const name = q<string>`coalesce(nullif(${transactions.counterparty}, ''), ${transactions.text})`;
@@ -57,7 +61,10 @@ function filters(p: Query) {
   return and(...conds);
 }
 
-const SORT = { date: transactions.bookingDate, name: q`lower(${name})`, category: categories.name, account: q`concat_ws(' ', ${accounts.kind}, ${accounts.number})`, amount: transactions.amount };
+/** The account as the table writes it: its name, else its kind and last four characters. */
+const accountLabel = q`lower(coalesce(nullif(${accounts.name}, ''), case ${accounts.kind} when 'card' then 'Credit card' else 'Bank account' end || ' ' || right(regexp_replace(${accounts.number}, '\\s', '', 'g'), 4)))`;
+
+const SORT = { date: transactions.bookingDate, name: q`lower(${name})`, category: categories.name, account: accountLabel, amount: transactions.amount };
 
 /** `sort=category:asc,date:desc`; newest first without it. The id makes the order total, so pages never overlap. */
 function order(p: Query) {
@@ -102,8 +109,13 @@ const decimal = (rappen: bigint) => {
   const a = rappen < 0n ? -rappen : rappen;
   return `${rappen < 0n ? "-" : ""}${a / 100n}.${String(a % 100n).padStart(2, "0")}`;
 };
-/** Quoted, and never read as a formula by a spreadsheet: the texts come from banks and payers. */
-const cell = (s: string) => `"${(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s).replaceAll('"', '""')}"`;
+/**
+ * Every field is quoted, and nothing in a text can start a formula: the texts come from banks and
+ * payers. Excel in a semicolon locale splits this file at ";" inside the quotes, so the guard also
+ * holds after a semicolon, a tab and a line break, not only at the start.
+ */
+const quote = (s: string) => `"${s.replaceAll('"', '""')}"`;
+const cell = (s: string) => quote(s.replace(/(^|[;\t\r\n])([\s"]*)(?=[=+\-@])/g, "$1$2'"));
 
 async function csv(c: Context<Env>, params: Query, ids?: string[]) {
   const { d, accountOn, categoryOn, seen } = base(c);
@@ -115,7 +127,8 @@ async function csv(c: Context<Env>, params: Query, ids?: string[]) {
     .where(and(seen, ids ? inArray(transactions.id, ids) : filters(params)))
     .orderBy(...order(params));
   const lines = rows.map((r) =>
-    [r.booking_date, cell(r.counterparty || r.text), cell(r.text), cell(r.category_name ?? ""), cell(r.account_name || r.account), decimal(r.amount)].join(","),
+    // The amount is a number of ours, so it keeps its minus sign.
+    [quote(r.booking_date), cell(r.counterparty || r.text), cell(r.text), cell(r.category_name ?? ""), cell(r.account_name || r.account), quote(decimal(r.amount))].join(","),
   );
   // The BOM makes spreadsheets read the umlauts as UTF-8.
   return new Response(`﻿Date,Name,Text,Category,Account,Amount CHF\r\n${lines.join("\r\n")}\r\n`, {
@@ -211,6 +224,28 @@ export function bookingRoutes() {
     return c.json({ changed: changed.length });
   });
 
+  /**
+   * How many bookings the month's figures rest on, each counted once however a receipt splits it:
+   * `total` without transfers and savings, `groups` per top-level category.
+   */
+  app.get("/bookings/counts", async (c) => {
+    const month = c.req.query("month") ?? "";
+    if (!MONTH.test(month)) return c.json({ error: "month must be YYYY-MM" }, 400);
+    const d = dbOf(c);
+    const net = netSpending(d, ctxOf(c), month, month);
+    const category = q`coalesce(${net.category_id}, ${UNCATEGORISED})`;
+    const flows = inArray(category, FLOWS);
+    const [all] = await d.with(net).select({ n: q<number>`count(distinct ${net.id})::int` }).from(net).where(flows);
+    const groups = await d
+      .with(net)
+      .select({ group: q<string>`split_part(${category}, '.', 1)`, n: q<number>`count(distinct ${net.id})::int` })
+      .from(net)
+      .where(flows)
+      .groupBy(q`1`);
+    // Income is a group of its own in the categories; only spending groups are asked for.
+    return c.json({ total: all!.n, groups: Object.fromEntries(groups.filter((g) => g.group !== "income").map((g) => [g.group, g.n])) });
+  });
+
   /** The months that have bookings, and how many of each still need a category. */
   app.get("/bookings/months", async (c) => {
     const rows = await dbOf(c)
@@ -241,7 +276,7 @@ export function bookingRoutes() {
     const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
     const s = alias(statements, "s");
     const all = await d
-      .select({ account: s.accountId, start: s.periodStart, end: s.periodEnd, opening: s.opening })
+      .select({ account: s.accountId, file: s.fileId, start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing })
       .from(s)
       .innerJoin(accounts, and(eq(accounts.id, s.accountId), visible(accounts, ctx), eq(accounts.kind, "account")))
       .where(and(visible(s, ctx), eq(s.reconciled, true)));
@@ -251,19 +286,29 @@ export function bookingRoutes() {
     if (!ids.length) return c.json({ days: [], accounts: 0, left });
     const from = inMonth.map((x) => x.start!).sort()[0]!;
     const rows = await d
-      .select({ account: transactions.accountId, day: q<string>`${transactions.bookingDate}::text`, amount: q<string>`sum(${transactions.amount})::text` })
+      .select({ account: transactions.accountId, file: transactions.fileId, day: q<string>`${transactions.bookingDate}::text`, amount: q<string>`sum(${transactions.amount})::text` })
       .from(transactions)
       .where(and(visible(transactions, ctx), inArray(transactions.accountId, ids), q`${transactions.bookingDate} between ${from}::date and ${last}::date`))
-      .groupBy(transactions.accountId, q`2`);
+      .groupBy(transactions.accountId, transactions.fileId, q`3`);
+    // A statement may start on the day the previous one closed (camt.053), with bookings of both on
+    // it. Its own are those that take its opening to its closing: all in its period, or else, on the
+    // first and last day, only those of its own file. A statement that fits neither way is not drawn.
+    const ledgers = inMonth.flatMap((st) => {
+      const period = rows.filter((r) => r.account === st.account && r.day >= st.start! && r.day <= st.end!);
+      const own = period.filter((r) => (r.day !== st.start && r.day !== st.end) || r.file === st.file);
+      const booked = [period, own].find((b) => b.reduce((a, r) => a + BigInt(r.amount), st.opening) === st.closing);
+      return booked ? [{ ...st, booked }] : [];
+    });
     const days: { day: string; balance: string }[] = [];
     for (let day = first; day <= last; day = new Date(Date.parse(day) + 864e5).toISOString().slice(0, 10)) {
       let balance = 0n;
       let covered = 0;
       for (const id of ids) {
-        const st = inMonth.find((x) => x.account === id && x.start! <= day && x.end! >= day);
+        // On a shared day the later statement has the end of it.
+        const st = ledgers.filter((l) => l.account === id && l.start! <= day && l.end! >= day).sort((a, b) => b.start!.localeCompare(a.start!))[0];
         if (!st) break;
         covered++;
-        balance += rows.filter((r) => r.account === id && r.day >= st.start! && r.day <= day).reduce((a, r) => a + BigInt(r.amount), st.opening);
+        balance += st.booked.filter((r) => r.day <= day).reduce((a, r) => a + BigInt(r.amount), st.opening);
       }
       if (covered === ids.length) days.push({ day, balance: String(balance) });
     }

@@ -21,7 +21,7 @@ const asDate = (s: string | null): Date | null => (s === null ? null : new Date(
  * A booking split by a receipt appears once per category, the parts adding up to its net amount to
  * the Rappen (rounded cumulatively): count bookings with `count(distinct id)`.
  */
-function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
+export function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
   const t = alias(transactions, "t");
   const i = alias(transactions, "i");
   const paidBack = d
