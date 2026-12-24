@@ -1,34 +1,37 @@
-import Link from "next/link";
 import { BudgetEditor } from "@/components/budget-editor";
 import { Goals, type Goal } from "@/components/goals";
+import { PageHeader } from "@/components/ui/page";
+import { PeriodControl } from "@/components/ui/period-control";
 import { backendJson } from "@/lib/api";
 import { categories } from "@/lib/categories";
-import { money, monthName } from "@/lib/format";
-import { addMonths, thisMonth } from "@/lib/month";
+import { money } from "@/lib/format";
+import { resolveMonth, todayZurich } from "@/lib/period";
 import { spendingFor } from "@/lib/spending";
 
-export const metadata = { title: "Spending" };
+export const metadata = { title: "Insights" };
 
-export default async function Spending({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
+export default async function Insights({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
   const { m } = await searchParams;
-  const month = /^\d{4}-\d{2}$/.test(m ?? "") ? m! : thisMonth();
+  const today = todayZurich();
+  const month = resolveMonth(m, today);
   const { categories: cats, label } = await categories();
-  const [{ groups, merchants, monthlySaving }, { goals }] = await Promise.all([
+  const [{ groups, merchants, monthlySaving }, { goals }, { months }, review] = await Promise.all([
     spendingFor(month, cats),
     backendJson<{ goals: Goal[] }>("/v1/goals"),
+    backendJson<{ months: { month: string }[] }>("/v1/summary/monthly"),
+    backendJson<{ transactions: { booking_date: string }[] }>("/v1/review"),
   ]);
   const total = groups.reduce((a, g) => a + g.spent, 0);
   const max = Math.max(...groups.map((g) => Math.max(g.spent, g.budget ?? 0, g.usual)), 1);
-  const next = addMonths(month, 1);
+  const marked = [...new Set(review.transactions.map((t) => t.booking_date.slice(0, 7)))];
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-2">
-        <Link href={`/spending?m=${addMonths(month, -1)}`} className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border" aria-label="Previous month">‹</Link>
-        <h1 className="text-xl font-semibold">{monthName(month)} · {money(total, true)}</h1>
-        {next <= thisMonth() ? (
-          <Link href={`/spending?m=${next}`} className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border" aria-label="Next month">›</Link>
-        ) : <span className="min-w-11" />}
-      </div>
+      <PageHeader title="Insights">
+        <PeriodControl month={month} today={today} first={months[0]?.month} marked={marked} />
+      </PageHeader>
+      <p className="text-sm text-muted-foreground">
+        Spent <span className="text-xl font-semibold text-foreground tabular-nums">{money(total, true)}</span>
+      </p>
 
       <section className="rounded-xl border border-border bg-card px-4">
         <h2 className="sr-only">By category</h2>
@@ -83,10 +86,6 @@ export default async function Spending({ searchParams }: { searchParams: Promise
       </section>
 
       <Goals goals={goals} monthlySaving={monthlySaving} />
-
-      <Link href="/fees" className="flex min-h-11 items-center justify-between rounded-xl border border-border bg-card px-4">
-        Investment fees <span aria-hidden>›</span>
-      </Link>
     </div>
   );
 }

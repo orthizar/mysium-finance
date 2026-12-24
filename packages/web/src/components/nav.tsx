@@ -1,61 +1,101 @@
 "use client";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
+import { buttonClass } from "@/components/ui/button";
+import { cx } from "@/lib/cx";
+import { PERIOD_ROUTES } from "@/lib/period";
 
-const ITEMS = [
-  { href: "/", label: "Overview", icon: "M3 12l9-9 9 9M5 10v10h14V10" },
-  { href: "/spending", label: "Spending", icon: "M4 20V10m6 10V4m6 16v-7m4 7H2" },
-  { href: "/transactions", label: "Transactions", icon: "M4 6h16M4 12h16M4 18h10" },
-  { href: "/upload", label: "Upload", icon: "M12 16V4m0 0l-5 5m5-5l5 5M4 20h16" },
+/** The four tabs (UI rework spec section 3). Settings and Upload are utilities, not tabs. */
+const TABS = [
+  { href: "/", label: "Overview", icon: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" },
+  { href: "/insights", label: "Insights", icon: "M4 20V10M10 20V4M16 20v-8M22 20H2" },
+  { href: "/transactions", label: "Transactions", icon: "M4 7h16M4 12h16M4 17h10" },
   { href: "/documents", label: "Documents", icon: "M7 3h7l5 5v13H7zM14 3v5h5" },
-  { href: "/settings", label: "Settings", icon: "M12 15a3 3 0 100-6 3 3 0 000 6zM4 12h2m12 0h2M12 4v2m0 12v2M6.3 6.3l1.4 1.4m8.6 8.6l1.4 1.4M6.3 17.7l1.4-1.4m8.6-8.6l1.4-1.4" },
 ];
+const SETTINGS = "M12 15a3 3 0 100-6 3 3 0 000 6zM4 12h2m12 0h2M12 4v2m0 12v2M6.3 6.3l1.4 1.4m8.6 8.6l1.4 1.4M6.3 17.7l1.4-1.4m8.6-8.6l1.4-1.4";
+const UPLOAD = "M12 16V4m0 0l-5 5m5-5l5 5M4 20h16";
 
-/** A top bar on wide screens, a bottom tab bar on phones (thumb reach). */
+const Icon = ({ d }: { d: string }) => (
+  <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+    <path d={d} />
+  </svg>
+);
+
+const Brand = () => (
+  <Link href="/" translate="no" className="flex min-h-11 items-center gap-2 font-semibold">
+    <span aria-hidden className="size-7 bg-brand [mask:url(/brand/mysium-mask.png)_center/contain_no-repeat]" />
+    Finance
+  </Link>
+);
+
+/** A sidebar on wide screens; a header and a bottom tab bar on phones and tablets (thumb reach). */
 export function Nav() {
   const path = usePathname();
+  const m = useSearchParams().get("m");
   if (path.startsWith("/signin")) return null;
-  const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
+
+  const current = (href: string) => ((href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`)) ? ("page" as const) : undefined);
+  // The chosen month survives moving between the screens that follow it.
+  const to = (href: string) => (m && PERIOD_ROUTES.includes(href) ? `${href}?m=${encodeURIComponent(m)}` : href);
+  const settings = current("/settings");
+
   return (
     <>
-      <header className="sticky top-0 z-20 border-b border-border bg-background/90 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-5xl items-center gap-6 px-4">
-          <Link href="/" className="flex min-h-11 items-center gap-2 font-semibold">
-            <span aria-hidden className="size-7 bg-brand [mask:url(/brand/mysium-mask.png)_center/contain_no-repeat]" />
-            Finance
+      <header className="sticky top-0 z-20 border-b border-border bg-background/80 pt-[env(safe-area-inset-top)] backdrop-blur-xl lg:hidden">
+        <div className="flex h-14 items-center gap-2 px-4">
+          <Brand />
+          <Link href="/upload" aria-current={current("/upload")} className={buttonClass({ variant: "primary", className: "ml-auto" })}>
+            <Icon d={UPLOAD} />
+            Upload
           </Link>
-          <nav aria-label="Main" className="hidden gap-1 md:flex">
-            {ITEMS.map((i) => (
-              <Link
-                key={i.href}
-                href={i.href}
-                aria-current={active(i.href) ? "page" : undefined}
-                className="inline-flex min-h-11 items-center rounded-md px-3 text-sm text-muted-foreground hover:bg-muted aria-[current=page]:bg-muted aria-[current=page]:text-foreground"
-              >
-                {i.label}
-              </Link>
-            ))}
-          </nav>
-          <Link href="/settings" aria-label="Settings" aria-current={active("/settings") ? "page" : undefined} className="ml-auto flex size-11 items-center justify-center rounded-md text-muted-foreground aria-[current=page]:text-brand-ink md:hidden">
-            <svg aria-hidden viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"><path d={ITEMS.at(-1)!.icon} /></svg>
+          <Link href="/settings" aria-label="Settings" aria-current={settings} className={buttonClass({ variant: "ghost", size: "icon", className: "aria-[current=page]:text-brand-ink" })}>
+            <Icon d={SETTINGS} />
           </Link>
         </div>
       </header>
-      <nav
-        aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-20 grid auto-cols-fr grid-flow-col border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
-      >
-        {ITEMS.filter((i) => i.href !== "/settings").map((i) => (
+
+      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-4 py-4 pl-4 lg:flex">
+        <div className="px-2">
+          <Brand />
+        </div>
+        <nav aria-label="Main" className="glass grid gap-1 p-2">
+          {TABS.map((t) => (
+            <Link
+              key={t.href}
+              href={to(t.href)}
+              aria-current={current(t.href)}
+              className={cx(
+                "flex min-h-11 items-center gap-3 rounded-lg border border-transparent px-3 text-sm text-muted-foreground transition-colors duration-(--duration-state)",
+                "hover:bg-muted hover:text-foreground aria-[current=page]:border-signal/30 aria-[current=page]:bg-signal/15 aria-[current=page]:text-foreground",
+              )}
+            >
+              <Icon d={t.icon} />
+              {t.label}
+            </Link>
+          ))}
+        </nav>
+        <div className="mt-auto grid gap-2">
+          <Link href="/upload" aria-current={current("/upload")} className={buttonClass({ variant: "primary" })}>
+            <Icon d={UPLOAD} />
+            Upload
+          </Link>
+          <Link href="/settings" aria-current={settings} className={buttonClass({ variant: "ghost", className: "justify-start! aria-[current=page]:text-brand-ink" })}>
+            <Icon d={SETTINGS} />
+            Settings
+          </Link>
+        </div>
+      </aside>
+
+      <nav aria-label="Main" className="glass fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 mx-auto grid max-w-md grid-cols-4 gap-1 bg-popover/80 p-1.5 lg:hidden">
+        {TABS.map((t) => (
           <Link
-            key={i.href}
-            href={i.href}
-            aria-current={active(i.href) ? "page" : undefined}
-            className="flex min-h-14 flex-col items-center justify-center gap-1 text-xs text-muted-foreground aria-[current=page]:text-brand-ink"
+            key={t.href}
+            href={to(t.href)}
+            aria-current={current(t.href)}
+            className="flex min-h-13 min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl text-xs text-muted-foreground aria-[current=page]:bg-signal/20 aria-[current=page]:text-foreground"
           >
-            <svg aria-hidden viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-              <path d={i.icon} />
-            </svg>
-            {i.label}
+            <Icon d={t.icon} />
+            <span className="max-w-full truncate">{t.label}</span>
           </Link>
         ))}
       </nav>
