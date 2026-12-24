@@ -1,6 +1,6 @@
 # RFC 0010: Payments from phone notifications, and bookings with several sources
 
-- Status: Draft
+- Status: Accepted (2026-12-24)
 - Author: @orthizar
 - Date: 2026-12-23
 - Roadmap issue: #148
@@ -136,10 +136,9 @@ No real notification may be committed: samples are invented.
 
 An Android sender can use the same endpoint later.
 
-## Open questions
+## Decision record
 
-1. An unconfirmed booking that a later statement covers but does not contain (declined, refunded
-   or misread): keep counting it and flag it, or stop counting it until the user decides
-   (proposed)?
-2. Private to the sending member by default (proposed), or the privacy of the assigned account?
-3. Which banking apps first?
+Accepted by the maintainer (2026-12-24). An unconfirmed booking that a later statement covers but
+does not contain **stops counting** and waits for the user to keep or delete it. Events are private
+to the sending member by default; the first notification apps follow once their text has been
+captured on a device.
