@@ -34,7 +34,7 @@ export function AgainstUsual({ groups, budgets, basis }: { groups: Group[]; budg
                         ›
                       </span>
                     </span>
-                    <span className="block text-sm text-muted-foreground">{g.usual === null ? "nothing to compare with" : `usual ${money(g.usual, true)}`}</span>
+                    <span className="block text-sm text-muted-foreground">{g.refunded ? "usually more comes back than is spent" : g.usual === null ? "nothing to compare with" : `usual ${money(g.usual, true)}`}</span>
                   </span>
                   <span aria-hidden className="relative order-last col-span-2 h-6 sm:order-none sm:col-span-1">
                     <span className="absolute inset-y-0 left-1/2 w-px bg-input" />
@@ -45,7 +45,7 @@ export function AgainstUsual({ groups, budgets, basis }: { groups: Group[]; budg
                   <span className="text-right">
                     <span className="block font-medium tabular-nums">{money(g.spent, true)}</span>
                     <span className="block text-sm whitespace-nowrap text-muted-foreground">
-                      {pct === null ? (g.spent > 0 && g.usual !== null ? "new" : "") : pct === 0 ? "as usual" : `${Math.abs(pct)} % ${pct > 0 ? "above" : "below"}`}
+                      {g.spent < 0 ? "more back than spent" : pct === null ? (g.spent > 0 && g.usual !== null ? "new" : "") : pct === 0 ? "as usual" : `${Math.abs(pct)} % ${pct > 0 ? "above" : "below"}`}
                     </span>
                   </span>
                   {budget !== null && (

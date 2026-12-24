@@ -48,8 +48,12 @@ export interface Group {
   id: string;
   name: string;
   spent: number;
-  /** `null` when there is no month to compare with. */
+  /** `null` without a month to compare with, or when refunds outweighed spending: there is no negative "usual". */
   usual: number | null;
+  /** The mean as booked, refunds netted, possibly negative: what a total over groups adds up. */
+  net: number | null;
+  /** More came back than was spent in the usual months. */
+  refunded: boolean;
   subs: { id: string; name: string; spent: number }[];
 }
 
@@ -73,13 +77,17 @@ export function againstUsual(l: Ledger, cats: Cat[], month: string, baseline: st
         .map((c) => ({ id: c.id, name: c.name, spent: spentIn(month, (id) => id === c.id) }))
         .filter((s) => s.spent !== 0)
         .sort((a, b) => b.spent - a.spent);
-      return { id: g.id, name: g.name, spent: spentIn(month, mine), usual: baseline.length ? usualOf(mine) : null, subs };
+      const net = baseline.length ? usualOf(mine) : null;
+      return { id: g.id, name: g.name, spent: spentIn(month, mine), ...usualFrom(net), subs };
     })
     .sort((a, b) => Math.abs(b.spent - (b.usual ?? 0)) - Math.abs(a.spent - (a.usual ?? 0)) || b.spent - a.spent);
 }
 
-/** Whole percent above (positive) or below usual; nothing without a usual amount to divide by. */
-export const change = (spent: number, usual: number | null) => (usual && usual > 0 ? Math.round(((spent - usual) * 100) / usual) : null);
+/** A netted mean as something to compare with: below zero it is not spending. */
+export const usualFrom = (net: number | null) => ({ usual: net !== null && net < 0 ? null : net, net, refunded: net !== null && net < 0 });
+
+/** Whole percent above (positive) or below usual; nothing without a usual amount to divide by, or when more came back than was spent. */
+export const change = (spent: number, usual: number | null) => (usual && usual > 0 && spent >= 0 ? Math.round(((spent - usual) * 100) / usual) : null);
 
 /** Share of income not spent, in whole percent; negative when overspent, nothing without income. */
 export const savingsRate = (income: number, spending: number) => (income > 0 ? Math.round(((income - spending) * 100) / income) : null);
