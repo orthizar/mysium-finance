@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { call } from "@/lib/call";
+import { Button } from "@/components/ui/button";
+import { Section } from "@/components/ui/section";
 import { day, money } from "@/lib/format";
 
 export interface ScanInfo {
@@ -68,8 +70,7 @@ export function Scan({
   };
 
   return (
-    <section aria-label="Read from a scan" className="space-y-3 rounded-xl border border-border bg-card p-4 text-sm">
-      <h2 className="font-medium">{scan.booked ? "Booked from a scan" : "Read from a scan"}</h2>
+    <Section title={scan.booked ? "Booked from a scan" : "Read from a scan"} className="space-y-3 text-sm">
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
         <dt className="text-muted-foreground">Account</dt>
         <dd className="break-all tabular-nums">{account || "not read"}</dd>
@@ -85,9 +86,7 @@ export function Scan({
       {scan.booked ? (
         <>
           <p className="text-muted-foreground">A PDF, camt.053 or CSV original for this period replaces these bookings.</p>
-          <button type="button" onClick={() => setOpen(true)} className="min-h-11 rounded-lg border border-border px-4">
-            Remove scan bookings
-          </button>
+          <Button onClick={() => setOpen(true)}>Remove scan bookings</Button>
         </>
       ) : scan.bookable ? (
         <>
@@ -98,14 +97,9 @@ export function Scan({
               <span>This is a new account and the number is correct</span>
             </label>
           )}
-          <button
-            type="button"
-            onClick={() => setOpen(true)}
-            disabled={scan.newAccount && !isNew}
-            className="min-h-11 rounded-lg bg-primary px-4 font-medium text-primary-foreground disabled:opacity-60"
-          >
+          <Button variant="primary" onClick={() => setOpen(true)} disabled={scan.newAccount && !isNew}>
             Book from scan
-          </button>
+          </Button>
         </>
       ) : null}
       {error && (
@@ -124,7 +118,7 @@ export function Scan({
       >
         <p>{scan.booked ? "The bookings from this scan are removed. The file stays and can be booked again." : "The lines become bookings. You confirm that they match the image."}</p>
       </ConfirmDialog>
-    </section>
+    </Section>
   );
 }
 
@@ -135,8 +129,7 @@ export function Replace({ fileId, scans }: { fileId: string; scans: string[] }) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   return (
-    <section aria-label="Replace scan bookings" className="space-y-3 rounded-xl border border-border bg-card p-4 text-sm">
-      <h2 className="font-medium">Bookings from a scan cover this period</h2>
+    <Section title="Bookings from a scan cover this period" className="space-y-3 text-sm">
       <p className="text-muted-foreground">Check the scan and this document. Replacing removes the scan bookings and books this one instead.</p>
       <div className="flex flex-wrap items-center gap-3">
         {scans.map((id, i) => (
@@ -144,9 +137,9 @@ export function Replace({ fileId, scans }: { fileId: string; scans: string[] }) 
             Open scan {scans.length > 1 ? i + 1 : ""}
           </Link>
         ))}
-        <button type="button" onClick={() => setOpen(true)} className="min-h-11 rounded-lg bg-primary px-4 font-medium text-primary-foreground">
+        <Button variant="primary" onClick={() => setOpen(true)}>
           Replace scan bookings
-        </button>
+        </Button>
       </div>
       {error && (
         <p role="alert" className="text-critical">
@@ -172,6 +165,6 @@ export function Replace({ fileId, scans }: { fileId: string; scans: string[] }) 
       >
         <p>The bookings read from the scan are removed and this document is booked.</p>
       </ConfirmDialog>
-    </section>
+    </Section>
   );
 }

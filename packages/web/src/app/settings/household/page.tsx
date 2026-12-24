@@ -3,6 +3,8 @@ import { backend } from "@/lib/api";
 import { ContractError, parseHousehold, type Household } from "@/lib/household";
 import { Inference } from "./inference";
 import { Members } from "./members";
+import { Page, PageHeader } from "@/components/ui/page";
+import { Section } from "@/components/ui/section";
 
 export const metadata = { title: "Household" };
 
@@ -27,20 +29,22 @@ async function load(): Promise<{ household: Household } | { problem: string }> {
 export default async function HouseholdPage() {
   const res = await load();
   return (
-    <div className="space-y-6">
-      <div>
-        <Link href="/settings" className="inline-flex min-h-11 items-center text-sm text-brand-ink underline">
-          Settings
-        </Link>
-        <h1 className="text-2xl font-semibold">Household</h1>
-      </div>
+    <Page className="max-w-2xl">
+      <PageHeader
+        title="Household"
+        above={
+          <Link href="/settings" className="inline-flex min-h-11 items-center text-sm text-brand-ink">
+            ← Settings
+          </Link>
+        }
+      />
       {"problem" in res ? (
-        <section role="alert" className="space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
+        <Section role="alert" className="space-y-2 text-sm">
           <p>{res.problem}</p>
           <Link href="/" className="inline-flex min-h-11 items-center text-brand-ink underline">
             Back to the overview
           </Link>
-        </section>
+        </Section>
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
@@ -54,6 +58,6 @@ export default async function HouseholdPage() {
           {(res.household.inference.provider || res.household.inference.enabled || res.household.inference.mine) && <Inference household={res.household} />}
         </>
       )}
-    </div>
+    </Page>
   );
 }

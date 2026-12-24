@@ -3,6 +3,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { call } from "@/lib/call";
+import { buttonClass } from "@/components/ui/button";
+import { Section } from "@/components/ui/section";
 import { SIGN_IN_AGAIN, errorMessage, type Household } from "@/lib/household";
 
 /** The opt-ins to model inference (RFC 0006): the household's and my own. Shown when a provider is configured, or while either is on. */
@@ -30,8 +32,7 @@ export function Inference({ household }: { household: Household }) {
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-border bg-card p-4">
-      <h2 className="font-medium">Reading documents with a model</h2>
+    <Section title="Reading documents with a model" className="space-y-3">
       {provider ? (
         <p className="text-sm text-muted-foreground">
           This server is set up to use {provider.name} at <span className="break-all font-medium">{provider.destination}</span> (model{" "}
@@ -67,7 +68,7 @@ export function Inference({ household }: { household: Household }) {
           type="button"
           disabled={busy}
           onClick={() => (enabled ? set("household", false) : setConfirm("household"))}
-          className="min-h-11 rounded-lg border border-border px-4 text-sm disabled:opacity-60"
+          className={buttonClass()}
         >
           {enabled ? "Turn off" : "Turn on"}
         </button>
@@ -79,7 +80,7 @@ export function Inference({ household }: { household: Household }) {
         <p role="status" className="text-sm">
           {mine ? (enabled ? "Included: your private accounts and documents, and your uploads that are not cleanly booked, can be sent too." : "You allow it, but it is off for this household.") : "Not included. Your private accounts and documents, and your uploads that are not cleanly booked, are not sent."}
         </p>
-        <button type="button" disabled={busy} onClick={() => (mine ? set("me", false) : setConfirm("me"))} className="min-h-11 rounded-lg border border-border px-4 text-sm disabled:opacity-60">
+        <button type="button" disabled={busy} onClick={() => (mine ? set("me", false) : setConfirm("me"))} className={buttonClass()}>
           {mine ? "Exclude mine" : "Include mine"}
         </button>
       </div>
@@ -98,6 +99,6 @@ export function Inference({ household }: { household: Household }) {
         <p>This stays on if the server is later set up with a different provider or address: you are not asked again.</p>
         <p>You can turn it off at any time. What was already sent cannot be taken back.</p>
       </ConfirmDialog>
-    </section>
+    </Section>
   );
 }

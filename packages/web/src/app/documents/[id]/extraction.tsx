@@ -2,6 +2,8 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { call } from "@/lib/call";
+import { Button } from "@/components/ui/button";
+import { Section } from "@/components/ui/section";
 import { day, money } from "@/lib/format";
 
 export interface ExtractionData {
@@ -41,15 +43,14 @@ export function Extraction({ fileId, data }: { fileId: string; data: ExtractionD
     router.refresh();
   };
   return (
-    <section aria-label="Model suggestion" className="space-y-3 rounded-xl border border-border bg-card p-4 text-sm">
-      <h2 className="font-medium">No parser knows this layout</h2>
+    <Section title="No parser knows this layout" className="space-y-3 text-sm">
       {data.canRead === "not_allowed" && <p className="text-muted-foreground">Model processing is not switched on for this document (Settings, Household).</p>}
       {data.canRead === "yes" && (
         <>
           <p className="break-words text-muted-foreground">A model can suggest what it contains. This sends the document&apos;s text to {data.destination}.</p>
-          <button type="button" disabled={busy || pending} onClick={ask} className="min-h-11 rounded-lg border border-border px-4 disabled:opacity-60">
+          <Button disabled={busy || pending} onClick={ask}>
             {s ? "Ask again" : "Suggest what is in it"}
-          </button>
+          </Button>
         </>
       )}
       {pending && <p role="status">Asking the model…</p>}
@@ -89,6 +90,6 @@ export function Extraction({ fileId, data }: { fileId: string; data: ExtractionD
           </ul>
         </>
       )}
-    </section>
+    </Section>
   );
 }
