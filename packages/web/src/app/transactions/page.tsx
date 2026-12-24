@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { TxnRow, type Txn } from "@/components/txn-row";
 import { backendJson } from "@/lib/api";
 import { categories } from "@/lib/categories";
@@ -10,7 +11,12 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
   const { transactions } = await backendJson<{ transactions: Txn[] }>(`/v1/transactions?limit=300&q=${encodeURIComponent(q)}`);
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Transactions</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Transactions</h1>
+        <Link href="/review" className="inline-flex min-h-11 items-center text-sm text-brand-ink underline">
+          To categorise
+        </Link>
+      </div>
       <form role="search">
         <label htmlFor="q" className="sr-only">Search transactions</label>
         <input

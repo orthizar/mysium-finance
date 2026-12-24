@@ -1,6 +1,11 @@
 import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
+import { Suspense } from "react";
 import { Nav } from "@/components/nav";
 import "./globals.css";
+
+// Geist (OFL-1.1, licence in public/fonts/), in the repository so that the build fetches nothing.
+const geist = localFont({ src: "./fonts/Geist-Variable.woff2", variable: "--font-geist", weight: "100 900" });
 
 export const metadata: Metadata = {
   title: { default: "Mysium Finance", template: "%s · Mysium Finance" },
@@ -12,20 +17,22 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f3f4f5" },
-    { media: "(prefers-color-scheme: dark)", color: "#0e1114" },
+    { media: "(prefers-color-scheme: light)", color: "#e9eff3" },
+    { media: "(prefers-color-scheme: dark)", color: "#060a10" },
   ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="h-full antialiased">
-      <body className="flex min-h-full flex-col bg-background text-foreground">
-        <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:p-3">
+    <html lang="en" className={`${geist.variable} h-full antialiased`}>
+      <body className="flex min-h-full flex-col text-foreground lg:flex-row">
+        <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-30 focus:rounded-lg focus:bg-popover focus:p-3">
           Skip to content
         </a>
-        <Nav />
-        <main id="main" className="mx-auto w-full max-w-5xl flex-1 px-4 pt-4 pb-28 md:pb-10">
+        <Suspense>
+          <Nav />
+        </Suspense>
+        <main id="main" className="mx-auto w-full max-w-5xl min-w-0 flex-1 px-4 pt-4 pb-[calc(7rem+env(safe-area-inset-bottom))] lg:pt-6 lg:pb-10">
           {children}
         </main>
       </body>

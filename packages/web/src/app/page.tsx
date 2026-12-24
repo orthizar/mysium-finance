@@ -109,7 +109,7 @@ function ThisMonth({ spend }: { spend: Awaited<ReturnType<typeof spendingFor>> }
   const budget = budgeted.reduce((a, g) => a + (g.budget ?? 0), 0);
   const over = budgeted.filter((g) => g.spent > g.budget!);
   return (
-    <Link href="/spending" className="block rounded-xl border border-border bg-card p-4 hover:bg-muted">
+    <Link href={`/insights?m=${thisMonth()}`} className="block rounded-xl border border-border bg-card p-4 hover:bg-muted">
       <div className="flex items-baseline justify-between">
         <h2 className="font-medium">Spent this month</h2>
         <span className="text-xl font-semibold tabular-nums">{money(spent, true)}</span>
@@ -125,7 +125,7 @@ function ThisMonth({ spend }: { spend: Awaited<ReturnType<typeof spendingFor>> }
           </p>
         </>
       ) : (
-        <p className="mt-1 text-sm text-muted-foreground">Set monthly budgets on the Spending page to track them here.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Set monthly budgets under Insights to track them here.</p>
       )}
     </Link>
   );

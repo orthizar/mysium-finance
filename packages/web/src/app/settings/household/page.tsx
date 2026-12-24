@@ -45,7 +45,7 @@ export default async function HouseholdPage() {
         <>
           <p className="text-sm text-muted-foreground">
             {res.household.name}. Everyone here sees the shared accounts. A private account is visible only to the person it belongs to; manage that on the{" "}
-            <Link href="/accounts" className="text-brand-ink underline">
+            <Link href="/settings/accounts" className="text-brand-ink underline">
               Accounts
             </Link>{" "}
             page.

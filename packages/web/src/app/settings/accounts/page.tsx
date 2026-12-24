@@ -27,7 +27,12 @@ export default async function Accounts() {
   const res = await load();
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Accounts</h1>
+      <div>
+        <Link href="/settings" className="inline-flex min-h-11 items-center text-sm text-brand-ink underline">
+          Settings
+        </Link>
+        <h1 className="text-2xl font-semibold">Accounts</h1>
+      </div>
       <p className="text-sm text-muted-foreground">
         Shared accounts are visible to everyone in your{" "}
         <Link href="/settings/household" className="text-brand-ink underline">
