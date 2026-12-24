@@ -38,8 +38,11 @@ export function IncomeParts({ income, spending, parts, total, rate, refunds, ove
               {parts.map((p, i) => (
                 <tr key={p.label} className="border-b border-border last:border-0">
                   <th scope="row" className="py-2 text-left font-normal">
-                    <span aria-hidden className={`mr-2 inline-block size-2 rounded-full bg-chart-1 ${SHADES[i]}`} />
-                    {p.label}
+                    {/* The dot stays beside its name when the name has to wrap. */}
+                    <span className="flex items-center gap-2">
+                      <span aria-hidden className={`size-2 shrink-0 rounded-full bg-chart-1 ${SHADES[i]}`} />
+                      {p.label}
+                    </span>
                   </th>
                   <td className="py-2 pl-2 text-right whitespace-nowrap tabular-nums">{money(p.amount, true)}</td>
                   <td className="w-12 py-2 pl-2 text-right whitespace-nowrap text-muted-foreground tabular-nums">{Math.round((p.amount * 100) / total)} %</td>
