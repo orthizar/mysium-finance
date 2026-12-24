@@ -12,7 +12,7 @@ const TABS = [
   { href: "/transactions", label: "Transactions", icon: "M4 7h16M4 12h16M4 17h10" },
   { href: "/documents", label: "Documents", icon: "M7 3h7l5 5v13H7zM14 3v5h5" },
 ];
-const SETTINGS = "M12 15a3 3 0 100-6 3 3 0 000 6zM4 12h2m12 0h2M12 4v2m0 12v2M6.3 6.3l1.4 1.4m8.6 8.6l1.4 1.4M6.3 17.7l1.4-1.4m8.6-8.6l1.4-1.4";
+const SETTINGS = "M4 7h9m4 0h3M4 17h3m4 0h9M15 5v4M9 15v4";
 const UPLOAD = "M12 16V4m0 0l-5 5m5-5l5 5M4 20h16";
 
 const Icon = ({ d }: { d: string }) => (
