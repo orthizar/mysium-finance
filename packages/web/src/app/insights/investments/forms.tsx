@@ -1,10 +1,10 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { Field, Input } from "@/components/ui/field";
+import { Section } from "@/components/ui/section";
 import { call, type CallResult } from "@/lib/call";
-
-const field = "min-h-11 w-full rounded-lg border border-input bg-background px-3 text-base";
-const button = "min-h-11 rounded-lg border border-border px-4 text-sm";
 
 const MESSAGES: Record<string, string> = {
   bad_instrument: "Enter an ISIN, or a coin as crypto:BTC.",
@@ -33,7 +33,7 @@ function useSubmit() {
     return r.ok;
   }
   const message = note && (
-    <p role={note.ok ? "status" : "alert"} className={note.ok ? "text-sm" : "text-sm text-critical"}>
+    <p role={note.ok ? "status" : "alert"} className={note.ok ? "text-sm" : "text-sm text-critical-ink"}>
       {note.text}
     </p>
   );
@@ -44,9 +44,9 @@ export function DeleteCoin({ coin }: { coin: string }) {
   const { busy, run, message } = useSubmit();
   return (
     <div>
-      <button type="button" disabled={busy} className={button} onClick={() => run("DELETE", `/prices/coins/${encodeURIComponent(coin)}`)}>
+      <Button disabled={busy} onClick={() => run("DELETE", `/prices/coins/${encodeURIComponent(coin)}`)}>
         Remove<span className="sr-only"> {coin} and its prices</span>
-      </button>
+      </Button>
       {message}
     </div>
   );
@@ -56,9 +56,9 @@ export function DeletePrice({ instrument, date }: { instrument: string; date: st
   const { busy, run, message } = useSubmit();
   return (
     <div>
-      <button type="button" disabled={busy} className={button} onClick={() => run("DELETE", `/prices/${encodeURIComponent(instrument)}/${date}`)}>
+      <Button disabled={busy} onClick={() => run("DELETE", `/prices/${encodeURIComponent(instrument)}/${date}`)}>
         Delete entered price<span className="sr-only"> of {instrument} for {date}</span>
-      </button>
+      </Button>
       {message}
     </div>
   );
@@ -71,68 +71,76 @@ export function PriceForms() {
   const value = (e: FormEvent<HTMLFormElement>, name: string) => String(new FormData(e.currentTarget).get(name) ?? "").trim();
 
   return (
-    <div className="space-y-4">
-      <form
-        className="space-y-3 rounded-xl border border-border bg-card p-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void entry.run("POST", "/prices", { instrument: value(e, "instrument"), date: value(e, "date"), price: value(e, "price") });
-        }}
-      >
-        <h2 className="font-medium">Enter a price (CHF)</h2>
-        <label className="block space-y-1 text-sm">
-          ISIN or coin (crypto:BTC)
-          <input name="instrument" required className={field} autoCapitalize="characters" />
-        </label>
-        <div className="flex flex-wrap gap-3">
-          <label className="block min-w-0 flex-1 basis-36 space-y-1 text-sm">
-            Date
-            <input name="date" type="date" required className={field} />
-          </label>
-          <label className="block min-w-0 flex-1 basis-36 space-y-1 text-sm">
-            Price per unit
-            <input name="price" inputMode="decimal" required className={field} />
-          </label>
-        </div>
-        <button disabled={entry.busy} className={button}>Save price</button>
-        {entry.message}
-      </form>
+    <div className="grid items-start gap-4 md:gap-5 lg:grid-cols-2">
+      <Section title="Enter a price (CHF)">
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void entry.run("POST", "/prices", { instrument: value(e, "instrument"), date: value(e, "date"), price: value(e, "price") });
+          }}
+        >
+          <Field label="ISIN or coin (crypto:BTC)">
+            <Input name="instrument" required autoCapitalize="characters" />
+          </Field>
+          <div className="flex flex-wrap gap-3">
+            <div className="min-w-0 flex-1 basis-36">
+              <Field label="Date">
+                <Input name="date" type="date" required />
+              </Field>
+            </div>
+            <div className="min-w-0 flex-1 basis-36">
+              <Field label="Price per unit">
+                <Input name="price" inputMode="decimal" required />
+              </Field>
+            </div>
+          </div>
+          <Button type="submit" disabled={entry.busy}>
+            Save price
+          </Button>
+          {entry.message}
+        </form>
+      </Section>
 
-      <form
-        className="space-y-3 rounded-xl border border-border bg-card p-4"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const file = new FormData(e.currentTarget).get("file");
-          if (file instanceof File) await csv.run("POST", "/prices/import", { csv: await file.text() });
-        }}
-      >
-        <h2 className="font-medium">Import prices from CSV</h2>
-        <p className="text-sm text-muted-foreground">
-          Header <code>instrument,date,price</code> (or with semicolons). Prices in CHF, for example <code>CH0000000001,2025-01-31,101.25</code>.
-        </p>
-        <label className="block space-y-1 text-sm">
-          CSV file
-          <input name="file" type="file" accept=".csv,text/csv" required className={`${field} py-2`} />
-        </label>
-        <button disabled={csv.busy} className={button}>Import</button>
-        {csv.message}
-      </form>
+      <Section title="Import prices from CSV">
+        <form
+          className="space-y-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const file = new FormData(e.currentTarget).get("file");
+            if (file instanceof File) await csv.run("POST", "/prices/import", { csv: await file.text() });
+          }}
+        >
+          <p className="text-sm break-words text-muted-foreground">
+            Header <code>instrument,date,price</code> (or with semicolons). Prices in CHF, for example <code>CH0000000001,2025-01-31,101.25</code>.
+          </p>
+          <Field label="CSV file">
+            <Input name="file" type="file" accept=".csv,text/csv" required className="py-2" />
+          </Field>
+          <Button type="submit" disabled={csv.busy}>
+            Import
+          </Button>
+          {csv.message}
+        </form>
+      </Section>
 
-      <form
-        className="space-y-3 rounded-xl border border-border bg-card p-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void coin.run("PUT", `/prices/coins/${encodeURIComponent(value(e, "coin"))}`);
-        }}
-      >
-        <h2 className="font-medium">Follow a coin</h2>
-        <label className="block space-y-1 text-sm">
-          Coin code, for example BTC
-          <input name="coin" required maxLength={12} pattern="[A-Za-z0-9]+" className={field} autoCapitalize="characters" />
-        </label>
-        <button disabled={coin.busy} className={button}>Follow</button>
-        {coin.message}
-      </form>
+      <Section title="Follow a coin">
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void coin.run("PUT", `/prices/coins/${encodeURIComponent(value(e, "coin"))}`);
+          }}
+        >
+          <Field label="Coin code, for example BTC">
+            <Input name="coin" required maxLength={12} pattern="[A-Za-z0-9]+" autoCapitalize="characters" />
+          </Field>
+          <Button type="submit" disabled={coin.busy}>
+            Follow
+          </Button>
+          {coin.message}
+        </form>
+      </Section>
     </div>
   );
 }
