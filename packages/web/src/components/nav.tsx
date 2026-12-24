@@ -86,7 +86,7 @@ export function Nav() {
         </div>
       </aside>
 
-      <nav aria-label="Main" className="glass fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 mx-auto grid max-w-md grid-cols-4 gap-1 bg-popover/80 p-1.5 lg:hidden">
+      <nav aria-label="Main" className="glass fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 mx-auto grid max-w-md grid-cols-4 gap-1 bg-popover/92 p-1.5 lg:hidden">
         {TABS.map((t) => (
           <Link
             key={t.href}

@@ -25,7 +25,8 @@ export function Sheet({ open, onClose, title, children, className }: { open: boo
         onClose();
       }}
       // The browser can close a dialog on its own (a second Escape): keep the caller's state in step.
-      onClose={() => open && onClose()}
+      // The event is queued, so ignore one that arrives after the dialog has been opened again.
+      onClose={(e) => !e.currentTarget.open && open && onClose()}
       // The content fills the dialog box, so a click that reaches the dialog itself is on the backdrop.
       onClick={(e) => e.target === e.currentTarget && onClose()}
       className={cx(

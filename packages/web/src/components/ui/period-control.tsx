@@ -31,7 +31,7 @@ export function PeriodControl({ month, today, first, marked = [] }: { month: str
   const partial = partialLabel(month, today);
 
   useEffect(() => {
-    if (open) grid.current?.querySelector<HTMLElement>("[aria-pressed=true], button:enabled")?.focus();
+    if (open) (grid.current?.querySelector<HTMLElement>("[aria-pressed=true]") ?? grid.current?.querySelector<HTMLElement>("button:enabled"))?.focus();
   }, [open]);
 
   const pick = (m: string) => {
@@ -98,7 +98,7 @@ export function PeriodControl({ month, today, first, marked = [] }: { month: str
                 key={m}
                 disabled={m < min || m > now}
                 aria-pressed={m === month}
-                aria-label={`${monthTitle(m)}${dot ? ", has bookings to categorise" : ""}`}
+                aria-label={`${name} ${year}${dot ? ", has bookings to categorise" : ""}`}
                 onClick={() => pick(m)}
                 className={cx("relative px-0", m === month && "border-signal bg-signal/25")}
               >

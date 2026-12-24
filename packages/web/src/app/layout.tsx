@@ -32,7 +32,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Suspense>
           <Nav />
         </Suspense>
-        <main id="main" className="mx-auto w-full max-w-5xl min-w-0 flex-1 px-4 pt-4 pb-28 lg:pt-6 lg:pb-10">
+        <main id="main" className="mx-auto w-full max-w-5xl min-w-0 flex-1 px-4 pt-4 pb-[calc(7rem+env(safe-area-inset-bottom))] lg:pt-6 lg:pb-10">
           {children}
         </main>
       </body>
