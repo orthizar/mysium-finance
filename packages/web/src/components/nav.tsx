@@ -47,7 +47,7 @@ export function Nav() {
       <header className="sticky top-0 z-20 border-b border-border bg-background/80 pt-[env(safe-area-inset-top)] backdrop-blur-xl lg:hidden">
         <div className="flex h-14 items-center gap-2 px-4">
           <Brand />
-          <UploadButton className="ml-auto">
+          <UploadButton className="ml-auto shadow-none!">
             <Icon d={UPLOAD} />
           </UploadButton>
           <Link href="/settings" aria-label="Settings" aria-current={settings} className={buttonClass({ variant: "ghost", size: "icon", className: "aria-[current=page]:text-brand-ink" })}>

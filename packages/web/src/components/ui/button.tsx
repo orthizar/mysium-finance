@@ -6,7 +6,7 @@ const BASE =
   "motion-safe:hover:-translate-y-px disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:brightness-100";
 
 const VARIANT = {
-  primary: "border-transparent bg-primary text-primary-foreground shadow-[0_8px_24px_-12px_rgb(var(--glow)/0.9)] hover:brightness-108",
+  primary: "border-transparent bg-primary text-primary-foreground shadow-[0_0_18px_-8px_rgb(var(--glow)/0.7)] hover:brightness-108",
   secondary: "border-input bg-secondary text-foreground hover:bg-input",
   ghost: "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
   danger: "border-transparent bg-critical text-critical-foreground hover:brightness-108",
