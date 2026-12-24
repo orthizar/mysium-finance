@@ -99,7 +99,7 @@ async function Month({ month, today, months }: { month: string; today: string; m
         <p className="text-hero font-semibold">
           <CountUp id="spent" value={s.spent} />
         </p>
-        <p className="mt-2 text-pretty">
+        <p className="mt-2 text-xl font-semibold text-pretty">
           {status}
           {top && ` ${top.name} ${top.spent > top.usual! ? "rose" : "fell"} most.`}
         </p>
