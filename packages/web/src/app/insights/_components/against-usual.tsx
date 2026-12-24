@@ -1,7 +1,7 @@
 import { BudgetEditor } from "@/components/budget-editor";
 import { Section } from "@/components/ui/section";
 import { money } from "@/lib/format";
-import { change, type Group } from "@/lib/insights";
+import { change, type Group } from "@/lib/usual";
 
 /** The diverging bar is full at this difference from usual. */
 const CAP = 60;

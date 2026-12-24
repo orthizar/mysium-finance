@@ -1,11 +1,16 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CategoryPicker } from "@/components/category-picker";
-import { backend } from "@/lib/api";
+import { Page, PageHeader } from "@/components/ui/page";
+import { Row, RowList } from "@/components/ui/row";
+import { Section } from "@/components/ui/section";
+import { Stat, Stats } from "@/components/ui/stat";
+import { backend, backendJson } from "@/lib/api";
 import { categories } from "@/lib/categories";
 import { day, money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
+import { monthHref, todayZurich } from "@/lib/period";
 import { PrivateBadge } from "@/components/private-badge";
+import { CategoryRow } from "./category";
 import { Reimburse } from "./reimburse";
 
 export const metadata = { title: "Transaction" };
@@ -31,53 +36,65 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
     receipt?: { fileId: string; items: { name: string; amount: number; categoryId: string | null }[] };
   };
   const { categories: cats, label } = await categories();
+  const open = !t.category_id || t.category_id === "other.uncategorised";
+  // The model's answer for a booking still without a category, when the operator has enabled that.
+  const model = open ? await backendJson<{ items: { transactionId: string; category: string }[] }>("/v1/suggestions") : undefined;
   const amount = Number(t.amount);
   const back = linked.reduce((a, l) => a + Number(l.amount), 0);
+  const month = String(t.booking_date).slice(0, 7);
   return (
-    <div className="space-y-5">
-      <Link href="/transactions" className="inline-flex min-h-11 items-center text-sm text-brand-ink">← Transactions</Link>
-      <div>
-        <p className="text-sm text-muted-foreground">{day(t.booking_date)} · {t.account_kind === "card" ? "Card" : "Account"}</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-xl font-semibold">{t.counterparty || t.text}</h1>
-          {isPrivate(t) && <PrivateBadge />}
+    <Page className="mx-auto max-w-2xl">
+      <PageHeader
+        title={<span className="break-words">{t.counterparty || t.text}</span>}
+        above={
+          <Link href={monthHref("/transactions", "", month, todayZurich())} className="inline-flex min-h-11 items-center text-sm text-brand-ink">
+            ← Transactions
+          </Link>
+        }
+      >
+        {isPrivate(t) && <PrivateBadge />}
+      </PageHeader>
+
+      <Section>
+        <Stats className="grid-cols-2">
+          <Stat size="hero" className="col-span-2" label="Amount" value={<span className={amount > 0 ? "text-good-ink" : ""}>{money(amount)}</span>} hint={back > 0 ? `Your share after paybacks: ${money(amount + back)}` : undefined} />
+          <Stat label="Date" value={day(t.booking_date)} />
+          <Stat label="Paid with" value={t.account_kind === "card" ? "Card" : "Account"} />
+        </Stats>
+        <div className="mt-4 space-y-2 border-t border-border pt-4">
+          <CategoryRow txnId={t.id} value={t.category_id} categories={cats} merchant={t.merchant} suggested={model?.items.find((s) => s.transactionId === t.id)?.category} />
+          {t.category_source && (
+            <p className="text-sm text-muted-foreground first-letter:uppercase">
+              {SOURCE[t.category_source] ?? t.category_source}
+              {t.category_source === "model" && t.category_confidence ? ` (${Math.round(t.category_confidence * 100)} % sure)` : ""}
+            </p>
+          )}
         </div>
-        <p className={`mt-1 text-2xl font-semibold tabular-nums ${amount > 0 ? "text-good-ink" : ""}`}>{money(amount)}</p>
-        {back > 0 && <p className="text-sm text-muted-foreground">Your share after paybacks: {money(amount + back)}</p>}
-      </div>
-      <section className="space-y-2 rounded-xl border border-border bg-card p-4">
-        <h2 className="font-medium">Category</h2>
-        <CategoryPicker txnId={t.id} value={t.category_id} options={cats.filter((c) => c.parent)} groups={cats.filter((c) => !c.parent)} merchant={t.merchant} />
-        {t.category_source && (
-          <p className="text-xs text-muted-foreground">
-            {SOURCE[t.category_source] ?? t.category_source}
-            {t.category_source === "model" && t.category_confidence ? ` (${Math.round(t.category_confidence * 100)} % sure)` : ""}
-          </p>
-        )}
-      </section>
-      {receipt && (
-        <section className="rounded-xl border border-border bg-card p-4 text-sm">
-          <h2 className="font-medium">Split by receipt</h2>
-          <p className="mb-2 text-muted-foreground">Spending counts these lines under their categories.</p>
-          <ul className="space-y-1">
-            {receipt.items.map((i, n) => (
-              <li key={n} className="flex justify-between gap-2">
-                <span className="min-w-0 truncate">{i.name} <span className="text-muted-foreground">· {label(i.categoryId ?? t.category_id)}</span></span>
-                <span className="shrink-0 tabular-nums">{money(i.amount)}</span>
-              </li>
-            ))}
-          </ul>
-          <Link href={`/documents/${receipt.fileId}`} className="inline-flex min-h-11 items-center text-brand-ink">Show the receipt</Link>
-        </section>
-      )}
+      </Section>
+
       {amount < 0 && <Reimburse id={t.id} linked={linked} candidates={candidates} />}
-      <section className="rounded-xl border border-border bg-card p-4 text-sm">
-        <h2 className="mb-2 font-medium">From the statement</h2>
-        <p>{t.text}</p>
-        {(t.details as string[]).map((d, i) => <p key={i} className="text-muted-foreground">{d}</p>)}
-        {t.category_hint && <p className="mt-2 text-muted-foreground">Card category: {t.category_hint}</p>}
-        <Link href={`/documents/${t.file_id}`} className="mt-1 inline-flex min-h-11 items-center text-brand-ink">Show in the document</Link>
-      </section>
-    </div>
+
+      {receipt && (
+        <Section title="Split by receipt" inset="list">
+          <p className="text-sm text-muted-foreground">Spending counts these lines under their categories.</p>
+          <RowList>
+            {receipt.items.map((i, n) => (
+              <Row key={n} trailing={<span className="shrink-0 tabular-nums">{money(i.amount)}</span>}>
+                <p className="truncate">{i.name}</p>
+                <p className="text-sm text-muted-foreground">{label(i.categoryId ?? t.category_id)}</p>
+              </Row>
+            ))}
+          </RowList>
+          <Link href={`/documents/${receipt.fileId}`} className="inline-flex min-h-11 items-center text-sm text-brand-ink">Show the receipt</Link>
+        </Section>
+      )}
+
+      <Section title="From the statement">
+        <p className="break-words">{t.text}</p>
+        {(t.details as string[]).map((d, i) => <p key={i} className="text-sm break-words text-muted-foreground">{d}</p>)}
+        {t.category_hint && <p className="mt-2 text-sm text-muted-foreground">Card category: {t.category_hint}</p>}
+        <Link href={`/documents/${t.file_id}`} className="inline-flex min-h-11 items-center text-sm text-brand-ink">Show in the document</Link>
+      </Section>
+    </Page>
   );
 }

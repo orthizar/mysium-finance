@@ -11,11 +11,12 @@ import { backendJson } from "@/lib/api";
 import { short, ticks } from "@/lib/chart";
 import { categories } from "@/lib/categories";
 import { money } from "@/lib/format";
-import { againstUsual, balanceSeries, elapsed, factsWithEvidence, incomeParts, incomeSources, ledger, savingsRate, usualMonths, yearLines, type Balance, type BookingCounts, type Fact, type SpendRow } from "@/lib/insights";
+import { balanceSeries, factsWithEvidence, incomeSources, yearLines, type Balance, type Fact } from "@/lib/insights";
 import { addMonths } from "@/lib/month";
 import { defaultMonth, monthTitle, partialLabel, resolveMonth, todayZurich } from "@/lib/period";
+import { againstUsual, elapsed, incomeParts, ledger, savingsRate, usualMonths, type BookingCounts, type SpendRow } from "@/lib/usual";
 import { AgainstUsual } from "./_components/against-usual";
-import { IncomeParts } from "./_components/income-parts";
+import { IncomeParts } from "@/components/income-parts";
 import { LineChart } from "./_components/line-chart";
 import { SavingsRate } from "./_components/savings-rate";
 

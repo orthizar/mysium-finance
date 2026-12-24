@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { monotonePath, short, ticks } from "../lib/chart";
 import { money } from "../lib/format";
-import { againstUsual, balanceSeries, change, factsWithEvidence, incomeParts, ledger, readable, savingsRate, usualMonths, yearLines, type Cat, type SpendRow } from "../lib/insights";
+import { balanceSeries, factsWithEvidence, readable, yearLines } from "../lib/insights";
+import { againstUsual, change, incomeParts, ledger, savingsRate, usualMonths, type Cat, type SpendRow } from "../lib/usual";
 
 const cats: Cat[] = [
   { id: "housing", name: "Housing", kind: "expense" },
