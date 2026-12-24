@@ -147,18 +147,22 @@ export function money() {
       .from(net)
       .groupBy(q`1`, q`2`)
       .orderBy(q`1`, q`2`);
+    // The same net money as the categories, so no merchant can be larger than its category.
     const merchants = await d
+      .with(net)
       .select({
-        merchant: transactions.merchant,
-        category: transactions.categoryId,
-        spent: q<string>`-sum(${transactions.amount})::bigint`,
-        n: q<number>`count(*)::int`,
+        merchant: net.merchant,
+        category: net.category_id,
+        spent: q<string>`-sum(${net.amount})::bigint`,
+        n: q<number>`count(distinct ${net.id})::int`,
       })
-      .from(transactions)
-      .innerJoin(categories, and(eq(categories.id, transactions.categoryId), categoriesOf(ctx.householdId)))
-      .where(and(visible(transactions, ctx), eq(categories.kind, "expense"), lt(transactions.amount, 0n), q`to_char(${transactions.bookingDate}, 'YYYY-MM') between ${from} and ${to}`))
-      .groupBy(transactions.merchant, transactions.categoryId)
-      .orderBy(q`3 desc`)
+      .from(net)
+      .innerJoin(categories, and(eq(categories.id, net.category_id), categoriesOf(ctx.householdId)))
+      .where(eq(categories.kind, "expense"))
+      .groupBy(net.merchant, net.category_id)
+      // What came back in full is not a merchant money went to.
+      .having(q`sum(${net.amount}) < 0`)
+      .orderBy(q`3 desc`, net.merchant, net.category_id)
       .limit(25);
     return c.json({ from, to, rows: bigintsToStrings(rows), merchants: bigintsToStrings(merchants) });
   });

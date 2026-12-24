@@ -195,7 +195,7 @@ exports[`static and read routes 1`] = `
           "category": "food.groceries",
           "merchant": "pizzeria roma",
           "n": 4,
-          "spent": "19000",
+          "spent": "15000",
         },
         {
           "category": "other.uncategorised",
