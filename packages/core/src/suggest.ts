@@ -189,10 +189,10 @@ export async function askStatement(inference: Inference, pdf: PdfText): Promise<
     txns: [],
     reconciled: false,
     checks: [
-      total("opening balance plus the bookings is the closing balance", a.closing, a.opening + bookings.reduce((n, b) => n + b.amount, 0)),
-      check("opening and closing balance are printed in the document", 2, found([a.opening, a.closing])),
-      check("amounts printed in the document (count of bookings)", bookings.length, found(bookings.map((b) => b.amount))),
-      check("currency is CHF", 1, currency === "CHF" ? 1 : 0),
+      total("opening balance plus the bookings is the closing balance", a.closing, a.opening + bookings.reduce((n, b) => n + b.amount, 0), "money"),
+      check("opening and closing balance are printed in the document", 2, found([a.opening, a.closing]), "count"),
+      check("amounts printed in the document (count of bookings)", bookings.length, found(bookings.map((b) => b.amount)), "count"),
+      check("currency is CHF", 1, currency === "CHF" ? 1 : 0, "count"),
     ],
   };
   const { reconciled, checks } = enforce(statement);

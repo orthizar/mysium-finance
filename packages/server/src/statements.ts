@@ -48,7 +48,7 @@ const reworded = (kind: string) => kind === "camt053" || kind === "csv";
  */
 export function coverage(s: Period & { kind: string }, existing: Stored[]): Check {
   const relevant = existing.filter((e) => (reworded(s.kind) || reworded(e.kind)) && overlaps(s, e) && !chained(e, s) && !chained(s, e));
-  return check("period not already booked from another statement", 0, relevant.length);
+  return check("period not already booked from another statement", 0, relevant.length, "count");
 }
 
 /** One decision at a time per household and account number (normalised), until the transaction ends. */
@@ -84,7 +84,7 @@ export function labelChecks(stmts: { account: string; periodStart?: string; peri
 
 /** The check a statement fails when its account number is a housemate's private account: stored nowhere, said generically. */
 export const ACCOUNT_REGISTERED = "this account number is already registered in your household";
-export const accountRegistered = (): Check => check(ACCOUNT_REGISTERED, 0, 1);
+export const accountRegistered = (): Check => check(ACCOUNT_REGISTERED, 0, 1, "count");
 
 /**
  * Whether the account number already exists in the household as another member's private account.

@@ -439,7 +439,6 @@ function Result({ result }: { result: TestResult }) {
         <strong>Not a valid mapping:</strong> {result.problem}
       </p>
     );
-  const amounts = (name: string) => /balance matches|opening \+ bookings/.test(name);
   return (
     <section className={card}>
       <h2 className="font-medium">
@@ -452,7 +451,7 @@ function Result({ result }: { result: TestResult }) {
             <span className={`shrink-0 font-medium ${c.ok ? "" : "text-critical"}`}>{c.ok ? "Pass" : "Fail"}</span>
             <span className="min-w-0 break-words">
               {c.name}
-              {!c.ok && amounts(c.name) && ` (file says ${money(c.expected)}, bookings give ${money(c.actual)})`}
+              {!c.ok && c.unit === "money" && ` (file says ${money(c.expected)}, bookings give ${money(c.actual)})`}
             </span>
           </li>
         ))}

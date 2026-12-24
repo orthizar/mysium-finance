@@ -70,7 +70,7 @@ function rappen(v: bigint): number {
 function sums(name: string, printed: Amount, positions: bigint): Check {
   const ok = round(positions, Math.max(2, printed.dp)) === printed.v;
   const expected = rappen(printed.v);
-  return { name, expected, actual: ok ? expected : rappen(positions), ok, kind: "total" };
+  return { name, expected, actual: ok ? expected : rappen(positions), unit: "money", ok, kind: "total" };
 }
 
 const isoDay = (s: string | undefined) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) && !Number.isNaN(Date.parse(s.slice(0, 10))) ? s.slice(0, 10) : undefined);
@@ -157,8 +157,8 @@ function printed(pdf: PdfText, taxValue: number, a: number, b: number): Check[] 
   }
   const has = (r: number) => r === 0 || shown.has(r);
   return [
-    check("the PDF prints the total tax value", 1, has(taxValue) ? 1 : 0),
-    check("the PDF prints the gross income", 1, has(a + b) || (has(a) && has(b)) ? 1 : 0),
+    check("the PDF prints the total tax value", 1, has(taxValue) ? 1 : 0, "count"),
+    check("the PDF prints the gross income", 1, has(a + b) || (has(a) && has(b)) ? 1 : 0, "count"),
   ];
 }
 
@@ -284,7 +284,7 @@ function statement(root: XmlNode, pdf: PdfText): ParsedEvidence {
 }
 
 /** A statement that cannot be read ends in review with the reason as its failed check. */
-const refused = (why: string) => evidence("ech0196", [total(`e-tax statement: ${why}`, 1, 0)]);
+const refused = (why: string) => evidence("ech0196", [total(`e-tax statement: ${why}`, 1, 0, "count")]);
 
 export function parseEch0196(pdf: PdfText): ParsedEvidence {
   const source = pdf.ech;

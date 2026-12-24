@@ -37,12 +37,14 @@
       "name": "payments found",
       "expected": 1,
       "actual": 1,
+      "unit": "count",
       "ok": true
     },
     {
       "name": "payments = Total",
       "expected": 7000,
       "actual": 7000,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     }

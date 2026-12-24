@@ -26,7 +26,8 @@ Run the commands in `packages/core`.
       cannot book anything.
 - [ ] `bun scripts/dump.ts statement.pdf` shows the layout as positioned words.
 - [ ] `index.ts`: checks come from the document's own totals (opening + bookings = closing, section
-      totals) and use `total()`; other checks use `check()`. The host (`host.ts`), not your parser,
+      totals) and use `total()`; other checks use `check()`. Both take the unit of the two figures,
+      `"money"` (Rappen) or `"count"` (counts and 0/1 flags). The host (`host.ts`), not your parser,
       decides whether it reconciles. A tolerance is only the issuer's documented rounding: set
       `tolerance: { rappen, reason }` and repeat the reason in the README.
 - [ ] The parser is imported in `parsers/registry.ts`, with a unique `kind`. `detect` claims files
@@ -91,8 +92,8 @@ export function parseStatement(pdf: PdfText): ParsedStatement {
     }
   }
   const checks = [
-    check("both balances found", 1, opening !== undefined && closing !== undefined ? 1 : 0),
-    total("old balance + bookings = new balance", closing ?? 0, (opening ?? 0) + sum(txns.map((t) => t.amount))),
+    check("both balances found", 1, opening !== undefined && closing !== undefined ? 1 : 0, "count"),
+    total("old balance + bookings = new balance", closing ?? 0, (opening ?? 0) + sum(txns.map((t) => t.amount)), "money"),
   ];
   return { kind: "account", account, opening: opening ?? 0, closing: closing ?? 0, txns, checks, reconciled: checks.every((c) => c.ok) };
 }

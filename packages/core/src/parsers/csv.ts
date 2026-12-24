@@ -269,7 +269,7 @@ const fail = (name: string, account: unknown): ParsedStatement => ({
   opening: 0,
   closing: 0,
   txns: [],
-  checks: [check(name, 1, 0)],
+  checks: [check(name, 1, 0, "count")],
   reconciled: false,
 });
 
@@ -360,24 +360,24 @@ function parseCsvUnsafe(src: string, mapping: CsvMapping): ParsedStatement {
   }
 
   const chrono = mapping.order === "newest-first" ? parsed.reverse() : parsed;
-  const checks: Check[] = [check("all rows readable", 0, unreadable)];
+  const checks: Check[] = [check("all rows readable", 0, unreadable, "count")];
   let chainBreaks = 0;
   for (let i = 1; i < chrono.length; i++) if (chrono[i - 1]!.balance + chrono[i]!.txn.amount !== chrono[i]!.balance) chainBreaks++;
-  checks.push(check("each balance = previous balance + amount", 0, chainBreaks));
+  checks.push(check("each balance = previous balance + amount", 0, chainBreaks, "count"));
 
   // With no bookings the statement's own balances must agree with each other.
   const opening = chrono.length ? chrono[0]!.balance - chrono[0]!.txn.amount : (expectedOpening ?? 0);
   const closing = chrono.length ? chrono.at(-1)!.balance : (expectedClosing ?? 0);
-  checks.push(check("opening + bookings = closing", closing, opening + chrono.reduce((a, r) => a + r.txn.amount, 0)));
+  checks.push(check("opening + bookings = closing", closing, opening + chrono.reduce((a, r) => a + r.txn.amount, 0), "money"));
   // The balance column alone cannot detect cut-off rows: the opening is derived
   // from the first row. The statement's own opening and closing must agree.
-  checks.push(check("opening balance readable", 1, expectedOpening === undefined ? 0 : 1));
-  checks.push(check("closing balance readable", 1, expectedClosing === undefined ? 0 : 1));
-  if (expectedOpening !== undefined) checks.push(total("opening balance matches the statement's", expectedOpening, opening));
-  if (expectedClosing !== undefined) checks.push(total("closing balance matches the statement's", expectedClosing, closing));
+  checks.push(check("opening balance readable", 1, expectedOpening === undefined ? 0 : 1, "count"));
+  checks.push(check("closing balance readable", 1, expectedClosing === undefined ? 0 : 1, "count"));
+  if (expectedOpening !== undefined) checks.push(total("opening balance matches the statement's", expectedOpening, opening, "money"));
+  if (expectedClosing !== undefined) checks.push(total("closing balance matches the statement's", expectedClosing, closing, "money"));
   if (mapping.accountAnchor) {
     const norm = (t: string | undefined) => normaliseAccount(t ?? "");
-    checks.push(check("account matches the file's", 1, norm(anchorCell(mapping.accountAnchor)) === norm(mapping.account) && norm(mapping.account) !== "" ? 1 : 0));
+    checks.push(check("account matches the file's", 1, norm(anchorCell(mapping.accountAnchor)) === norm(mapping.account) && norm(mapping.account) !== "" ? 1 : 0, "count"));
   }
   const dates = chrono.map((r) => r.txn.date).sort();
   return {

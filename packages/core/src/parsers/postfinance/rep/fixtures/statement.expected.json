@@ -55,6 +55,7 @@
       "name": "opening + bookings = closing",
       "expected": 45450,
       "actual": 45450,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     },
@@ -62,6 +63,7 @@
       "name": "credits = Total",
       "expected": 50000,
       "actual": 50000,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     },
@@ -69,6 +71,7 @@
       "name": "debits = Total",
       "expected": 4550,
       "actual": 4550,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     }

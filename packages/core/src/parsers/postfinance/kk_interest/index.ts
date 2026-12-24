@@ -17,8 +17,8 @@ export function parseKkInterest(pdf: PdfText): ParsedEvidence {
   const interest = rateRow?.debit ?? rateRow?.credit;
   const account = /Kartenkonto\s+([\d ]{12,})/.exec(ls.map(text).find((t) => /^Kartenkonto\s+\d/.test(t)) ?? "")?.[1]?.replace(/\s/g, "");
   const checks = [
-    check("balance found", 1, balance?.saldo !== undefined ? 1 : 0),
-    check("interest line found", 1, interest !== undefined && rate !== undefined ? 1 : 0),
+    check("balance found", 1, balance?.saldo !== undefined ? 1 : 0, "count"),
+    check("interest line found", 1, interest !== undefined && rate !== undefined ? 1 : 0, "count"),
   ];
   return evidence("kk_interest", checks, {
     date: isoDate(/(\d{2}\.\d{2}\.\d{4})/.exec(balance?.label ?? "")?.[1] ?? ""),

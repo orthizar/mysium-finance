@@ -134,22 +134,22 @@ export function parseRep(pdf: PdfText): ParsedStatement {
 
   if (proof) {
     // A single-booking confirmation: no balances; it is matched to the statement row later.
-    const checks = [check("exactly one booking", 1, txns.length)];
+    const checks = [check("exactly one booking", 1, txns.length, "count")];
     return { kind: "account", proof: true, account, opening: 0, closing: 0, txns, checks, reconciled: checks[0]!.ok };
   }
   const o = opening ?? 0;
   const c = closing ?? o;
-  const checks = [total("opening + bookings = closing", c - o, sum(txns.map((t) => t.amount)))];
+  const checks = [total("opening + bookings = closing", c - o, sum(txns.map((t) => t.amount)), "money")];
   if (totals) {
-    checks.push(total("credits = Total", totals.credit, sum(txns.filter((t) => t.amount > 0).map((t) => t.amount))));
-    checks.push(total("debits = Total", totals.debit, -sum(txns.filter((t) => t.amount < 0).map((t) => t.amount))));
+    checks.push(total("credits = Total", totals.credit, sum(txns.filter((t) => t.amount > 0).map((t) => t.amount)), "money"));
+    checks.push(total("debits = Total", totals.debit, -sum(txns.filter((t) => t.amount < 0).map((t) => t.amount)), "money"));
   }
-  if (opening === undefined) checks.push(check("opening balance found", 1, 0));
+  if (opening === undefined) checks.push(check("opening balance found", 1, 0, "count"));
   // Without it `c - o` is 0, which bookings that net to zero would pass: a truncated file.
-  if (closing === undefined) checks.push(check("closing balance found", 1, 0));
+  if (closing === undefined) checks.push(check("closing balance found", 1, 0, "count"));
   // The list goes on past the last balance: the rest of it, and its own closing, are missing.
-  if (afterClosing) checks.push(check("no bookings after the closing balance", 1, 0));
-  if (periods.size > 1) checks.push(check("one statement per document", 1, periods.size));
+  if (afterClosing) checks.push(check("no bookings after the closing balance", 1, 0, "count"));
+  if (periods.size > 1) checks.push(check("one statement per document", 1, periods.size, "count"));
   return {
     kind: "account",
     account,
