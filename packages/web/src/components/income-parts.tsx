@@ -9,10 +9,10 @@ const C = 2 * Math.PI * R;
 type Part = { label: string; amount: number };
 
 /** Where the income went: a ring of at most four parts and the same numbers as a table. */
-export function IncomeParts({ income, spending, parts, total, rate, refunds, over }: { income: number; spending: number; parts: Part[]; total: number; rate: number | null; refunds: Part[]; over: boolean }) {
+export function IncomeParts({ income, spending, parts, total, rate, refunds, over, className }: { className?: string; income: number; spending: number; parts: Part[]; total: number; rate: number | null; refunds: Part[]; over: boolean }) {
   const starts = parts.map((_, i) => parts.slice(0, i).reduce((a, p) => a + p.amount, 0) / total);
   return (
-    <Section title={over ? "Where the money went" : "Where the income went"}>
+    <Section className={className} title={over ? "Where the money went" : "Where the income went"}>
       {!total ? (
         <p className="py-4 text-sm text-muted-foreground">No income or spending this month.</p>
       ) : (

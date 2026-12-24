@@ -1,11 +1,10 @@
 // The Transactions table and the Overview's balance line (UI rework spec 5.1 and 5.2). Search,
 // filters, sorting and paging happen here, so the browser only ever holds the page it shows.
-import { alias, bigintsToStrings, CATEGORIES, orm, schema, UNCATEGORISED, VALID } from "@finance/core";
+import { alias, bigintsToStrings, orm, schema, UNCATEGORISED, VALID } from "@finance/core";
 import { Hono, type Context } from "hono";
 import type { Env } from "../identity";
 import { forgetHeld } from "../keep-user-data";
 import { categoriesOf, ctxOf, dbOf, visible } from "../scope";
-import { netSpending } from "./money";
 
 const { and, asc, desc, eq, gt, inArray, lt, or, sql: q } = orm;
 const { accounts, categories, statements, transactions } = schema;
@@ -19,9 +18,6 @@ export const MAX_IDS = 5000;
 type Query = Partial<Record<string, string[]>>;
 const one = (p: Query, k: string) => p[k]?.[0]?.trim() || undefined;
 const wholeRappen = (s: string | undefined) => (s && /^\d{1,15}$/.test(s) ? BigInt(s) : undefined);
-
-/** The categories that are money earned or spent: transfers and savings are neither. */
-const FLOWS = CATEGORIES.filter((c) => c.kind === "income" || c.kind === "expense").map((c) => c.id);
 
 const categoryId = q`coalesce(${transactions.categoryId}, ${UNCATEGORISED})`;
 const name = q<string>`coalesce(nullif(${transactions.counterparty}, ''), ${transactions.text})`;
@@ -222,28 +218,6 @@ export function bookingRoutes() {
       .returning({ id: transactions.id });
     for (const { id } of changed) await forgetHeld(d, ctx, id, "booking");
     return c.json({ changed: changed.length });
-  });
-
-  /**
-   * How many bookings the month's figures rest on, each counted once however a receipt splits it:
-   * `total` without transfers and savings, `groups` per top-level category.
-   */
-  app.get("/bookings/counts", async (c) => {
-    const month = c.req.query("month") ?? "";
-    if (!MONTH.test(month)) return c.json({ error: "month must be YYYY-MM" }, 400);
-    const d = dbOf(c);
-    const net = netSpending(d, ctxOf(c), month, month);
-    const category = q`coalesce(${net.category_id}, ${UNCATEGORISED})`;
-    const flows = inArray(category, FLOWS);
-    const [all] = await d.with(net).select({ n: q<number>`count(distinct ${net.id})::int` }).from(net).where(flows);
-    const groups = await d
-      .with(net)
-      .select({ group: q<string>`split_part(${category}, '.', 1)`, n: q<number>`count(distinct ${net.id})::int` })
-      .from(net)
-      .where(flows)
-      .groupBy(q`1`);
-    // Income is a group of its own in the categories; only spending groups are asked for.
-    return c.json({ total: all!.n, groups: Object.fromEntries(groups.filter((g) => g.group !== "income").map((g) => [g.group, g.n])) });
   });
 
   /** The months that have bookings, and how many of each still need a category. */

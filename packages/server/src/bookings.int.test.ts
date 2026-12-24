@@ -8,9 +8,11 @@ import { addFile, asOwner, hid, integration, ownerMiddleware } from "./int-suppo
 
 async function api(sql: Sql) {
   const { bookingRoutes } = await import("./routes/bookings");
+  const { money } = await import("./routes/money");
   const app = new Hono<Env>();
   app.use("*", ownerMiddleware(sql));
   app.route("/v1", bookingRoutes());
+  app.route("/v1", money());
   return async (owner: string, path: string, body?: unknown) => {
     const res = await app.request(`/v1${path}`, { method: body === undefined ? "GET" : "POST", headers: { "x-owner": owner, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     const text = await res.text();
@@ -118,7 +120,7 @@ integration("bookings routes", (db) => {
     await sql`insert into receipts (household_id, file_id, transaction_id, status, total, items, provider, model, prompt_version)
               values (${hid(sql, owner)}, ${receipt!.id}, ${split}, 'applied', 3000,
                       ${sql.json([{ name: "Brot", amount: 2000, categoryId: "food.bakery" }, { name: "Milch", amount: 1000, categoryId: "food.groceries" }])}, 'test', 'test', 'test')`;
-    expect(await get("/bookings/counts?month=2025-04")).toEqual({ total: 4, groups: { food: 3, shopping: 1 } });
+    expect(await get("/booking-counts?month=2025-04")).toEqual({ all: 4, expense: 4, income: 0, groups: { food: 3, shopping: 1 } });
 
     const exported = await call(owner, "/bookings/export?month=2025-04");
     expect(exported.text).toContain(`"a;'=1+1"`);

@@ -1,127 +1,110 @@
 /**
- * The Overview's numbers, from `/v1/spending` rows (netted of paybacks, integer Rappen).
- *
- * "Usual" (UI rework spec 3.1): the mean of the three previous complete months with bookings, the
- * following ones when fewer than three exist. For the current month it is pro-rated by the days
- * elapsed; fixed costs such as rent are not. The Insights page computes the same.
+ * What Overview and Insights share, from `/v1/spending` rows: "usual" (UI rework spec 3.1), the fixed
+ * costs and where the income went. Pure: amounts are integer Rappen (spending positive), months are
+ * `YYYY-MM`.
  */
-import type { Category } from "./categories";
 import { addMonths } from "./month";
 
-export interface SpendRow {
-  month: string;
-  category: string;
-  /** Signed Rappen: expenses negative, income positive. */
-  amount: string;
-  n: number;
+export interface SpendRow { month: string; category: string; amount: string; n: number }
+export interface Cat { id: string; name: string; kind: string; parent?: string }
+
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+const top = (id: string) => id.split(".")[0]!;
+
+/** Costs that arrive once a month in full, so the current month does not pro-rate them. */
+const FIXED = ["housing.rent", "housing.energy", "health.insurance", "communication", "finance.insurance"];
+export const isFixed = (id: string) => FIXED.includes(id) || FIXED.includes(top(id));
+
+export function ledger(rows: SpendRow[], cats: Cat[]) {
+  const kind = new Map(cats.map((c) => [c.id, c.kind]));
+  const of = (month: string, k: string) => rows.filter((r) => r.month === month && kind.get(r.category) === k);
+  return {
+    expenses: (month: string) => of(month, "expense"),
+    income: (month: string) => sum(of(month, "income").map((r) => Number(r.amount))),
+    spending: (month: string) => -sum(of(month, "expense").map((r) => Number(r.amount))),
+  };
+}
+export type Ledger = ReturnType<typeof ledger>;
+
+/**
+ * The months "usual" is the mean of (spec 3.1): the three before `month`, or the three after it when
+ * fewer than three exist. `have` holds the months with documents; `last` is the last complete month.
+ */
+export function usualMonths(month: string, have: ReadonlySet<string>, last: string): string[] {
+  const before = [-3, -2, -1].map((i) => addMonths(month, i)).filter((m) => have.has(m));
+  if (before.length === 3) return before;
+  const after = [1, 2, 3].map((i) => addMonths(month, i)).filter((m) => m <= last && have.has(m));
+  return after.length ? after : before;
 }
 
-/** Costs that arrive once a month in full, so the current month does not pro-rate them; also the "Fixed costs" share of income. */
-const FIXED = ["housing.rent", "housing.energy", "health.insurance", "communication", "finance.insurance"];
-export const isFixed = (id: string) => FIXED.includes(id) || FIXED.includes(id.split(".")[0]!);
-
-/** A group must move by this much to be worth naming: CHF 50. */
-const NOTABLE = 5000;
-
-/** The months "usual" is the mean of: the three before `month`, or those after it when fewer than three exist. `have` lists the months with bookings. */
-export function baseMonths(month: string, today: string, have: readonly string[]): string[] {
-  const complete = new Set(have.filter((m) => m < today.slice(0, 7)));
-  const around = (offsets: number[]) => offsets.map((i) => addMonths(month, i)).filter((m) => complete.has(m));
-  const before = around([-3, -2, -1]);
-  if (before.length === 3) return before;
-  const after = around([1, 2, 3]);
-  return after.length ? after : before;
+/** How far into `month` today is, for pro-rating; nothing for a complete month. */
+export function elapsed(month: string, today: string): { day: number; days: number } | undefined {
+  if (month !== today.slice(0, 7)) return undefined;
+  const [y, m] = month.split("-").map(Number);
+  return { day: Number(today.slice(8, 10)), days: new Date(Date.UTC(y!, m!, 0)).getUTCDate() };
 }
 
 export interface Group {
   id: string;
   name: string;
   spent: number;
+  /** `null` when there is no month to compare with. */
   usual: number | null;
-  /** Bookings in the month. */
-  n: number;
+  subs: { id: string; name: string; spent: number }[];
 }
 
-const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-/** `a / b` rounded half up, for Rappen. */
-const div = (a: number, b: number) => Math.floor((2 * a + b) / (2 * b));
-
-/** Bookings in the month, each once (`/v1/bookings/counts`): the spending rows count a split one per category. */
-export interface Counts {
-  total: number;
-  groups: Record<string, number>;
-}
-
-export function monthSummary(rows: SpendRow[], cats: Category[], month: string, today: string, have: readonly string[], counts: Counts = { total: 0, groups: {} }) {
-  const byId = new Map(cats.map((c) => [c.id, c]));
-  const base = baseMonths(month, today, have);
-  const partial = month === today.slice(0, 7);
-  const [y, m] = month.split("-").map(Number);
-  const length = new Date(Date.UTC(y!, m!, 0)).getUTCDate();
-  const elapsed = partial ? Number(today.slice(8, 10)) : length;
-
-  const at = (mo: string, id: string) => sum(rows.filter((r) => r.month === mo && r.category === id).map((r) => Number(r.amount)));
-  const expenses = cats
-    .filter((c) => c.parent && c.kind === "expense")
-    .map((c) => ({ ...c, spent: -at(month, c.id) || 0, before: -sum(base.map((mo) => at(mo, c.id))) || 0 }));
-
-  const groups: Group[] = cats
+/** Every expense group of `month` against its usual, the biggest difference first. */
+export function againstUsual(l: Ledger, cats: Cat[], month: string, baseline: string[], part?: { day: number; days: number }): Group[] {
+  const spentIn = (m: string, match: (id: string) => boolean) => -sum(l.expenses(m).filter((r) => match(r.category)).map((r) => Number(r.amount)));
+  // Summed over the baseline first and rounded once.
+  const usualOf = (match: (id: string) => boolean) => {
+    const fixed = sum(baseline.map((m) => spentIn(m, (id) => match(id) && isFixed(id))));
+    const rest = sum(baseline.map((m) => spentIn(m, (id) => match(id) && !isFixed(id))));
+    // Rounded half up in integers: a float here could tip a half Rappen the other way.
+    const { day, days } = part ?? { day: 1, days: 1 };
+    return Math.floor((2 * (fixed * days + rest * day) + baseline.length * days) / (2 * baseline.length * days));
+  };
+  return cats
     .filter((c) => !c.parent && c.kind === "expense")
     .map((g) => {
-      const mine = expenses.filter((c) => c.parent === g.id);
-      // Summed over the baseline first and rounded once.
-      const fixed = sum(mine.filter((c) => isFixed(c.id)).map((c) => c.before));
-      const rest = sum(mine.filter((c) => !isFixed(c.id)).map((c) => c.before));
-      const usual = base.length ? div(fixed * length + rest * elapsed, base.length * length) : null;
-      return { id: g.id, name: g.name, spent: sum(mine.map((c) => c.spent)), usual, n: counts.groups[g.id] ?? 0 };
-    });
-
-  const spent = sum(groups.map((g) => g.spent));
-  const usual = base.length ? sum(groups.map((g) => g.usual!)) : null;
-  const income = sum(rows.filter((r) => r.month === month && byId.get(r.category)?.kind === "income").map((r) => Number(r.amount)));
-
-  const movers = groups
-    .filter((g) => g.id !== "other" && g.usual !== null && Math.abs(g.spent - g.usual) >= NOTABLE)
-    .sort((a, b) => Math.abs(b.spent - b.usual!) - Math.abs(a.spent - a.usual!) || a.id.localeCompare(b.id));
-
-  const fixed = sum(expenses.filter((c) => isFixed(c.id)).map((c) => c.spent));
-  const leisure = sum(expenses.filter((c) => c.parent === "leisure" && !isFixed(c.id)).map((c) => c.spent));
-  // Refunds can push a part below zero. It takes no share, and what it gave back comes off the
-  // others, the largest first, so that the parts still add up to the spending.
-  const shares = [fixed, spent - fixed - leisure, leisure];
-  let excess = sum(shares.map((v) => Math.max(0, v))) - Math.max(0, spent);
-  const ring = shares.map((v) => Math.max(0, v));
-  while (excess > 0) {
-    const i = ring.indexOf(Math.max(...ring));
-    const off = Math.min(excess, ring[i]!);
-    ring[i]! -= off;
-    excess -= off;
-  }
-  const parts = [
-    { id: "fixed", name: "Fixed costs", amount: ring[0]! },
-    { id: "everyday", name: "Everyday", amount: ring[1]! },
-    { id: "leisure", name: "Leisure and travel", amount: ring[2]! },
-    { id: "saved", name: "Saved", amount: Math.max(0, income - Math.max(0, spent)) },
-  ];
-
-  const uncategorised = expenses.find((c) => c.id === "other.uncategorised");
-  const largest = [...groups].sort((a, b) => b.spent - a.spent)[0];
-
-  return {
-    base,
-    partial,
-    elapsed,
-    spent,
-    usual,
-    income,
-    groups,
-    movers,
-    parts,
-    largest: largest && largest.spent > 0 ? largest : null,
-    uncategorised: uncategorised?.spent ?? 0,
-    bookings: counts.total,
-  };
+      const mine = (id: string) => top(id) === g.id;
+      const subs = cats
+        .filter((c) => c.parent === g.id)
+        .map((c) => ({ id: c.id, name: c.name, spent: spentIn(month, (id) => id === c.id) }))
+        .filter((s) => s.spent !== 0)
+        .sort((a, b) => b.spent - a.spent);
+      return { id: g.id, name: g.name, spent: spentIn(month, mine), usual: baseline.length ? usualOf(mine) : null, subs };
+    })
+    .sort((a, b) => Math.abs(b.spent - (b.usual ?? 0)) - Math.abs(a.spent - (a.usual ?? 0)) || b.spent - a.spent);
 }
 
-/** Whole percent above (positive) or below `usual`; null when there is nothing to compare with. */
-export const against = (spent: number, usual: number | null) => (usual && usual > 0 ? Math.round(((spent - usual) * 100) / usual) : null);
+/** Whole percent above (positive) or below usual; nothing without a usual amount to divide by. */
+export const change = (spent: number, usual: number | null) => (usual && usual > 0 ? Math.round(((spent - usual) * 100) / usual) : null);
+
+/** Share of income not spent, in whole percent; negative when overspent, nothing without income. */
+export const savingsRate = (income: number, spending: number) => (income > 0 ? Math.round(((income - spending) * 100) / income) : null);
+
+/**
+ * Where the income of `month` went, four parts at most, summing to the income. "Saved" is the income
+ * not spent. A part that got back more than it spent cannot be a slice: it is listed in `refunds`.
+ * When spending exceeds income (`over`) the parts are shares of the spending.
+ */
+export function incomeParts(l: Ledger, month: string) {
+  const rows = l.expenses(month);
+  const net = (label: string, match: (id: string) => boolean) => ({ label, amount: -sum(rows.filter((r) => match(r.category)).map((r) => Number(r.amount))) });
+  const groups = [
+    net("Fixed costs", isFixed),
+    net("Everyday", (id) => !isFixed(id) && top(id) !== "leisure"),
+    net("Leisure and travel", (id) => !isFixed(id) && top(id) === "leisure"),
+  ];
+  const income = l.income(month);
+  const spent = groups.filter((g) => g.amount > 0);
+  const out = sum(spent.map((g) => g.amount));
+  const over = out > income;
+  const parts = [...spent, ...(!over && income > out ? [{ label: "Saved", amount: income - out }] : [])];
+  const refunds = groups.filter((g) => g.amount < 0).map((g) => ({ label: g.label, amount: -g.amount }));
+  return { income, spending: l.spending(month), parts, total: sum(parts.map((x) => x.amount)), refunds, over };
+}
+
+/** Bookings of a month, each counted once even when a receipt split it over categories. */
+export interface BookingCounts { all: number; expense: number; income: number; groups: Record<string, number> }

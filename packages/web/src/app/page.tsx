@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { BalanceChart } from "@/components/balance-chart";
+import { IncomeParts } from "@/components/income-parts";
 import { buttonClass } from "@/components/ui/button";
 import { ChartFrame } from "@/components/ui/chart-frame";
 import { Empty } from "@/components/ui/empty";
@@ -14,7 +15,8 @@ import { categories } from "@/lib/categories";
 import { day, money } from "@/lib/format";
 import { addMonths } from "@/lib/month";
 import { monthHref, monthTitle, resolveMonth, todayZurich } from "@/lib/period";
-import { against, monthSummary, type Counts, type SpendRow } from "@/lib/usual";
+import { monthSummary } from "@/lib/overview";
+import { change, savingsRate, type BookingCounts, type SpendRow } from "@/lib/usual";
 
 interface MonthInfo {
   month: string;
@@ -77,10 +79,10 @@ async function Month({ month, today, months }: { month: string; today: string; m
     backendJson<{ rows: SpendRow[] }>(`/v1/spending?from=${addMonths(month, -3)}&to=${addMonths(month, 3)}`),
     backendJson<{ days: { day: string; balance: string }[]; accounts: number; left: number }>(`/v1/bookings/balance?month=${month}`),
     categories(),
-    backendJson<Counts>(`/v1/bookings/counts?month=${month}`),
+    backendJson<BookingCounts>(`/v1/booking-counts?month=${month}`),
   ]);
   const s = monthSummary(rows, cats, month, today, have, counts);
-  const pct = against(s.spent, s.usual);
+  const pct = change(s.spent, s.usual);
   const top = s.movers[0];
   const status = pct === null ? "No earlier month to compare with yet." : Math.abs(pct) < 4 ? "About usual." : `${Math.abs(pct)} % ${pct > 0 ? "more" : "less"} than usual.`;
   const to = (path: string, extra = "") => monthHref(path, extra, month, today);
@@ -108,9 +110,7 @@ async function Month({ month, today, months }: { month: string; today: string; m
         <Insights s={s} month={month} today={today} />
       </Section>
 
-      <Section className="lg:col-span-5" title="Where the income went">
-        <Income parts={s.parts} income={s.income} spent={s.spent} />
-      </Section>
+      <IncomeParts className="lg:col-span-5" {...s.ring} rate={savingsRate(s.ring.income, s.ring.spending)} />
 
       <Section className="lg:col-span-7" title="Balance" action={balance.days.length ? <span className="text-sm text-muted-foreground tabular-nums">{money(balance.days.at(-1)!.balance)} on {day(balance.days.at(-1)!.day)}</span> : undefined}>
         {balance.days.length > 1 ? (
@@ -150,7 +150,7 @@ async function Month({ month, today, months }: { month: string; today: string; m
             </Row>
           )}
           {s.movers.slice(0, 2).map((g) => {
-            const d = against(g.spent, g.usual);
+            const d = change(g.spent, g.usual);
             const up = g.spent > g.usual!;
             return (
               <Row
@@ -219,7 +219,7 @@ function Insights({ s, month, today }: { s: ReturnType<typeof monthSummary>; mon
   }
   const second = s.movers[1];
   if (second && second.id !== s.largest?.id) {
-    const d = against(second.spent, second.usual);
+    const d = change(second.spent, second.usual);
     list.push({
       text:
         d === null || Math.abs(d) > 200
@@ -241,41 +241,5 @@ function Insights({ s, month, today }: { s: ReturnType<typeof monthSummary>; mon
         </li>
       ))}
     </ul>
-  );
-}
-
-const SHADE = ["text-signal", "text-signal/70", "text-signal/45", "text-foreground/75"];
-
-/** A ring of four parts at most, each also a labelled row. */
-function Income({ parts, income, spent }: { parts: ReturnType<typeof monthSummary>["parts"]; income: number; spent: number }) {
-  const total = parts.reduce((a, p) => a + p.amount, 0);
-  if (income <= 0 || total <= 0) return <Empty title="No income booked">The shares appear once money comes in during this month.</Empty>;
-  const R = 46;
-  const C = 2 * Math.PI * R;
-  const starts = parts.map((_, i) => parts.slice(0, i).reduce((a, p) => a + p.amount, 0) / total);
-  const share = (v: number) => Math.round((v * 100) / total);
-  return (
-    <div className="flex flex-col items-center gap-4 sm:flex-row lg:flex-col">
-      <svg viewBox="0 0 120 120" role="img" aria-label={parts.map((p) => `${p.name} ${share(p.amount)} %`).join(", ")} className="size-36 shrink-0">
-        <g transform="rotate(-90 60 60)">
-          {parts.map((p, i) => (
-            <circle key={p.id} cx={60} cy={60} r={R} fill="none" stroke="currentColor" strokeWidth={13} strokeDasharray={`${Math.max(0, (p.amount / total) * C - 2)} ${C}`} strokeDashoffset={-starts[i]! * C} className={SHADE[i]} />
-          ))}
-        </g>
-      </svg>
-      <div className="w-full min-w-0">
-        <ul className="divide-y divide-border text-sm">
-          {parts.map((p, i) => (
-            <li key={p.id} className="flex min-h-11 items-center gap-2">
-              <span aria-hidden className={`size-2.5 shrink-0 rounded-full bg-current ${SHADE[i]}`} />
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="tabular-nums">{money(p.amount, true)}</span>
-              <span className="w-12 text-right text-muted-foreground tabular-nums">{share(p.amount)} %</span>
-            </li>
-          ))}
-        </ul>
-        {spent > income && <p className="mt-2 text-sm text-warning-ink">Spending was {money(spent - income)} above income, so the shares are of spending.</p>}
-      </div>
-    </div>
   );
 }
