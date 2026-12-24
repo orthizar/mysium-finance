@@ -20,7 +20,7 @@ export function IncomeParts({ income, spending, parts, total, rate, refunds, ove
           <svg viewBox="0 0 120 120" width={148} height={148} className="shrink-0" role="img" aria-label={parts.map((p) => `${p.label} ${Math.round((p.amount * 100) / total)} %`).join(", ")}>
             <g transform="rotate(-90 60 60)" fill="none" strokeWidth={14} className="stroke-chart-1">
               {parts.map((p, i) => (
-                <circle key={p.label} cx={60} cy={60} r={R} className={SHADES[i]} strokeDasharray={`${Math.max(0.5, (p.amount / total) * C - 2)} ${C}`} strokeDashoffset={-starts[i]! * C} />
+                <circle key={p.label} cx={60} cy={60} r={R} className={`draw-seg ${SHADES[i]}`} style={{ animationDelay: `${i * 120}ms` }} strokeDasharray={`${Math.max(0.5, (p.amount / total) * C - 2)} ${C}`} strokeDashoffset={-starts[i]! * C} />
               ))}
             </g>
             {rate !== null && !over && !refunds.length && (

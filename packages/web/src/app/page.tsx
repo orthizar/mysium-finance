@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { Suspense } from "react";
+import { Suspense, ViewTransition } from "react";
 import { BalanceChart } from "@/components/balance-chart";
+import { CountUp } from "@/components/count-up";
 import { IncomeParts } from "@/components/income-parts";
 import { buttonClass } from "@/components/ui/button";
 import { ChartFrame } from "@/components/ui/chart-frame";
@@ -46,8 +47,10 @@ export default async function Overview({ searchParams }: { searchParams: Promise
       <PageHeader title="Overview">
         <PeriodControl month={month} today={today} first={months[0]!.month} marked={months.filter((x) => x.uncategorised).map((x) => x.month)} />
       </PageHeader>
+      {/* Not keyed by month: the month shown stays until the next one is there, then slides over. */}
+      <ViewTransition default="none" update={{ "month-next": "slide-next", "month-prev": "slide-prev", default: "none" }}>
+      <div>
       <Suspense
-        key={month}
         fallback={
           <div className="grid gap-4 md:gap-5 lg:grid-cols-12">
             <div className="lg:col-span-8"><SectionSkeleton rows={4} /></div>
@@ -55,8 +58,10 @@ export default async function Overview({ searchParams }: { searchParams: Promise
           </div>
         }
       >
-        <Month month={month} today={today} months={months} />
+        <Month key={month} month={month} today={today} months={months} />
       </Suspense>
+      </div>
+      </ViewTransition>
     </Page>
   );
 }
@@ -91,7 +96,9 @@ async function Month({ month, today, months }: { month: string; today: string; m
   return (
     <div className="grid gap-4 md:gap-5 lg:grid-cols-12">
       <Section className="lg:col-span-8" title={`Spent in ${short}${s.partial ? " so far" : ""}`} action={<Link href={to("/insights")} className="inline-flex min-h-11 items-center text-sm text-brand-ink">Open insights</Link>}>
-        <p className="text-hero font-semibold">{money(s.spent)}</p>
+        <p className="text-hero font-semibold">
+          <CountUp id="spent" value={s.spent} />
+        </p>
         <p className="mt-2 text-pretty">
           {status}
           {top && ` ${top.name} ${top.spent > top.usual! ? "rose" : "fell"} most.`}
@@ -178,7 +185,7 @@ function Meter({ spent, usual, income }: { spent: number; usual: number | null; 
   return (
     <div className="mt-5">
       <div role="img" aria-label={`Spent ${money(spent)}${usual === null ? "" : `, usual ${money(usual)}`}, income ${money(income)}`} className="relative h-3 rounded-full bg-track">
-        <div className="h-full rounded-full bg-signal" style={{ width: pct(spent) }} />
+        <div className="grow-x h-full rounded-full bg-signal" style={{ width: pct(spent) }} />
         {usual !== null && <div className="absolute -top-1 h-5 w-0.5 -translate-x-1/2 bg-foreground" style={{ left: pct(usual) }} />}
         {income > 0 && <div className="absolute -top-1 h-5 w-0.5 -translate-x-1/2 bg-muted-foreground/70" style={{ left: pct(income) }} />}
       </div>

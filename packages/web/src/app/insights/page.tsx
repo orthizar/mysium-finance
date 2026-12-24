@@ -154,7 +154,7 @@ export default async function Insights({ searchParams }: { searchParams: Promise
       <AgainstUsual groups={groups} budgets={new Map(budgets.map((b) => [b.category_id, Number(b.monthly_limit)]))} basis={basis} />
 
       <div className="grid gap-4 md:gap-5 lg:grid-cols-2">
-        <IncomeParts {...parts} rate={rate} />
+        <IncomeParts key={month} {...parts} rate={rate} />
         <SavingsRate rate={rate} goal={percent} month={title} />
       </div>
 

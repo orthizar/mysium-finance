@@ -30,8 +30,8 @@ export function Sheet({ open, onClose, title, children, className }: { open: boo
       // The content fills the dialog box, so a click that reaches the dialog itself is on the backdrop.
       onClick={(e) => e.target === e.currentTarget && onClose()}
       className={cx(
-        "mx-auto mt-auto mb-0 max-h-[85dvh] w-full max-w-full overscroll-contain rounded-t-xl border border-input bg-popover text-popover-foreground sm:my-auto sm:w-[calc(100%-2rem)] sm:max-w-md sm:rounded-xl",
-        "backdrop:bg-black/55 backdrop:backdrop-blur-xs motion-safe:open:animate-sheet",
+        "sheet mx-auto mt-auto mb-0 max-h-[85dvh] w-full max-w-full overscroll-contain rounded-t-xl border border-input bg-popover text-popover-foreground sm:my-auto sm:w-[calc(100%-2rem)] sm:max-w-md sm:rounded-xl",
+        "backdrop:bg-black/55 backdrop:backdrop-blur-xs",
         className,
       )}
     >

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
 import { Section } from "@/components/ui/section";
 import { cx } from "@/lib/cx";
+import { useFlip } from "@/lib/use-flip";
 import { fileSize, filterFiles, GROUPS, groupOf, kindLabel, needsAttention, nextSort, sortFiles, toCsv, words, type Filter, type Sort, type SortKey } from "@/lib/documents-table";
 import { day } from "@/lib/format";
 
@@ -74,6 +75,7 @@ export function DocumentsTable({ files, attention }: { files: FileRow[]; attenti
   const body = useRef<HTMLTableSectionElement>(null);
 
   const find = words(query);
+  useFlip(body, JSON.stringify(sort));
   const rows = useMemo(() => sortFiles(filterFiles(files, { words: words(query), status, group }), sort), [files, query, status, group, sort]);
   const pages = Math.max(1, Math.ceil(rows.length / size));
   const at = Math.min(page, pages - 1);
@@ -295,6 +297,7 @@ export function DocumentsTable({ files, attention }: { files: FileRow[]; attenti
                 {shown.map((f, i) => (
                   <tr
                     key={f.id}
+                    data-flip={f.id}
                     tabIndex={i === focusRow ? 0 : -1}
                     aria-selected={picked.has(f.id)}
                     onFocus={() => setCurrent(i)}

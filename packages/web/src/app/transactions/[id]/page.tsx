@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ViewTransition } from "react";
 import { Page, PageHeader } from "@/components/ui/page";
 import { Row, RowList } from "@/components/ui/row";
 import { Section } from "@/components/ui/section";
@@ -45,7 +46,11 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
   return (
     <Page className="mx-auto max-w-2xl">
       <PageHeader
-        title={<span className="break-words">{t.counterparty || t.text}</span>}
+        title={
+          <ViewTransition name={`booking-${t.id}`} share="morph" default="none">
+            <span className="inline-block max-w-full break-words">{t.counterparty || t.text}</span>
+          </ViewTransition>
+        }
         above={
           <Link href={monthHref("/transactions", "", month, todayZurich())} className="inline-flex min-h-11 items-center text-sm text-brand-ink">
             ← Transactions
