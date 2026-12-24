@@ -12,6 +12,8 @@ export function monthSummary(rows: SpendRow[], cats: Cat[], month: string, today
   const groups = againstUsual(l, cats, month, base, part).map((g) => ({ ...g, n: counts.groups[g.id] ?? 0 }));
   const spent = l.spending(month);
   const largest = [...groups].sort((a, b) => b.spent - a.spent)[0];
+  // Of the spending before refunds, as the ring: a share of the netted total could pass 100 %.
+  const gross = groups.reduce((a, g) => a + Math.max(0, g.spent), 0);
   return {
     base,
     partial: Boolean(part),
@@ -22,7 +24,7 @@ export function monthSummary(rows: SpendRow[], cats: Cat[], month: string, today
     groups,
     movers: groups.filter((g) => g.id !== "other" && g.usual !== null && g.spent >= 0 && Math.abs(g.spent - g.usual) >= NOTABLE),
     ring: incomeParts(l, month),
-    largest: largest && largest.spent > 0 ? largest : null,
+    largest: largest && largest.spent > 0 ? { ...largest, share: Math.round((largest.spent * 100) / gross) } : null,
     uncategorised: -l.expenses(month).filter((r) => r.category === "other.uncategorised").reduce((a, r) => a + Number(r.amount), 0),
     bookings: counts.all,
   };

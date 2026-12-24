@@ -124,12 +124,14 @@ export function computeAggregates(rows: MonthCategory[], month: string): Aggrega
   }
 
   const current = [...(spend.get(month) ?? [])];
+  // Shares are of what was spent before refunds: a group that got back more would push them past 100%.
+  const gross = current.reduce((a, [, v]) => a + Math.max(0, v), 0);
   current
     .filter(([, v]) => v > 0)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 3)
     .forEach(([cat, v], i) => {
-      const share = percent(v, spent);
+      const share = percent(v, gross);
       facts.push({ id: `category.top.${i + 1}`, statement: `${nameOf.get(cat) ?? cat} was CHF ${chf(v)}, ${share}% of spending.`, numbers: [chf(v)], percents: [String(share)], counts: [] });
     });
 
