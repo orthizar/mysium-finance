@@ -97,4 +97,28 @@ s "unlisted feature only waits" false '.unlisted = {total: 1, messages: ["feat: 
 s "fix bullet in a docs body is stuck" true '.unlisted = {total: 1, messages: ["docs: x\n\n- fix: y"]}'
 s "feat line in a ci body is stuck" true '.unlisted = {total: 1, messages: ["ci: x\n\nfeat: y"]}'
 t "stuck is never merged" false '.unlisted = {total: 1, messages: ["docs: x\n\n- fix: y"]}'
+# f NAME true|false JQ-EDIT: whether waiting for release-please or CI is pointless.
+f() {
+  got=$(jq "$3" <<<"$ok" | jq -c -f "$here/gate.jq")
+  if [ "$(jq .final <<<"$got")" = "$2" ]; then
+    echo "ok   $1"
+  else
+    echo "FAIL $1: $got"
+    fail=1
+  fi
+}
+f "label hold is final" true '.pr.labels += ["hold"]'
+f "breaking commit is final" true "$(commit 'feat!: x')"
+f "unattributed commit is final" true '.commit_authors += [null]'
+f "Release-As is final" true "$(commit $'chore: x\n\nRelease-As: 0.9.0')"
+f "major bump is final" true '.pr.title = "chore: release 1.0.0" | .pr.body = "## [1.0.0](u)"'
+f "failed check is final" true '.checks[0].conclusion = "failure"'
+f "failed check on an outdated PR waits" false '.checks[0].conclusion = "failure" | .unlisted = {total: 1, messages: ["fix: y"]}'
+f "running check waits" false '.checks[0] |= (.status = "in_progress" | .conclusion = null)'
+f "missing check waits" false 'del(.checks[1])'
+f "unlisted feature waits" false '.unlisted = {total: 1, messages: ["feat: late"]}'
+f "stuck commit waits" false '.unlisted = {total: 1, messages: ["docs: x\n\n- fix: y"]}'
+f "unknown state waits" false '.pr.mergeable_state = null'
+f "blocked waits" false '.pr.mergeable_state = "blocked"'
+f "label pending not there yet waits" false '.pr.labels = []'
 exit "$fail"

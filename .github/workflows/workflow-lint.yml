@@ -36,6 +36,7 @@ jobs:
           persist-credentials: false
       # The rules that decide whether a release PR merges by itself.
       - run: bash .github/release/gate.test.sh
+      - run: bash .github/release/wait-merge.test.sh
   zizmor:
     name: zizmor
     runs-on: ubuntu-latest
