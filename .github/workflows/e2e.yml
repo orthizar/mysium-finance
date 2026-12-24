@@ -1,0 +1,36 @@
+name: e2e
+# The browser smoke test (e2e/): the app as it runs, at phone and desktop width, on synthetic data.
+# Not a required check yet. It needs no secrets: every password is made up by the run itself.
+on:
+  pull_request:
+    paths-ignore: ["docs/**", "**.md", "LICENSE", ".github/ISSUE_TEMPLATE/**"]
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**.md", "LICENSE", ".github/ISSUE_TEMPLATE/**"]
+permissions: {}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  smoke:
+    name: browser smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the smoke test
+        env:
+          E2E_OUT: ${{ runner.temp }}/e2e
+        run: e2e/run.sh
+      # Server logs and browser traces; they hold synthetic data only.
+      - name: Keep logs and traces of a failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-failure
+          path: ${{ runner.temp }}/e2e
+          retention-days: 3
