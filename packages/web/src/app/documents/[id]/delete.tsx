@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { call } from "@/lib/call";
 import { SIGN_IN_AGAIN } from "@/lib/household";
+import { Button } from "@/components/ui/button";
 
 export function DeleteDocument({ id, name }: { id: string; name: string }) {
   const router = useRouter();
@@ -34,9 +35,9 @@ export function DeleteDocument({ id, name }: { id: string; name: string }) {
 
   return (
     <div className="space-y-2">
-      <button type="button" onClick={() => setOpen(true)} className="min-h-11 rounded-lg border border-border px-4 text-sm text-critical">
+      <Button onClick={() => setOpen(true)} className="text-critical-ink">
         Delete document
-      </button>
+      </Button>
       {status && (
         <p role="alert" className="text-sm text-critical">
           {status.error}

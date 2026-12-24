@@ -1,10 +1,11 @@
 import { afterAll, describe, expect, mock, test } from "bun:test";
 
 let config: any;
+const signedOut: unknown[] = [];
 mock.module("next-auth", () => ({
   default: (factory: () => unknown) => {
     config = factory();
-    return { handlers: {}, auth() {}, signIn() {}, signOut() {} };
+    return { handlers: {}, auth() {}, signIn() {}, signOut: async (o: unknown) => void signedOut.push(o) };
   },
 }));
 const before = process.env.FINANCE_ALLOWED_USERS;
@@ -22,6 +23,12 @@ describe("session", () => {
     expect(await jwt({ token })).toMatchObject({ sub: "s1" });
     process.env.FINANCE_ALLOWED_USERS = "bob";
     expect(await jwt({ token })).toBeNull();
+  });
+
+  test("signing out ends the session and lands on the sign-in page", async () => {
+    const { endSession } = await import("../lib/sign-out");
+    await endSession();
+    expect(signedOut).toEqual([{ redirectTo: "/signin" }]);
   });
 
   test("a signed-out request is refused before its body is read", async () => {

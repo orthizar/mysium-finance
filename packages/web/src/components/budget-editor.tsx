@@ -1,6 +1,8 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { Button } from "@/components/ui/button";
+import { Field, Input } from "@/components/ui/field";
 import { call, saveError } from "@/lib/call";
 
 /** Inline monthly budget in whole francs; empty removes it. */
@@ -11,9 +13,9 @@ export function BudgetEditor({ category, value }: { category: string; value: num
   const [error, setError] = useState<string>();
   if (!open)
     return (
-      <button onClick={() => setOpen(true)} className="min-h-11 px-1 text-xs text-brand-ink">
+      <Button variant="ghost" onClick={() => setOpen(true)}>
         {value ? "Edit budget" : "Set budget"}
-      </button>
+      </Button>
     );
   return (
     <form
@@ -30,9 +32,14 @@ export function BudgetEditor({ category, value }: { category: string; value: num
         });
       }}
     >
-      <label className="sr-only" htmlFor={`b-${category}`}>Monthly budget in CHF</label>
-      <input id={`b-${category}`} name="limit" type="number" inputMode="numeric" min={0} step={10} defaultValue={value ? value / 100 : ""} placeholder="CHF / month" className="min-h-11 w-28 rounded-lg border border-input bg-card px-2 text-base" autoFocus />
-      <button disabled={pending} className="min-h-11 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground">Save</button>
+      <div className="w-36">
+        <Field label="Monthly budget in CHF" labelStyle="sr">
+          <Input name="limit" type="number" inputMode="numeric" min={0} step={10} defaultValue={value ? value / 100 : ""} placeholder="CHF / month" autoFocus />
+        </Field>
+      </div>
+      <Button type="submit" variant="primary" disabled={pending}>
+        Save
+      </Button>
       {error && (
         <p role="alert" className="text-sm text-critical-ink">
           {error}

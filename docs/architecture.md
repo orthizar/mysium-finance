@@ -205,7 +205,7 @@ bookings or spending totals; it only says what part of that money was a cost.
 
 `GET /v1/fees` returns totals per year and kind (summed as bigint in `totalFees`). Each `amount` is integer Rappen as a string
 (a bigint sum), like the totals of `/v1/summary/monthly`; convert with `Number()` or `BigInt()`.
-It also returns every fee (`items`) and the depot numbers seen (`depots`); the web page `/fees`
+It also returns every fee (`items`) and the depot numbers seen (`depots`); the web page `/insights/fees`
 shows them.
 
 A member can choose the depot of a fee whose document prints none (`PUT /v1/fees/:id/account`).

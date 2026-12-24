@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import { call } from "@/lib/call";
 
 /** Reads photos and documents waiting in review again. Books nothing by itself. */
@@ -10,8 +11,7 @@ export function ReadScans() {
   const [message, setMessage] = useState<string>();
   return (
     <div className="flex flex-wrap items-center gap-3 text-sm">
-      <button
-        type="button"
+      <Button
         disabled={busy}
         onClick={async () => {
           setBusy(true);
@@ -20,10 +20,9 @@ export function ReadScans() {
           setMessage(r.ok ? "Reading scans in the background. Nothing is booked without you." : "That did not work. Try again.");
           router.refresh();
         }}
-        className="min-h-11 rounded-lg border border-border px-4 disabled:opacity-60"
       >
         Read scans again
-      </button>
+      </Button>
       <span role="status" className="text-muted-foreground">
         {message}
       </span>

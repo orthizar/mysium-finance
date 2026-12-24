@@ -1,6 +1,8 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { Button } from "@/components/ui/button";
+import { Section } from "@/components/ui/section";
 import { call, saveError } from "@/lib/call";
 import { day, money } from "@/lib/format";
 
@@ -19,11 +21,8 @@ export function Reimburse({ id, linked, candidates }: { id: string; linked: Mini
       router.refresh();
     });
   return (
-    <section className="space-y-3 rounded-xl border border-border bg-card p-4">
-      <div>
-        <h2 className="font-medium">Shared cost</h2>
-        <p className="text-sm text-muted-foreground">Link money people paid you back. It then counts against this cost instead of as income.</p>
-      </div>
+    <Section title="Shared cost" className="space-y-3">
+      <p className="text-sm text-muted-foreground">Link money people paid you back. It then counts against this cost instead of as income.</p>
       {error && (
         <p role="alert" className="text-sm text-critical-ink">
           {error}
@@ -35,7 +34,7 @@ export function Reimburse({ id, linked, candidates }: { id: string; linked: Mini
             <li key={l.id} className="flex items-center gap-3 text-sm">
               <span className="flex-1 truncate">{day(l.booking_date)} · {l.counterparty}</span>
               <span className="tabular-nums text-good-ink">{money(l.amount)}</span>
-              <button disabled={pending} onClick={() => send("DELETE", `/reimbursements/${l.id}`)} className="min-h-11 px-2 text-brand-ink">Unlink</button>
+              <Button variant="ghost" disabled={pending} onClick={() => send("DELETE", `/reimbursements/${l.id}`)}>Unlink</Button>
             </li>
           ))}
         </ul>
@@ -57,6 +56,6 @@ export function Reimburse({ id, linked, candidates }: { id: string; linked: Mini
       ) : (
         linked.length === 0 && <p className="text-sm text-muted-foreground">No incoming payments within 60 days to link.</p>
       )}
-    </section>
+    </Section>
   );
 }

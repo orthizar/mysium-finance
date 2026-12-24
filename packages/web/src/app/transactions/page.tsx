@@ -1,32 +1,50 @@
-import { TxnRow, type Txn } from "@/components/txn-row";
+import Link from "next/link";
+import { buttonClass } from "@/components/ui/button";
+import { Empty } from "@/components/ui/empty";
+import { Page, PageHeader } from "@/components/ui/page";
+import { PeriodControl } from "@/components/ui/period-control";
+import { Section } from "@/components/ui/section";
 import { backendJson } from "@/lib/api";
+import { apiQuery, parseView, type BookingsPage } from "@/lib/bookings";
 import { categories } from "@/lib/categories";
+import { monthTitle, resolveMonth, todayZurich } from "@/lib/period";
+import { BookingsTable } from "./table";
 
 export const metadata = { title: "Transactions" };
 
-export default async function Transactions({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const { q = "" } = await searchParams;
-  const { label } = await categories();
-  const { transactions } = await backendJson<{ transactions: Txn[] }>(`/v1/transactions?limit=300&q=${encodeURIComponent(q)}`);
+export default async function Transactions({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const sp = await searchParams;
+  const params = new URLSearchParams(Object.entries(sp).flatMap(([k, v]) => (v === undefined ? [] : [v].flat().map((x): [string, string] => [k, x]))));
+  const today = todayZurich();
+  const month = resolveMonth(sp.m, today);
+  const view = parseView(params);
+  const [data, { months }, { categories: cats }] = await Promise.all([
+    backendJson<BookingsPage>(`/v1/bookings?${apiQuery(view, month)}`),
+    backendJson<{ months: { month: string; uncategorised: number }[] }>("/v1/bookings/months"),
+    categories(),
+  ]);
+  const open = months.reduce((a, m) => a + m.uncategorised, 0);
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Transactions</h1>
-      <form role="search">
-        <label htmlFor="q" className="sr-only">Search transactions</label>
-        <input
-          id="q"
-          name="q"
-          type="search"
-          defaultValue={q}
-          placeholder="Search merchant or text"
-          enterKeyHint="search"
-          className="min-h-11 w-full rounded-lg border border-input bg-card px-3 text-base"
-        />
-      </form>
-      <ul className="divide-y divide-border rounded-xl border border-border bg-card px-4">
-        {transactions.map((t) => <TxnRow key={t.id} t={t} category={label(t.category_id)} />)}
-        {!transactions.length && <li className="py-6 text-center text-muted-foreground">No transactions found.</li>}
-      </ul>
-    </div>
+    <Page>
+      <PageHeader title="Transactions">
+        {months.length > 0 && !view.all && <PeriodControl month={month} today={today} first={months[0]!.month} marked={months.filter((m) => m.uncategorised).map((m) => m.month)} />}
+      </PageHeader>
+      {months.length ? (
+        <>
+          {open > 0 && (
+            <Link href="/review" className="inline-flex min-h-11 items-center text-sm text-brand-ink underline">
+              {open} {open === 1 ? "booking" : "bookings"} to categorise
+            </Link>
+          )}
+          <BookingsTable data={data} view={view} month={month} title={view.all ? "All time" : monthTitle(month)} categories={cats} />
+        </>
+      ) : (
+        <Section>
+          <Empty title="No bookings yet" action={<Link href="/upload" className={buttonClass({ variant: "primary" })}>Upload documents</Link>}>
+            Upload a bank statement or card bill to begin.
+          </Empty>
+        </Section>
+      )}
+    </Page>
   );
 }
