@@ -1,0 +1,27 @@
+import { expect, test } from "bun:test";
+import { checkFigure, countingNote, fieldItems } from "../lib/document-page";
+import { money } from "../lib/format";
+
+const box = { page: 1, x0: 0, y0: 0, x1: 1, y1: 1 };
+
+test("fields: empty ones are left out, the tax year is not money, boxes follow their field", () => {
+  const items = fieldItems({ taxYear: 2025, gross: 100_00, other: 0, canton: "BE", expenses: "" }, [{ label: "gross", box }]);
+  expect(items.map((i) => i.id)).toEqual(["taxYear", "gross", "canton"]);
+  expect(items[0]).toMatchObject({ value: "", sub: "2025" });
+  expect(items[1]!.boxes).toEqual([box]);
+});
+
+test("the note never calls a receipt or evidence a booking", () => {
+  expect(countingNote({ kind: "receipt", archived: false, evidence: false, booked: 0 })).toContain("never a new booking");
+  expect(countingNote({ kind: "lohnausweis", archived: false, evidence: true, booked: 0 })).toContain("Evidence only");
+});
+
+test("a check's figure is money by its kind, not by a word in its name", () => {
+  const of = (name: string, v: number, kind?: "total" | "field") => checkFigure({ name, expected: v, actual: v, kind }, v);
+  expect(of("credit sum on the account", 123400, "total")).toBe(money(123400));
+  expect(of("account found", 0, "field")).toBe("0");
+  expect(of("entry count matches file", 12)).toBe("12");
+  expect(of("fee totals found", 1, "total")).toBe("1");
+  // The few figures the parsers check without calling them totals.
+  for (const name of ["opening + bookings = closing", "net of entries matches file", "debit sum matches file", "Ziffer 2 subtotal = its lines", "certificate 2 repeats net (11)"]) expect(of(name, 5000, "field")).toBe(money(5000));
+});

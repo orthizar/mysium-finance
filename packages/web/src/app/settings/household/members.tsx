@@ -3,6 +3,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { call } from "@/lib/call";
+import { buttonClass } from "@/components/ui/button";
+import { Section } from "@/components/ui/section";
 import { SIGN_IN_AGAIN, errorMessage, memberActions, type Household, type Member, type Op, type Role } from "@/lib/household";
 
 export function Members({ household }: { household: Household }) {
@@ -70,8 +72,7 @@ export function Members({ household }: { household: Household }) {
         </p>
       )}
 
-      <section className="space-y-3 rounded-xl border border-border bg-card p-4">
-        <h2 className="font-medium">Members</h2>
+      <Section title="Members">
         <ul className="divide-y divide-border">
           {household.members.map((m) => {
             const a = memberActions(household, m);
@@ -94,19 +95,19 @@ export function Members({ household }: { household: Household }) {
                       type="button"
                       disabled={busy}
                       onClick={() => run("role", "PATCH", `/household/members/${encodeURIComponent(m.userId)}`, { role: m.role === "admin" ? "member" : "admin" }, `${m.username} is now ${m.role === "admin" ? "a member" : "an admin"}.`)}
-                      className="min-h-11 rounded-lg border border-border px-3 text-sm disabled:opacity-60"
+                      className={buttonClass()}
                     >
                       {m.role === "admin" ? "Make member" : "Make admin"}
                       <span className="sr-only"> for {m.username}</span>
                     </button>
                   )}
                   {a.canRemove && (
-                    <button type="button" disabled={busy} onClick={() => setConfirm(m)} className="min-h-11 rounded-lg px-3 text-sm text-critical-ink disabled:opacity-60">
+                    <button type="button" disabled={busy} onClick={() => setConfirm(m)} className={buttonClass({ variant: "ghost", className: "text-critical-ink!" })}>
                       Remove<span className="sr-only"> {m.username}</span>
                     </button>
                   )}
                   {a.canLeave && (
-                    <button type="button" disabled={busy} onClick={() => setConfirm(m)} className="min-h-11 rounded-lg px-3 text-sm text-critical-ink disabled:opacity-60">
+                    <button type="button" disabled={busy} onClick={() => setConfirm(m)} className={buttonClass({ variant: "ghost", className: "text-critical-ink!" })}>
                       Leave household
                     </button>
                   )}
@@ -115,11 +116,10 @@ export function Members({ household }: { household: Household }) {
             );
           })}
         </ul>
-      </section>
+      </Section>
 
       {isAdmin ? (
-        <section className="space-y-3 rounded-xl border border-border bg-card p-4">
-          <h2 className="font-medium">Add a member</h2>
+        <Section title="Add a member" className="space-y-3">
           <p className="text-sm text-muted-foreground">
             Type the exact username. Capital letters count. The person must have signed in to Finance at least once.
           </p>
@@ -136,7 +136,7 @@ export function Members({ household }: { household: Household }) {
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                className="mt-1 min-h-11 w-full rounded-lg border border-input bg-background px-3 text-base"
+                className="mt-1 min-h-11 w-full rounded-lg border border-input bg-card px-3 text-base"
               />
             </div>
             <div>
@@ -147,17 +147,17 @@ export function Members({ household }: { household: Household }) {
                 id="member-role"
                 value={newRole}
                 onChange={(e) => setNewRole(e.target.value as Role)}
-                className="mt-1 min-h-11 w-full rounded-lg border border-input bg-background px-3 text-base"
+                className="mt-1 min-h-11 w-full rounded-lg border border-input bg-card px-3 text-base"
               >
                 <option value="member">Member: sees shared accounts</option>
                 <option value="admin">Admin: can also manage people and make accounts private</option>
               </select>
             </div>
-            <button disabled={busy} className="min-h-11 rounded-lg bg-primary px-4 font-medium text-primary-foreground disabled:opacity-60">
+            <button disabled={busy} className={buttonClass({ variant: "primary" })}>
               {busy ? "Adding…" : "Add member"}
             </button>
           </form>
-        </section>
+        </Section>
       ) : (
         <p className="text-sm text-muted-foreground">Only admins can add or remove people.</p>
       )}
