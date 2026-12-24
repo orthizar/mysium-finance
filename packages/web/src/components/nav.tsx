@@ -4,6 +4,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { buttonClass } from "@/components/ui/button";
 import { UploadButton } from "@/components/upload/upload-button";
 import { cx } from "@/lib/cx";
+import { endSession } from "@/lib/sign-out";
 import { PERIOD_ROUTES } from "@/lib/period";
 
 /** The four tabs (UI rework spec section 3). Settings and Upload (a sheet) are utilities, not tabs. */
@@ -15,6 +16,7 @@ const TABS = [
 ];
 const SETTINGS = "M4 7h9m4 0h3M4 17h3m4 0h9M15 5v4M9 15v4";
 const UPLOAD = "M12 16V4m0 0l-5 5m5-5l5 5M4 20h16";
+const SIGN_OUT = "M9 4H5v16h4M15 8l4 4-4 4M19 12H9";
 
 const Icon = ({ d }: { d: string }) => (
   <svg aria-hidden viewBox="0 0 24 24" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
@@ -51,6 +53,11 @@ export function Nav() {
           <Link href="/settings" aria-label="Settings" aria-current={settings} className={buttonClass({ variant: "ghost", size: "icon", className: "aria-[current=page]:text-brand-ink" })}>
             <Icon d={SETTINGS} />
           </Link>
+          <form action={endSession}>
+            <button type="submit" aria-label="Sign out" title="Sign out" className={buttonClass({ variant: "ghost", size: "icon" })}>
+              <Icon d={SIGN_OUT} />
+            </button>
+          </form>
         </div>
       </header>
 
@@ -82,6 +89,12 @@ export function Nav() {
             <Icon d={SETTINGS} />
             Settings
           </Link>
+          <form action={endSession} className="grid">
+            <button type="submit" className={buttonClass({ variant: "ghost", className: "justify-start!" })}>
+              <Icon d={SIGN_OUT} />
+              Sign out
+            </button>
+          </form>
         </div>
       </aside>
 
