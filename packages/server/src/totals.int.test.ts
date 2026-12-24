@@ -1,3 +1,4 @@
+/// <reference lib="es2023.array" />
 import { Hono } from "hono";
 import { expect, test } from "bun:test";
 
@@ -130,6 +131,13 @@ integration("every total of one month agrees with the hand arithmetic", (db) => 
     const csv = (await (await raw("/bookings/export?month=2026-03")).text()).trim().split("\r\n").slice(1);
     expect(csv.length).toBe(15);
     expect(csv.reduce((x, line) => x + Math.round(Number(/"(-?[\d.]+)"$/.exec(line)![1]) * 100), 0)).toBe(moneyIn - moneyOut);
+
+    // "Based on 1 booking in Shopping" opens a list that holds it, split by its receipt or not.
+    for (const category of ["shopping", "shopping.general"]) {
+      const shop = await get<{ rows: { id: string }[] }>(`/bookings?month=2026-03&category=${category}`);
+      expect(shop.rows.map((r) => r.id)).toEqual([split]);
+      expect((await get<{ ids: string[] }>(`/bookings/ids?month=2026-03&category=${category}`)).ids).toEqual([split]);
+    }
 
     // The monthly summary agrees on income and spending.
     const summary = await get<{ months: { month: string; income: string; spending: string; saved: string }[] }>("/summary/monthly");
