@@ -116,9 +116,11 @@ export default async function Insights({ searchParams }: { searchParams: Promise
 
   const baseline = usualMonths(month, have, defaultMonth(today));
   const groups = againstUsual(l, cats, month, baseline, part);
+  const pendingSpend = l.unconfirmed(month);
+  const note = pendingSpend > 0 ? ` ${money(pendingSpend)} of it is not on a statement yet.` : "";
   const basis = baseline.length
-    ? `${title}${partial ? " so far" : ""} against the average of ${baseline.map(monthTitle).join(", ")}${part ? ", pro rata for the days gone except fixed costs" : ""}.`
-    : `${title} has no other month to compare with yet.`;
+    ? `${title}${partial ? " so far" : ""} against the average of ${baseline.map(monthTitle).join(", ")}${part ? ", pro rata for the days gone except fixed costs" : ""}.${note}`
+    : `${title} has no other month to compare with yet.${note}`;
   const evidence = factsWithEvidence(facts.facts, groups, baseline, counts, month, today);
   const parts = incomeParts(l, month);
   const rate = savingsRate(parts.income, parts.spending);

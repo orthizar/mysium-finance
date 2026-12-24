@@ -1,4 +1,5 @@
 /** The Transactions table's state: it lives in the URL, and the server does the work. */
+import type { Held } from "./sources";
 
 export type SortKey = "date" | "name" | "category" | "account" | "amount";
 export type Sort = [SortKey, "asc" | "desc"];
@@ -32,6 +33,11 @@ export interface BookingRow {
   account: string;
   account_name: string | null;
   private: boolean;
+  /** RFC 0010: listed but not counted, and why. */
+  held: Held | null;
+  /** No statement, camt.053 or CSV lists it yet. */
+  unconfirmed: boolean;
+  sources: string[];
 }
 
 export interface BookingsPage {
@@ -39,6 +45,8 @@ export interface BookingsPage {
   total: number;
   in: string;
   out: string;
+  /** The part of `out` that no statement lists yet. */
+  unconfirmed: string;
   page: number;
   size: number;
   /** `YYYY-MM-DD` to that day's net over all matching rows. */

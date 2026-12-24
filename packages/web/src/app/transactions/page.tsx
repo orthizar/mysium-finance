@@ -18,17 +18,24 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
   const today = todayZurich();
   const month = resolveMonth(sp.m, today);
   const view = parseView(params);
-  const [data, { months }, { categories: cats }] = await Promise.all([
+  const [data, { months }, { categories: cats }, { cards }] = await Promise.all([
     backendJson<BookingsPage>(`/v1/bookings?${apiQuery(view, month)}`),
     backendJson<{ months: { month: string; uncategorised: number }[] }>("/v1/bookings/months"),
     categories(),
+    backendJson<{ cards: { waiting: number }[] }>("/v1/events/cards"),
   ]);
   const open = months.reduce((a, m) => a + m.uncategorised, 0);
+  const waiting = cards.reduce((a, c) => a + c.waiting, 0);
   return (
     <Page>
       <PageHeader title="Transactions">
         {months.length > 0 && !view.all && <PeriodControl month={month} today={today} first={months[0]!.month} marked={months.filter((m) => m.uncategorised).map((m) => m.month)} />}
       </PageHeader>
+      {waiting > 0 && (
+        <Link href="/settings#cards" className="inline-flex min-h-11 items-center text-sm text-brand-ink underline">
+          {waiting} {waiting === 1 ? "payment from your phone waits" : "payments from your phone wait"} for a card&rsquo;s account
+        </Link>
+      )}
       {months.length ? (
         <>
           {open > 0 && (

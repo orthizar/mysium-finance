@@ -6,6 +6,7 @@ import { Section } from "@/components/ui/section";
 import { SHORTCUT_PATH } from "@/lib/shortcut";
 import { StorageCheck, type StorageReport } from "./storage-check";
 import { Tokens, type Token } from "./tokens";
+import { PhoneCards, type Cards } from "./cards";
 
 export const metadata = { title: "Settings" };
 
@@ -17,9 +18,10 @@ const LINKS = [
 ];
 
 export default async function Settings() {
-  const [{ tokens }, { storage }] = await Promise.all([
+  const [{ tokens }, { storage }, cards] = await Promise.all([
     backendJson<{ tokens: Token[] }>("/v1/tokens"),
     backendJson<{ storage?: StorageReport | null }>("/v1/status"),
+    backendJson<Cards>("/v1/events/cards"),
   ]);
   const signed = existsSync(SHORTCUT_PATH);
   return (
@@ -67,6 +69,17 @@ export default async function Settings() {
       </Section>
 
       <Tokens initial={tokens} />
+
+      <Section title="Payments from your phone" className="space-y-2">
+        <p className="text-sm text-muted-foreground">
+          An iPhone Shortcuts automation can send each Wallet card payment as it happens. It shows up as an unconfirmed booking until a
+          statement lists it, and is then counted once. Create a token that sends payments, then add an automation &ldquo;Transaction&rdquo; that
+          posts <code>source</code> (&ldquo;wallet&rdquo;), <code>occurredAt</code> (ISO 8601, with seconds and time zone), <code>amount</code> (as text),{" "}
+          <code>merchant</code> and <code>card</code> as JSON to <code>/api/events</code> with the token as <code>Authorization: Bearer</code>.
+        </p>
+      </Section>
+
+      <PhoneCards {...cards} />
     </Page>
   );
 }

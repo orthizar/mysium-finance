@@ -5,7 +5,7 @@
  */
 import { addMonths } from "./month";
 
-export interface SpendRow { month: string; category: string; amount: string; n: number }
+export interface SpendRow { month: string; category: string; amount: string; n: number; /** The part no statement lists yet. */ unconfirmed?: string }
 export interface Cat { id: string; name: string; kind: string; parent?: string }
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -22,6 +22,7 @@ export function ledger(rows: SpendRow[], cats: Cat[]) {
     expenses: (month: string) => of(month, "expense"),
     income: (month: string) => sum(of(month, "income").map((r) => Number(r.amount))),
     spending: (month: string) => -sum(of(month, "expense").map((r) => Number(r.amount))),
+    unconfirmed: (month: string) => 0 - sum(of(month, "expense").map((r) => Number(r.unconfirmed ?? 0))),
   };
 }
 export type Ledger = ReturnType<typeof ledger>;
