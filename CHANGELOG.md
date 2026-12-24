@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/orthizar/mysium-finance/compare/v0.5.0...v0.6.0) (2026-12-24)
+
+
+### Features
+
+* model suggestions for categories and unknown layouts, held for review ([#144](https://github.com/orthizar/mysium-finance/issues/144)) ([64432eb](https://github.com/orthizar/mysium-finance/commit/64432eb252e33604eac13369b294d9ccdb8c6b50))
+
 ## [0.5.0](https://github.com/orthizar/mysium-finance/compare/v0.4.0...v0.5.0) (2026-12-23)
 
 
