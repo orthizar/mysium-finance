@@ -1,6 +1,6 @@
 # RFC 0011: Model-written insights from computed aggregates
 
-- Status: Draft
+- Status: Accepted (2026-12-24)
 - Author: AI-drafted (Claude Code), for maintainer review
 - Date: 2026-12-24
 - Roadmap issue: #25 (closed with the deterministic half; reopen it or open a new one for this)
@@ -220,3 +220,10 @@ Decisions for the maintainer, each with the proposal above:
    maintainer.
 6. **Language.** English only, as facts and gate are; German needs its own word lists and
    evaluation. Proposed: English only.
+
+## Decision record
+
+Accepted by the maintainer (2026-12-24): a separate insights opt-in; one fact per sentence, shown
+without review and labelled, dropped if not better than the fixed text; the proposed adoption bar
+(200+ synthetic months, no false claim accepted, 80% accepted, 60% blind preference, judged by the
+maintainer; English only). Other open decisions take the proposed option.
