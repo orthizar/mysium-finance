@@ -74,7 +74,7 @@ function comparisons(groups: Group[], baseline: string[], partial: boolean): Fac
   const fact = (id: string, statement: string): Fact => ({ id, statement, numbers: [] });
   const out: Fact[] = [];
   const spent = sum(groups.map((g) => g.spent));
-  const usual = sum(groups.map((g) => g.usual ?? 0));
+  const usual = sum(groups.map((g) => g.net ?? 0));
   if (baseline.length && usual > 0 && spent > 0) {
     const delta = spent - usual;
     out.push(fact("spend.vs-baseline", `Spending${partial ? " so far" : ""} was ${money(Math.abs(delta))} (${Math.abs(change(spent, usual)!)}%) ${delta >= 0 ? "above" : "below"} the average of ${listed(baseline.map(monthTitle))}${partial ? ", pro rata" : ""}.`));

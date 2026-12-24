@@ -39,3 +39,33 @@ describe("overview", () => {
     expect(change(100, null)).toBeNull();
   });
 });
+
+describe("refunds larger than spending", () => {
+  // Food got back CHF 900 more than it spent in each of the three months before December.
+  const refunded = [
+    ...["2026-09", "2026-10", "2026-11"].flatMap((m) => [row(m, "housing.rent", -200000), row(m, "food.groceries", 90000)]),
+    row("2026-12", "housing.rent", -200000),
+    row("2026-12", "food.groceries", -60000),
+  ];
+  const group = (rows: SpendRow[], id: string) => monthSummary(rows, cats, "2026-12", "2027-01-05", have, counts).groups.find((g) => g.id === id)!;
+
+  test("there is no negative usual spending, and no figure compared with one", () => {
+    const food = group(refunded, "food");
+    expect([food.usual, food.refunded, change(food.spent, food.usual)]).toEqual([null, true, null]);
+    const s = monthSummary(refunded, cats, "2026-12", "2027-01-05", have, counts);
+    expect(s.movers.map((g) => g.id)).toEqual([]);
+  });
+
+  test("the usual total still nets the refunds, and is none when they outweigh all spending", () => {
+    // 200000 rent - 90000 back.
+    expect(monthSummary(refunded, cats, "2026-12", "2027-01-05", have, counts).usual).toBe(110000);
+    const more = refunded.map((r) => (r.amount === "90000" ? { ...r, amount: "300000" } : r));
+    const s = monthSummary(more, cats, "2026-12", "2027-01-05", have, counts);
+    expect([s.usual, s.refunded]).toEqual([null, true]);
+  });
+
+  test("a group that got more back this month is not ranked as a mover", () => {
+    const back = [...["2026-09", "2026-10", "2026-11"].map((m) => row(m, "food.groceries", -30000)), row("2026-12", "food.groceries", 50000)];
+    expect(monthSummary(back, cats, "2026-12", "2027-01-05", have, counts).movers).toEqual([]);
+  });
+});
