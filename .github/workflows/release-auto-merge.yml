@@ -1,0 +1,45 @@
+name: release-auto-merge
+# Every merge releases: merges the release PR once its required checks pass, unless it has breaking
+# changes or the label `hold`. The rules are .github/release/gate.jq; docs/releasing.md explains them.
+#
+# It merges itself instead of enabling GitHub's auto-merge, which would stay enabled when a later
+# push puts a breaking change into the PR, or when `hold` is added. It runs on a schedule from the
+# default branch (no pull_request_target, no workflow_run, no PR code is checked out or executed);
+# the cost is a delay of up to 15 minutes or more after the checks finish.
+on:
+  schedule:
+    - cron: "11,26,41,56 * * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+jobs:
+  merge:
+    name: merge release PR
+    # Without the release app (forks) release PRs stay manual: a GITHUB_TOKEN merge starts no release.
+    if: vars.RELEASE_APP_CLIENT_ID != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # checkout, commits, releases
+      pull-requests: read # the release PR
+      checks: read # its check runs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Merge the release PR if it may be merged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/release/auto-merge.sh

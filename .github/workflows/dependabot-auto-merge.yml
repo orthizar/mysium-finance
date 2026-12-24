@@ -4,6 +4,10 @@ name: dependabot-auto-merge
 # Majors, 0.x minors and anything this file cannot classify with certainty stay manual.
 # Setup checklist: docs/dependabot-auto-merge.md.
 #
+# The merge is made as the release GitHub App, so that it starts the release run (a GITHUB_TOKEN merge
+# starts no workflow). Actions bumps keep GITHUB_TOKEN: they are `ci` commits, which release nothing,
+# and the app has no permission on workflow files. Without the app (forks) everything uses GITHUB_TOKEN.
+#
 # This runs on a schedule from the default branch, not on pull_request_target (never allowed in
 # this repo, see pr-checks.yml). There is no checkout and no PR code is executed. The PR author
 # is read from the API (`gh pr list --author app/dependabot`), not from an event actor. The cost
@@ -25,9 +29,18 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Enable auto-merge on patch and minor updates
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -81,7 +94,9 @@ jobs:
           | while IFS=$'\t' read -r number ref title; do
               if [ "$(classify "$title" "$ref")" = yes ]; then
                 echo "PR #$number: enabling auto-merge"
-                gh pr merge --auto --squash "$number"
+                token=${APP_TOKEN:-$GH_TOKEN}
+                if [[ "$ref" == dependabot/github_actions/* ]]; then token=$GH_TOKEN; fi
+                GH_TOKEN=$token gh pr merge --auto --squash "$number"
               else
                 echo "PR #$number: manual"
               fi
