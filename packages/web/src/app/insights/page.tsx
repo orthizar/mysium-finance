@@ -188,15 +188,18 @@ export default async function Insights({ searchParams }: { searchParams: Promise
         )}
       </Section>
 
-      <div className="grid items-start gap-4 md:gap-5 lg:grid-cols-2">
-        <Section title="Income sources">
+      {/* One panel: a route holds ten glass panels at most. */}
+      <Section className="grid gap-x-8 gap-y-4 lg:grid-cols-2">
+        <div className="min-w-0">
+          <h2 className="flex min-h-11 items-center text-base font-semibold">Income sources</h2>
           {sources.length ? (
             <DataTable caption={`Income in ${title}`} head={["Source", "Amount", "Share"]} rows={sources.map((s) => [s.name, money(s.amount), `${sourced ? Math.round((Math.max(0, s.amount) * 100) / sourced) : 0} %`])} />
           ) : (
             <p className="py-4 text-sm text-muted-foreground">No income in {title}.</p>
           )}
-        </Section>
-        <Section title="Top merchants" inset="list">
+        </div>
+        <div className="min-w-0 max-lg:border-t max-lg:border-border max-lg:pt-4">
+          <h2 className="flex min-h-11 items-center text-base font-semibold">Top merchants</h2>
           {merchants.length ? (
             <RowList>
               {merchants.slice(0, 8).map((x) => (
@@ -211,8 +214,8 @@ export default async function Insights({ searchParams }: { searchParams: Promise
           ) : (
             <p className="py-4 text-sm text-muted-foreground">No spending in {title}.</p>
           )}
-        </Section>
-      </div>
+        </div>
+      </Section>
 
       {goalsPanel}
     </Page>
