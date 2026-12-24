@@ -27,8 +27,7 @@
  * plotted. If a second series is ever added it must not be the brand green.
  *
  * Status colours are the reserved four. They are never reused as a series, and
- * they always ship beside a word: two of them are under 3:1 on the light
- * surface by design, so colour alone never carries the meaning.
+ * they always ship beside a word, so colour alone never carries the meaning.
  * ────────────────────────────────────────────────────────────────────────── */
 
 @theme inline {
@@ -78,6 +77,13 @@
   --text-hero: 2.875rem;
   --text-hero--line-height: 1.05;
   --text-hero--letter-spacing: -0.03em;
+  --animate-sheet: sheet-in var(--duration-enter) ease-out;
+  @keyframes sheet-in {
+    from {
+      opacity: 0;
+      translate: 0 16px;
+    }
+  }
 }
 
 :root {
@@ -86,7 +92,6 @@
   --duration-enter: 240ms;
   --duration-exit: 160ms;
 
-  --ground: #e9eff3;
   --background: #e9eff3;
   --foreground: #101820;
   --card: rgb(255 255 255 / 55%);
@@ -178,7 +183,6 @@
 
 @media (prefers-color-scheme: dark) {
   :root:where(:not(.light)) {
-    --ground: #060a10;
     --background: #060a10;
     --foreground: #eaf0f5;
     --card: rgb(14 21 30 / 52%);
