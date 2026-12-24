@@ -1,4 +1,9 @@
 import { PrivateBadge } from "@/components/private-badge";
+import { ChartFrame } from "@/components/ui/chart-frame";
+import { Empty } from "@/components/ui/empty";
+import { Page, PageHeader } from "@/components/ui/page";
+import { Row, RowList } from "@/components/ui/row";
+import { Section } from "@/components/ui/section";
 import { backendJson } from "@/lib/api";
 import { byDepot, byYear, feeKind, type FeeLedger } from "@/lib/fees";
 import { day, money } from "@/lib/format";
@@ -10,69 +15,70 @@ export default async function Fees() {
   const { fees, items, depots, sharedDepots } = await backendJson<FeeLedger>("/v1/fees");
   const years = byYear(fees);
   const max = Math.max(...years.map((y) => Number(y.total)), 1);
-  const card = "rounded-xl border border-border bg-card p-4";
   return (
-    <div className="space-y-5">
-      <h1 className="text-2xl font-semibold">Investment fees</h1>
+    <Page>
+      <PageHeader title="Investment fees" />
       <p className="text-sm text-muted-foreground">
         Commissions and custody fees read from fund documents. The money is already part of your bookings, so these are not added to spending. Crypto fees are not included.
       </p>
       {!items.length ? (
-        <p className={`${card} text-sm text-muted-foreground`}>No fees yet. They appear after you upload fund documents.</p>
+        <Section>
+          <Empty title="No fees yet">They appear after you upload fund documents.</Empty>
+        </Section>
       ) : (
         <>
-          <section className={card}>
-            <h2 className="font-medium">Per year</h2>
-            {/* The bars repeat the "Total" column of the table below. */}
-            <div aria-hidden className="mt-3 space-y-2">
-              {years.map((y) => (
-                <div key={y.year} className="flex items-center gap-2 text-sm">
-                  <span className="w-10 tabular-nums">{y.year}</span>
-                  <div className="h-2 flex-1 rounded-full bg-track">
-                    <div className="h-full rounded-full bg-chart-1" style={{ width: `${(Number(y.total) / max) * 100}%` }} />
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full text-right text-xs tabular-nums sm:text-sm">
-                <caption className="sr-only">Fees per year, in CHF</caption>
-                <thead className="text-muted-foreground">
-                  <tr>
-                    <th scope="col" className="text-left font-normal">Year</th>
-                    <th scope="col" className="pl-2 font-normal">Commission</th>
-                    <th scope="col" className="pl-2 font-normal">Custody</th>
-                    <th scope="col" className="pl-2 font-normal">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {years.map((y) => (
-                    <tr key={y.year} className="border-t border-border">
-                      <th scope="row" className="py-2 text-left font-normal">{y.year}</th>
-                      <td className="pl-2">{money(y.commission)}</td>
-                      <td className="pl-2">{money(y.custody)}</td>
-                      <td className="pl-2 font-medium">{money(y.total)}</td>
+          <Section title="Per year">
+            <ChartFrame
+              table={
+                <table className="w-full text-right text-xs tabular-nums sm:text-sm">
+                  <caption className="sr-only">Fees per year, in CHF</caption>
+                  <thead className="text-muted-foreground">
+                    <tr>
+                      <th scope="col" className="py-2 text-left font-medium">Year</th>
+                      <th scope="col" className="pl-2 font-medium">Commission</th>
+                      <th scope="col" className="pl-2 font-medium">Custody</th>
+                      <th scope="col" className="pl-2 font-medium">Total</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+                  </thead>
+                  <tbody>
+                    {years.map((y) => (
+                      <tr key={y.year} className="border-t border-border">
+                        <th scope="row" className="py-2 text-left font-normal">{y.year}</th>
+                        <td className="pl-2">{money(y.commission)}</td>
+                        <td className="pl-2">{money(y.custody)}</td>
+                        <td className="pl-2 font-medium">{money(y.total)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              }
+            >
+              <ul className="space-y-2">
+                {years.map((y) => (
+                  <li key={y.year} className="flex items-center gap-3 text-sm tabular-nums">
+                    <span className="w-10">{y.year}</span>
+                    <svg aria-hidden height={8} className="min-w-0 flex-1 overflow-hidden rounded-full">
+                      <rect width="100%" height={8} className="fill-track" />
+                      <rect width={`${Math.max(0, (Number(y.total) / max) * 100)}%`} height={8} rx={4} className="fill-chart-1" />
+                    </svg>
+                    <span className="shrink-0">{money(y.total)}</span>
+                  </li>
+                ))}
+              </ul>
+            </ChartFrame>
+          </Section>
 
-          <section className={card}>
-            <h2 className="font-medium">Per depot</h2>
-            <ul className="mt-2 space-y-1 text-sm">
+          <Section title="Per depot" inset="list">
+            <RowList>
               {byDepot(items).map((d) => (
-                <li key={d.depot ?? ""} className="flex justify-between gap-2">
-                  <span className="min-w-0 break-all">{d.depot ?? "No depot number"}</span>
-                  <span className="shrink-0 tabular-nums">{money(d.total)}</span>
-                </li>
+                <Row key={d.depot ?? ""} trailing={<span className="shrink-0 tabular-nums">{money(d.total)}</span>}>
+                  <span className="break-all">{d.depot ?? "No depot number"}</span>
+                </Row>
               ))}
-            </ul>
-          </section>
+            </RowList>
+          </Section>
 
-          <section className="rounded-xl border border-border bg-card px-4">
-            <h2 className="pt-4 font-medium">All fees</h2>
+          <Section title="All fees" inset="list">
             <p className="text-sm text-muted-foreground">Where a document prints no depot number, you can choose one.</p>
             <ul className="divide-y divide-border">
               {items.map((f) => {
@@ -93,12 +99,12 @@ export default async function Fees() {
                       {f.assigned !== null && " · depot chosen by hand"}
                     </p>
                     {f.countedUnder !== null && (
-                      <p className="text-xs text-warning">
+                      <p className="text-sm text-warning-ink">
                         Not counted: you assigned it to depot {f.countedUnder}, which already has this fee. If it is a second fee, choose another depot or none.
                       </p>
                     )}
                     {f.possibleDuplicate !== null && (
-                      <p className="text-xs text-warning">
+                      <p className="text-sm text-warning-ink">
                         Possible duplicate of a fee in depot {f.possibleDuplicate}. It is counted. If it is the same fee, choose that depot.
                       </p>
                     )}
@@ -109,9 +115,9 @@ export default async function Fees() {
                 );
               })}
             </ul>
-          </section>
+          </Section>
         </>
       )}
-    </div>
+    </Page>
   );
 }

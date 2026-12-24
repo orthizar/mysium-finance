@@ -2,11 +2,12 @@ import { alias, bigintsToStrings, CATEGORIES, computeAggregates, jobs, merchantK
 import { Hono, type Context } from "hono";
 import { DEPOT_NUMBER, depotId, depotLabels, depotLists, resolveFees, totalFees } from "../fee-key";
 import { forgetHeld } from "../keep-user-data";
+import { bookingCounts } from "./booking-counts";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
 import { categoriesOf, ctxOf, dbOf, netsSpending, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
 
-const { and, count, desc, eq, gt, inArray, isNull, lt, notInArray, or, sql: q } = orm;
-const { budgets, categories, fees, files, goals, receiptParts, receipts, reimbursements, rules, settings, transactions } = schema;
+const { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql: q } = orm;
+const { budgets, categories, fees, files, goals, receiptParts, receipts, reimbursements, rules, settings, statements, transactions } = schema;
 
 import type { Env } from "../identity";
 
@@ -47,6 +48,8 @@ export function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
       .where(and(visible(t, ctx), notInArray(t.id, incomeIds), netsSpending(t), q`to_char(${t.bookingDate}, 'YYYY-MM') between ${from} and ${to}`)),
   );
 }
+
+const SAVINGS_GOAL = "savings_goal";
 
 /** Categories, rules, the review inbox, budgets, goals, reimbursements and the spending views. */
 export function money() {
@@ -232,6 +235,53 @@ export function money() {
       .from(net)
       .groupBy(q`1`, q`2`);
     return c.json(computeAggregates(toMonthCategories(rows), month));
+  });
+
+  /** The share of income the household aims to keep, in whole percent; `null` when none is stated. */
+  app.get("/savings-goal", async (c) => {
+    const [row] = await dbOf(c).select({ value: settings.value }).from(settings).where(and(visible(settings, ctxOf(c)), isNull(settings.userId), eq(settings.key, SAVINGS_GOAL)));
+    return c.json({ percent: typeof row?.value === "number" ? row.value : null });
+  });
+  app.put("/savings-goal", async (c) => {
+    const d = dbOf(c);
+    const ctx = ctxOf(c);
+    const percent = (await c.req.json<{ percent?: unknown }>().catch(() => null))?.percent;
+    if (percent === null) await d.delete(settings).where(and(visible(settings, ctx), isNull(settings.userId), eq(settings.key, SAVINGS_GOAL)));
+    else if (typeof percent === "number" && Number.isInteger(percent) && percent >= 1 && percent <= 100)
+      await d
+        .insert(settings)
+        .values({ householdId: ctx.householdId, key: SAVINGS_GOAL, value: percent })
+        .onConflictDoUpdate({ target: [settings.householdId, settings.key], targetWhere: isNull(settings.userId), set: { value: q`excluded.value` } });
+    else return c.json({ error: "percent must be a whole number from 1 to 100, or null", code: "invalid_goal" }, 400);
+    return c.json({ ok: true });
+  });
+
+  /**
+   * Closing balances of the bank accounts (not cards: theirs are debts), one per reconciled statement.
+   * `account` is an opaque id, only there to tell the accounts apart.
+   */
+  app.get("/balances", async (c) => {
+    const ctx = ctxOf(c);
+    const balances = await dbOf(c)
+      .select({ account: statements.accountId, period_end: q<string>`${statements.periodEnd}::text`, closing: q<string>`${statements.closing}::text` })
+      .from(statements)
+      .innerJoin(schema.accounts, and(eq(schema.accounts.id, statements.accountId), visible(schema.accounts, ctx)))
+      .where(and(visible(statements, ctx), eq(schema.accounts.kind, "account"), eq(statements.reconciled, true), isNotNull(statements.periodEnd)))
+      .orderBy(statements.periodEnd);
+    return c.json({ balances });
+  });
+
+  /** How many bookings the figures of `month` rest on (`bookingCounts`). */
+  app.get("/booking-counts", async (c) => {
+    const month = c.req.query("month") ?? "";
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must be YYYY-MM" }, 400);
+    const d = dbOf(c);
+    const net = netSpending(d, ctxOf(c), month, month);
+    const rows = await d
+      .with(net)
+      .select({ id: net.id, category: q<string>`coalesce(${net.category_id}, 'other.uncategorised')` })
+      .from(net);
+    return c.json(bookingCounts(rows));
   });
 
   app.get("/budgets", async (c) =>

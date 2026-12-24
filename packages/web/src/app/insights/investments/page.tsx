@@ -1,3 +1,6 @@
+import { Empty } from "@/components/ui/empty";
+import { Page, PageHeader } from "@/components/ui/page";
+import { Section } from "@/components/ui/section";
 import { backend } from "@/lib/api";
 import { day, money } from "@/lib/format";
 import { DeleteCoin, DeletePrice, PriceForms } from "./forms";
@@ -11,9 +14,8 @@ interface Prices { crypto_source: "off" | "kraken"; total: string; incomplete: b
 const entered = (source: string | null) => source === "manual" || source === "csv";
 const SOURCE: Record<string, string> = { statement: "statement", manual: "entered by hand", csv: "CSV import", kraken: "Kraken" };
 const time = (iso: string) => new Date(iso).toLocaleString("de-CH", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Zurich" });
-const card = "divide-y divide-border rounded-xl border border-border bg-card";
 
-const Stale = () => <span className="inline-flex shrink-0 items-center rounded-full bg-warning/15 px-2 py-0.5 text-xs font-medium">Stale price</span>;
+const Stale = () => <span className="inline-flex shrink-0 items-center rounded-full bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning-ink">Stale price</span>;
 
 async function load(): Promise<Prices | null> {
   try {
@@ -27,33 +29,34 @@ async function load(): Promise<Prices | null> {
 export default async function Investments() {
   const data = await load();
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Investments</h1>
+    <Page>
+      <PageHeader title="Investments" />
       {!data ? (
-        <p role="alert" className="rounded-xl border border-border bg-card p-4 text-sm">
-          Prices could not be loaded. Reload the page in a moment.
-        </p>
+        <Section>
+          <p role="alert" className="text-sm">
+            Prices could not be loaded. Reload the page in a moment.
+          </p>
+        </Section>
       ) : (
         <>
-          <section className="space-y-2">
-            <h2 className="font-medium">Funds</h2>
+          <Section title="Funds">
             <p className="text-sm text-muted-foreground">
               Units come from your latest holdings statement. Fund prices come only from statements, manual entry and CSV import.
             </p>
             {data.positions.length === 0 ? (
-              <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">No holdings yet. Upload a depot holdings statement.</p>
+              <Empty title="No holdings yet">Upload a depot holdings statement.</Empty>
             ) : (
               <>
-                <p className="text-2xl font-semibold tabular-nums">{money(data.total)}</p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums">{money(data.total)}</p>
                 {data.stale && <p className="text-sm">The total includes stale prices.</p>}
                 {data.incomplete && (
-                  <p role="alert" className="text-sm text-critical">
+                  <p role="alert" className="text-sm text-critical-ink">
                     The total leaves out positions whose value is too large to show. Check their price.
                   </p>
                 )}
-                <ul className={card}>
+                <ul className="mt-2 divide-y divide-border">
                   {data.positions.map((p) => (
-                    <li key={`${p.instrument} ${p.account}`} className="space-y-1 px-4 py-3">
+                    <li key={`${p.instrument} ${p.account}`} className="space-y-1 py-3">
                       <p className="flex flex-wrap items-baseline justify-between gap-2">
                         <span className="min-w-0 break-words font-medium">{p.name}</span>
                         <span className="tabular-nums">{p.value === null ? "no value" : money(p.value)}</span>
@@ -72,19 +75,18 @@ export default async function Investments() {
                 </ul>
               </>
             )}
-          </section>
+          </Section>
 
-          <section className="space-y-2">
-            <h2 className="font-medium">Crypto prices</h2>
+          <Section title="Crypto prices">
             <p className="text-sm text-muted-foreground">
               {data.crypto_source === "kraken"
                 ? "Fetched from Kraken every 15 minutes. All CHF pairs are requested, so Kraken does not learn which coins you follow."
                 : "Automatic crypto prices are off. The operator can switch them on with FINANCE_PRICES_CRYPTO=kraken."}
             </p>
             {data.coins.length > 0 && (
-              <ul className={card}>
+              <ul className="mt-2 divide-y divide-border">
                 {data.coins.map((coin) => (
-                  <li key={coin.instrument} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+                  <li key={coin.instrument} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
                     <div className="min-w-0 flex-1 basis-48 space-y-1">
                       <p className="flex flex-wrap items-center gap-2 font-medium">
                         {coin.instrument.slice("crypto:".length)}
@@ -96,7 +98,7 @@ export default async function Investments() {
                           {SOURCE[coin.source] ?? coin.source}, {coin.source === "kraken" && coin.fetched_at ? time(coin.fetched_at) : day(coin.date)}
                         </p>
                       )}
-                      {coin.error && data.crypto_source === "kraken" && <p className="text-sm text-critical">Last update failed: {coin.error}</p>}
+                      {coin.error && data.crypto_source === "kraken" && <p className="text-sm text-critical-ink">Last update failed: {coin.error}</p>}
                     </div>
                     {entered(coin.source) && coin.date && <DeletePrice instrument={coin.instrument} date={coin.date} />}
                     <DeleteCoin coin={coin.instrument.slice("crypto:".length)} />
@@ -104,11 +106,11 @@ export default async function Investments() {
                 ))}
               </ul>
             )}
-          </section>
+          </Section>
 
           <PriceForms />
         </>
       )}
-    </div>
+    </Page>
   );
 }
