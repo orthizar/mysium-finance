@@ -8,9 +8,11 @@ import { Uploader } from "./uploader";
 export function UploadButton({ className, children }: { className?: string; children?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [mappings, setMappings] = useState<string[]>([]);
+  const [used, setUsed] = useState(false);
 
   async function show() {
     setOpen(true);
+    setUsed(true);
     // Uploading works without the mappings, so a failure only hides the choice.
     const r = await fetch("/api/v1/csv-mappings", { redirect: "manual" }).catch(() => null);
     if (r?.ok) setMappings(((await r.json()) as { mappings: { name: string }[] }).mappings.map((m) => m.name));
@@ -22,9 +24,9 @@ export function UploadButton({ className, children }: { className?: string; chil
         {children}
         Upload
       </Button>
-      {/* The dialog stays, so closing it returns focus here; its content starts afresh on each visit. */}
+      {/* Both stay once opened: closing returns focus here, and a running upload keeps its result. */}
       <Sheet open={open} onClose={() => setOpen(false)} title="Upload documents">
-        {open && <Uploader mappings={mappings} onNavigate={() => setOpen(false)} />}
+        {used && <Uploader mappings={mappings} onNavigate={() => setOpen(false)} onProblem={() => setOpen(true)} />}
         <SheetActions>
           <Button onClick={() => setOpen(false)}>Close</Button>
         </SheetActions>

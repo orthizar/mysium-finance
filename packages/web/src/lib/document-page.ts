@@ -68,3 +68,12 @@ export function countingNote({ kind, archived, evidence, booked }: { kind: strin
   if (booked) return "These bookings count once. Another document that shows one of them is evidence, not a new booking.";
   return "Nothing from this document is counted as a booking.";
 }
+
+/** Money checks the parsers do not mark as a total. */
+const MONEY_FIELD = /^(opening \+ bookings = closing|(sum of all entries|net of entries|credit sum|debit sum) matches file|Ziffer \d+ subtotal = its lines|certificate \d+ repeats (gross|net) \(\d+\))$/;
+
+/** A failed check's figure: a total (or a known money check) as money; flags and counts as they are. */
+export function checkFigure(c: { name: string; expected: number; actual: number; kind?: "total" | "field" }, v: number): string {
+  const flag = [c.expected, c.actual].every((x) => x === 0 || x === 1);
+  return (c.kind === "total" && !flag) || MONEY_FIELD.test(c.name) ? money(v) : String(v);
+}

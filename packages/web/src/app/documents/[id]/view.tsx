@@ -79,6 +79,12 @@ export function DocumentView({
     };
   }, [fileId, pdf]);
 
+  // On a phone the box was hidden when its row was chosen: bring it into view with the document.
+  useEffect(() => {
+    if (pane === "doc" && sel) document.getElementById(`box-${sel}`)?.scrollIntoView({ block: "center" });
+    // Only on switching: choosing a box must not move the page under the finger.
+  }, [pane]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const select = (id: string, from: "doc" | "list") => {
     setSel(id);
     const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";

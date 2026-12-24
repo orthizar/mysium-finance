@@ -17,3 +17,6 @@ export function choices(amount: string, past: Past[], allowed: ReadonlySet<strin
   const often = [...count].sort((a, b) => b[1] - a[1]).map(([id]) => id);
   return [...new Set([...(suggested && allowed.has(suggested) ? [suggested] : []), ...often])].slice(0, 3);
 }
+
+/** Whether choosing `category` also creates a merchant rule. A model's answer never does. */
+export const makesRule = (category: string, suggested: string | undefined, always: boolean, merchant: string | null) => always && !!merchant && category !== suggested;

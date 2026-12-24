@@ -5,6 +5,7 @@ import { CategoryPicker, type Option } from "@/components/category-picker";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/ui/section";
 import { call, saveError } from "@/lib/call";
+import { makesRule } from "@/lib/review";
 
 export interface Booking {
   id: string;
@@ -41,7 +42,7 @@ export function Inbox({ bookings, total, options, groups }: { bookings: Booking[
   const save = (category: string) =>
     start(async () => {
       setError(undefined);
-      const r = await call("POST", `/transactions/${b.id}/category`, { category, similar: similar && !!b.merchant });
+      const r = await call("POST", `/transactions/${b.id}/category`, { category, similar: makesRule(category, b.suggested, similar, b.merchant) });
       if (!r.ok) setError(saveError(r));
       else router.refresh();
     });
@@ -68,7 +69,7 @@ export function Inbox({ bookings, total, options, groups }: { bookings: Booking[
           {b.choices.map((c) => (
             <Button key={c.id} disabled={busy} onClick={() => save(c.id)} className="min-h-14 flex-col gap-0! py-1 whitespace-normal!">
               {c.name}
-              <span className="text-xs font-normal text-muted-foreground">{c.id === b.suggested ? "Model suggests" : "Often used"}</span>
+              <span className="text-xs font-normal text-muted-foreground">{c.id === b.suggested ? "Model suggests, this booking only" : "Often used"}</span>
             </Button>
           ))}
         </div>

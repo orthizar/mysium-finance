@@ -7,7 +7,7 @@ import { Section } from "@/components/ui/section";
 import { Stat, Stats } from "@/components/ui/stat";
 import { backend, backendJson } from "@/lib/api";
 import { categories } from "@/lib/categories";
-import { countingNote, fieldItems, type Fields } from "@/lib/document-page";
+import { checkFigure, countingNote, fieldItems, type Fields } from "@/lib/document-page";
 import { fileSize } from "@/lib/documents-table";
 import { day, money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
@@ -35,7 +35,7 @@ interface Detail {
   parse: {
     status: "ok" | "review" | "failed";
     parser_version: string;
-    checks: { name: string; expected: number; actual: number; ok: boolean }[];
+    checks: { name: string; expected: number; actual: number; ok: boolean; kind?: "total" | "field" }[];
     pages: { width: number; height: number }[];
     summary: {
       kind?: string;
@@ -62,9 +62,6 @@ interface Detail {
 }
 
 export const metadata = { title: "Document" };
-
-/** Some checks are flags or counts, not money: show those as they are. */
-const figure = (name: string, v: number) => (/count|found|negative|order|one period/i.test(name) ? String(v) : money(v));
 
 export default async function Document({ params }: { params: Promise<{ id: string }> }) {
   const r = await backend(`/v1/files/${encodeURIComponent((await params).id)}`);
@@ -159,7 +156,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
                       <span className="min-w-0 break-words">
                         <span className="sr-only">{c.ok ? "Passed: " : "Failed: "}</span>
                         {c.name}
-                        {!c.ok && <span className="block text-critical-ink">{`expected ${figure(c.name, c.expected)}, read ${figure(c.name, c.actual)}`}</span>}
+                        {!c.ok && <span className="block text-critical-ink">{`expected ${checkFigure(c, c.expected)}, read ${checkFigure(c, c.actual)}`}</span>}
                       </span>
                     </li>
                   ))}
@@ -224,7 +221,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
                   )}
                 </dl>
               </details>
-              {!archived && !reading && <Reread fileId={d.file.id} />}
+              {!archived && !reading && <Reread fileId={d.file.id} scanBooked={!!scan?.booked} />}
               <DeleteDocument id={d.file.id} name={d.file.name} />
             </Section>
           </>

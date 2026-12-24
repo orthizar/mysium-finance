@@ -34,11 +34,17 @@ export function Tokens({ initial }: { initial: Token[] }) {
 
   async function revoke(id: string) {
     setBusy(true);
-    const r = await fetch(`/api/tokens/${id}`, { method: "DELETE" });
-    setBusy(false);
-    setDoomed(undefined);
-    if (r.ok) setTokens(tokens.filter((t) => t.id !== id));
-    else setError(`Could not revoke (HTTP ${r.status})`);
+    setError(undefined);
+    try {
+      const r = await fetch(`/api/tokens/${id}`, { method: "DELETE" });
+      if (r.ok) setTokens(tokens.filter((t) => t.id !== id));
+      else setError(`Could not revoke (HTTP ${r.status})`);
+    } catch {
+      setError("Could not revoke: the server could not be reached.");
+    } finally {
+      setBusy(false);
+      setDoomed(undefined);
+    }
   }
 
   async function copy() {

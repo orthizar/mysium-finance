@@ -21,8 +21,8 @@ const SKIPPED: Record<string, string> = {
   empty: "the file is empty",
 };
 
-/** `onNavigate` closes the sheet around it when a link leads away. */
-export function Uploader({ mappings, onNavigate }: { mappings: string[]; onNavigate?: () => void }) {
+/** `onNavigate` closes the sheet around it when a link leads away; `onProblem` reports a failed or skipped file. */
+export function Uploader({ mappings, onNavigate, onProblem }: { mappings: string[]; onNavigate?: () => void; onProblem?: () => void }) {
   const router = useRouter();
   const camera = useRef<HTMLInputElement>(null);
   const [mapping, setMapping] = useState("");
@@ -42,10 +42,13 @@ export function Uploader({ mappings, onNavigate }: { mappings: string[]; onNavig
     try {
       const r = await fetch("/api/files", { method: "POST", body: form });
       if (!r.ok) throw new Error(`Upload failed (HTTP ${r.status})`);
-      setResults((await r.json()).results);
+      const done = (await r.json()).results as Result[];
+      setResults(done);
+      if (done.some((x) => x.skipped)) onProblem?.();
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      onProblem?.();
     } finally {
       setBusy(false);
       if (input.current) input.current.value = "";

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { choices } from "../lib/review";
+import { choices, makesRule } from "../lib/review";
 
 const past = [
   { amount: "-1", category_id: "a" },
@@ -16,4 +16,11 @@ test("the suggestion leads, then the most used of the same direction, at most th
   expect(choices("-500", past, allowed, "d")).toEqual(["d", "b", "a"]);
   expect(choices("500", past, allowed)).toEqual(["income"]);
   expect(choices("-500", past, allowed, "nope")).toEqual(["b", "a", "c"]);
+});
+
+test("the model's answer never makes a rule", () => {
+  expect(makesRule("d", "d", true, "Pizzeria Roma")).toBe(false);
+  expect(makesRule("b", "d", true, "Pizzeria Roma")).toBe(true);
+  expect(makesRule("b", undefined, false, "Pizzeria Roma")).toBe(false);
+  expect(makesRule("b", undefined, true, null)).toBe(false);
 });
