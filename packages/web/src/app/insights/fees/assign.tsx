@@ -1,6 +1,8 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { Field, Input, Select } from "@/components/ui/field";
 import { call } from "@/lib/call";
 
 const OTHER = "other";
@@ -30,30 +32,37 @@ export function AssignDepot({ id, assigned, depots, shared, context }: { id: str
     );
   }
 
-  const field = "min-h-11 min-w-0 flex-1 basis-40 rounded-lg border border-border bg-background px-3 text-base";
   return (
     <form onSubmit={save} className="space-y-2">
       <div className="flex flex-wrap gap-2">
-        <select value={choice} onChange={(e) => setChoice(e.target.value)} aria-label={`Depot for ${context}`} className={field}>
-          <option value="">No depot</option>
-          {depots.map((d) => (
-            <option key={d} value={d}>
-              {d}
-            </option>
-          ))}
-          <option value={OTHER}>Another number…</option>
-        </select>
+        <div className="min-w-0 flex-1 basis-40">
+          <Field label={`Depot for ${context}`} labelStyle="sr">
+            <Select value={choice} onChange={(e) => setChoice(e.target.value)}>
+              <option value="">No depot</option>
+              {depots.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+              <option value={OTHER}>Another number…</option>
+            </Select>
+          </Field>
+        </div>
         {choice === OTHER && (
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} inputMode="decimal" required aria-label={`Depot number for ${context}`} placeholder="Depot number" className={field} />
+          <div className="min-w-0 flex-1 basis-40">
+            <Field label={`Depot number for ${context}`} labelStyle="sr">
+              <Input value={typed} onChange={(e) => setTyped(e.target.value)} inputMode="decimal" required placeholder="Depot number" />
+            </Field>
+          </div>
         )}
-        <button type="submit" disabled={busy || value === (assigned ?? "")} className="min-h-11 rounded-lg border border-border px-4 text-sm disabled:opacity-50">
+        <Button type="submit" disabled={busy || value === (assigned ?? "")}>
           {busy ? "Saving…" : "Save"}
           <span className="sr-only"> depot for {context}</span>
-        </button>
+        </Button>
       </div>
       {shared && <p className="text-xs text-muted-foreground">This fee is shared: everyone in your household sees the depot number you choose.</p>}
       {error && (
-        <p role="alert" className="text-sm text-critical">
+        <p role="alert" className="text-sm text-critical-ink">
           {error}
         </p>
       )}

@@ -1,91 +1,218 @@
-import { BudgetEditor } from "@/components/budget-editor";
+import Link from "next/link";
 import { Goals, type Goal } from "@/components/goals";
-import { PageHeader } from "@/components/ui/page";
+import { buttonClass } from "@/components/ui/button";
+import { ChartFrame } from "@/components/ui/chart-frame";
+import { Empty } from "@/components/ui/empty";
+import { Page, PageHeader } from "@/components/ui/page";
 import { PeriodControl } from "@/components/ui/period-control";
+import { Row, RowList } from "@/components/ui/row";
+import { Section } from "@/components/ui/section";
 import { backendJson } from "@/lib/api";
+import { short, ticks } from "@/lib/chart";
 import { categories } from "@/lib/categories";
 import { money } from "@/lib/format";
-import { resolveMonth, todayZurich } from "@/lib/period";
-import { spendingFor } from "@/lib/spending";
+import { againstUsual, balanceSeries, elapsed, factsWithEvidence, incomeParts, incomeSources, ledger, savingsRate, usualMonths, yearLines, type Balance, type Fact, type SpendRow } from "@/lib/insights";
+import { addMonths } from "@/lib/month";
+import { defaultMonth, monthTitle, partialLabel, resolveMonth, todayZurich } from "@/lib/period";
+import { AgainstUsual } from "./_components/against-usual";
+import { IncomeParts } from "./_components/income-parts";
+import { LineChart } from "./_components/line-chart";
+import { SavingsRate } from "./_components/savings-rate";
 
 export const metadata = { title: "Insights" };
+
+interface Spending { rows: SpendRow[]; merchants: { merchant: string | null; category: string; spent: string; n: number }[] }
+
+const shortMonth = (ym: string) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" });
+
+/** The rows of a `<table>` behind a chart. `head` and each row start with the label column. */
+function DataTable({ caption, head, rows }: { caption: string; head: string[]; rows: string[][] }) {
+  return (
+    <table className="w-full text-right text-sm tabular-nums">
+      <caption className="sr-only">{caption}</caption>
+      <thead className="text-muted-foreground">
+        <tr>
+          {head.map((h, i) => (
+            <th key={h} scope="col" className={`py-2 font-medium ${i ? "pl-3" : "text-left"}`}>
+              {h}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([label, ...cells]) => (
+          <tr key={label} className="border-t border-border">
+            <th scope="row" className="py-2 text-left font-normal">
+              {label}
+            </th>
+            {cells.map((c, i) => (
+              <td key={i} className="py-2 pl-3 whitespace-nowrap">
+                {c}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 export default async function Insights({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
   const { m } = await searchParams;
   const today = todayZurich();
   const month = resolveMonth(m, today);
-  const { categories: cats, label } = await categories();
-  const [{ groups, merchants, monthlySaving }, { goals }, { months }, review] = await Promise.all([
-    spendingFor(month, cats),
-    backendJson<{ goals: Goal[] }>("/v1/goals"),
+  const now = today.slice(0, 7);
+  // One query for the usual months, the six before for the saving average, and last year's line.
+  const from = `${Number(month.slice(0, 4)) - 1}-01`;
+  const [{ categories: cats, label }, { rows }, { merchants }, { months }, facts, { budgets }, { goals }, review, { percent }, { balances }] = await Promise.all([
+    categories(),
+    backendJson<Spending>(`/v1/spending?from=${from}&to=${now}`),
+    backendJson<Spending>(`/v1/spending?from=${month}&to=${month}`),
     backendJson<{ months: { month: string }[] }>("/v1/summary/monthly"),
+    backendJson<{ facts: Fact[] }>(`/v1/insights?month=${month}`),
+    backendJson<{ budgets: { category_id: string; monthly_limit: string }[] }>("/v1/budgets"),
+    backendJson<{ goals: Goal[] }>("/v1/goals"),
     backendJson<{ transactions: { booking_date: string }[] }>("/v1/review"),
+    backendJson<{ percent: number | null }>("/v1/savings-goal"),
+    backendJson<{ balances: Balance[] }>("/v1/balances"),
   ]);
-  const total = groups.reduce((a, g) => a + g.spent, 0);
-  const max = Math.max(...groups.map((g) => Math.max(g.spent, g.budget ?? 0, g.usual)), 1);
+  const have = new Set(months.map((x) => x.month));
   const marked = [...new Set(review.transactions.map((t) => t.booking_date.slice(0, 7)))];
+  const header = (
+    <PageHeader title="Insights">
+      <PeriodControl month={month} today={today} first={months[0]?.month} marked={marked} />
+    </PageHeader>
+  );
+
+  const l = ledger(rows, cats);
+  const part = elapsed(month, today);
+  const partial = partialLabel(month, today);
+  const title = monthTitle(month);
+  const saving = Array.from({ length: 6 }, (_, i) => addMonths(month, i - 6)).filter((x) => have.has(x));
+  const monthlySaving = saving.length ? Math.round(saving.reduce((a, x) => a + l.income(x) - l.spending(x), 0) / saving.length) : null;
+  const goalsPanel = <Goals goals={goals} monthlySaving={monthlySaving} />;
+
+  if (!have.has(month))
+    return (
+      <Page>
+        {header}
+        <Section>
+          <Empty
+            title={`No documents cover ${title}`}
+            action={
+              <Link href="/upload" className={buttonClass({ variant: "primary" })}>
+                Upload a statement
+              </Link>
+            }
+          >
+            Figures appear here once a statement or card bill with bookings from this month is read.
+          </Empty>
+        </Section>
+        {goalsPanel}
+      </Page>
+    );
+
+  const baseline = usualMonths(month, have, defaultMonth(today));
+  const groups = againstUsual(l, cats, month, baseline, part);
+  const basis = baseline.length
+    ? `${title}${partial ? " so far" : ""} against the average of ${baseline.map(monthTitle).join(", ")}${part ? ", pro rata for the days gone except fixed costs" : ""}.`
+    : `${title} has no other month to compare with yet.`;
+  const evidence = factsWithEvidence(facts.facts, rows, cats, month, today);
+  const parts = incomeParts(l, month);
+  const rate = savingsRate(parts.income, parts.spending);
+  const year = yearLines(l, month, have);
+  const balance = balanceSeries(balances, month);
+  const known = balance.flatMap((b) => (b.value === null ? [] : [b.value]));
+  const floor = known.length ? ticks(Math.min(...known), Math.max(...known))[0]! : 0;
+  const sources = incomeSources(rows, cats, month);
+  const sourced = sources.reduce((a, s) => a + Math.max(0, s.amount), 0);
+  const cell = (v: number | null) => (v === null ? "no data" : money(v));
+
   return (
-    <div className="space-y-5">
-      <PageHeader title="Insights">
-        <PeriodControl month={month} today={today} first={months[0]?.month} marked={marked} />
-      </PageHeader>
-      <p className="text-sm text-muted-foreground">
-        Spent <span className="text-xl font-semibold text-foreground tabular-nums">{money(total, true)}</span>
-      </p>
+    <Page>
+      {header}
 
-      <section className="rounded-xl border border-border bg-card px-4">
-        <h2 className="sr-only">By category</h2>
-        <ul className="divide-y divide-border">
-          {groups.map((g) => {
-            const over = g.budget != null && g.spent > g.budget;
-            const unusual = g.usual > 0 && g.spent > g.usual * 1.5 && g.spent - g.usual > 5000;
-            return (
-              <li key={g.id} className="py-3">
-                <details>
-                  <summary className="cursor-pointer list-none">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="font-medium">{g.name}</span>
-                      <span className={`tabular-nums ${over ? "text-critical-ink" : ""}`}>
-                        {money(g.spent, true)}{g.budget != null && <span className="text-muted-foreground"> / {money(g.budget, true)}</span>}
-                      </span>
-                    </div>
-                    <div className="relative mt-2 h-2 rounded-full bg-track">
-                      <div className={`h-full rounded-full ${over ? "bg-critical" : "bg-brand"}`} style={{ width: `${Math.min(100, (g.spent / max) * 100)}%` }} />
-                      {g.budget != null && <div className="absolute top-[-3px] h-[14px] w-0.5 bg-foreground" style={{ left: `${Math.min(100, (g.budget / max) * 100)}%` }} aria-hidden />}
-                    </div>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Usually {money(g.usual, true)}
-                      {unusual && <span className="text-warning-ink"> · {Math.round((g.spent / g.usual - 1) * 100)} % above usual</span>}
-                      {over && <span className="text-critical-ink"> · {money(g.spent - g.budget!, true)} over budget</span>}
-                    </p>
-                  </summary>
-                  <ul className="mt-2 space-y-1 text-sm">
-                    {g.subs.map((s) => (
-                      <li key={s.id} className="flex justify-between"><span className="text-muted-foreground">{s.name}</span><span className="tabular-nums">{money(s.spent)}</span></li>
-                    ))}
-                  </ul>
-                  <BudgetEditor category={g.id} value={g.budget} />
-                </details>
-              </li>
-            );
-          })}
-          {!groups.length && <li className="py-6 text-center text-muted-foreground">No spending this month.</li>}
-        </ul>
-      </section>
+      <Section title="What happened" inset="list">
+        {evidence.length ? (
+          <RowList>
+            {evidence.map((f) => (
+              <Row key={f.id} href={f.href} trailing={<span aria-hidden className="text-muted-foreground">›</span>}>
+                <p className="text-pretty">{f.statement}</p>
+                <p className="text-sm text-muted-foreground">
+                  Based on {f.bookings} booking{f.bookings === 1 ? "" : "s"} in {f.of}
+                </p>
+              </Row>
+            ))}
+          </RowList>
+        ) : (
+          <p className="pb-4 text-sm text-muted-foreground">No spending in {title}, so there is nothing to say about it.</p>
+        )}
+      </Section>
 
-      <section className="rounded-xl border border-border bg-card p-4">
-        <h2 className="font-medium">Top merchants, last 7 months</h2>
-        <ol className="mt-2 space-y-1 text-sm">
-          {merchants.slice(0, 10).map((x) => (
-            <li key={x.merchant + x.category} className="flex justify-between gap-2">
-              <span className="truncate">{x.merchant} <span className="text-muted-foreground">· {label(x.category)} · {x.n}×</span></span>
-              <span className="shrink-0 tabular-nums">{money(x.spent, true)}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
+      <AgainstUsual groups={groups} budgets={new Map(budgets.map((b) => [b.category_id, Number(b.monthly_limit)]))} basis={basis} />
 
-      <Goals goals={goals} monthlySaving={monthlySaving} />
-    </div>
+      <div className="grid gap-4 md:gap-5 lg:grid-cols-2">
+        <IncomeParts {...parts} rate={rate} />
+        <SavingsRate rate={rate} goal={percent} month={title} />
+      </div>
+
+      <Section title="Spending, this year and last">
+        <ChartFrame
+          table={<DataTable caption="Spending per month" head={["Month", String(year.year), String(year.year - 1)]} rows={year.months.map((x, i) => [`${shortMonth(x)}${x === now ? " so far" : ""}`, cell(year.current[i]!), cell(year.previous[i]!)])} />}
+        >
+          <LineChart
+            label={`Spending per month, ${year.year} and ${year.year - 1}`}
+            fromZero
+            labels={year.months.map(shortMonth)}
+            names={year.months.map((x) => `${shortMonth(x)}${x === now ? " so far" : ""}`)}
+            series={[
+              { name: String(year.year), values: year.current },
+              { name: String(year.year - 1), values: year.previous, dashed: true },
+            ]}
+          />
+        </ChartFrame>
+      </Section>
+
+      <Section title="Balance">
+        {known.length ? (
+          <ChartFrame
+            note={`Month-end balance of your bank accounts, cards not counted. A month without a statement for every account is left out.${floor ? ` The scale starts at ${money(floor, true)} (${short(floor)}), not at zero.` : ""}`}
+            table={<DataTable caption="Month-end balance" head={["Month", "Balance"]} rows={balance.map((b) => [monthTitle(b.month), cell(b.value)])} />}
+          >
+            <LineChart label="Month-end balance, twelve months" labels={balance.map((b) => shortMonth(b.month))} names={balance.map((b) => monthTitle(b.month))} series={[{ name: "Balance", values: balance.map((b) => b.value) }]} />
+          </ChartFrame>
+        ) : (
+          <p className="py-4 text-sm text-muted-foreground">No month-end balance yet. It needs an account statement for every bank account in the same month.</p>
+        )}
+      </Section>
+
+      <div className="grid items-start gap-4 md:gap-5 lg:grid-cols-2">
+        <Section title="Income sources">
+          {sources.length ? (
+            <DataTable caption={`Income in ${title}`} head={["Source", "Amount", "Share"]} rows={sources.map((s) => [s.name, money(s.amount), `${sourced ? Math.round((Math.max(0, s.amount) * 100) / sourced) : 0} %`])} />
+          ) : (
+            <p className="py-4 text-sm text-muted-foreground">No income in {title}.</p>
+          )}
+        </Section>
+        <Section title="Top merchants" inset="list">
+          {merchants.length ? (
+            <RowList>
+              {merchants.slice(0, 8).map((x) => (
+                <Row key={`${x.merchant} ${x.category}`} trailing={<span className="shrink-0 tabular-nums">{money(x.spent, true)}</span>}>
+                  <p className="truncate">{x.merchant ?? "No merchant named"}</p>
+                  <p className="truncate text-sm text-muted-foreground">
+                    {label(x.category)} · {x.n}×
+                  </p>
+                </Row>
+              ))}
+            </RowList>
+          ) : (
+            <p className="py-4 text-sm text-muted-foreground">No spending in {title}.</p>
+          )}
+        </Section>
+      </div>
+
+      {goalsPanel}
+    </Page>
   );
 }
