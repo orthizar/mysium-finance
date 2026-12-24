@@ -8,7 +8,8 @@ export interface Job {
   attempts: number;
   maxAttempts: number;
   nextRun: string | null;
-  updatedAt: string;
+  /** null where the time would tell what others did. */
+  updatedAt: string | null;
   document: { id: string; name: string } | null;
 }
 export interface JobList {
@@ -60,6 +61,12 @@ export function inText(at: string, now: string): string {
   const s = Math.max(1, Math.round((Date.parse(at) - Date.parse(now)) / 1000));
   return s < 60 ? `in ${s} s` : s < 3600 ? `in ${Math.round(s / 60)} min` : `in ${Math.round(s / 3600)} h`;
 }
+
+export const retryText = (kind: string, queued: boolean) =>
+  `${kindText(kind)}: ${queued ? "queued again." : "not queued, a job for it is already waiting or done."}`;
+
+/** The wait before the next refresh, after `unchanged` answers that said nothing new; null: stop. */
+export const nextPoll = (unchanged: number): number | null => (unchanged >= 12 ? null : Math.min(3000 * 2 ** unchanged, 60_000));
 
 export const GROUPS = [
   { status: "running", title: "Running" },

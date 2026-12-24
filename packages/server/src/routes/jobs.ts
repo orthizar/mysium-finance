@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "../identity";
 import { problemOf } from "../job-problem";
 import type { ProviderInfo } from "../llm";
-import { ctxOf, txOf, type Ctx } from "../scope";
+import { ctxOf, lockJobs, txOf, type Ctx } from "../scope";
 import { fail } from "./errors";
 
 /** Why a waiting job has not run yet. */
@@ -36,10 +36,13 @@ interface Row {
  * here, and a job about a document only when the caller can see that file. A job about somebody
  * else's private document or a deleted one is left out entirely: even its kind and time are theirs.
  * Payloads are never returned. `blob-delete` is housekeeping that names no document: not listed.
+ *
+ * `weak` is a "read scans again" parse: it does nothing for a document with its own text, so it
+ * never stands in for a full parse.
  */
 const visibleJobs = (tx: ReturnType<typeof txOf>, { householdId, userId }: Ctx) => tx`
   select j.id, j.kind, j.requires, j.status, j.attempts, j.max_attempts, j.busy_count, j.run_after, j.updated_at, j.error,
-         coalesce(j.payload->>'fileId', '') as subject, f.id as file_id, f.name as file_name
+         coalesce(j.payload->>'fileId', '') as subject, coalesce(j.payload->>'scansOnly', 'false') = 'true' as weak, f.id as file_id, f.name as file_name
   from jobs j
   left join files f on f.id::text = j.payload->>'fileId' and f.household_id = ${householdId} and (f.private_to is null or f.private_to = ${userId})
   where j.household_id = ${householdId}
@@ -53,13 +56,16 @@ export function jobRoutes(provider: ProviderInfo | null = null) {
     const tx = txOf(c);
     const [household] = await tx`select llm_enabled from households where id = ${ctx.householdId}`;
     // A failure that a later job of the same kind for the same document has overtaken is history.
+    // Categorising follows anybody's upload, private ones included, so when it runs is somebody
+    // else's business: it is listed only when it failed (to be retried), and without a time.
     const rows = (await tx`
       with mine as (${visibleJobs(tx, ctx)}),
       listed as (
         select m.*, row_number() over (partition by m.status order by m.id desc) as n
         from mine m
-        where (m.status <> 'done' or m.updated_at > now() - interval '7 days')
-          and (m.status <> 'failed' or not exists (select 1 from mine l where l.kind = m.kind and l.subject = m.subject and l.id > m.id))
+        where (m.kind <> 'categorise' or m.status = 'failed')
+          and (m.status <> 'done' or m.updated_at > now() - interval '7 days')
+          and (m.status <> 'failed' or not exists (select 1 from mine l where l.kind = m.kind and l.subject = m.subject and l.id > m.id and (not l.weak or m.weak)))
       )
       select l.id::int as id, l.kind, l.requires, l.status, l.attempts, l.max_attempts, l.busy_count, l.error, l.file_id, l.file_name,
              (extract(epoch from l.run_after) * 1000)::float8 as run_after_ms,
@@ -97,7 +103,7 @@ export function jobRoutes(provider: ProviderInfo | null = null) {
         attempts: r.attempts,
         maxAttempts: r.max_attempts,
         nextRun: waiting && r.run_after_ms > r.now_ms ? new Date(r.run_after_ms).toISOString() : null,
-        updatedAt: new Date(r.updated_ms).toISOString(),
+        updatedAt: r.kind === "categorise" ? null : new Date(r.updated_ms).toISOString(),
         document: r.file_id ? { id: r.file_id, name: r.file_name! } : null,
       };
     });
@@ -114,7 +120,7 @@ export function jobRoutes(provider: ProviderInfo | null = null) {
     const ctx = ctxOf(c);
     const tx = txOf(c);
     // Two retries (of this job or of another one for the same document) take turns.
-    await tx`select pg_advisory_xact_lock(hashtextextended(${`jobs|${ctx.householdId}`}, 0))`;
+    await lockJobs(tx, ctx.householdId);
     const [job] = await tx`select status from (${visibleJobs(tx, ctx)}) m where id = ${id}`;
     if (!job) return fail(c, "not_found");
     if (job.status === "done") return fail(c, "no_change");
@@ -124,7 +130,7 @@ export function jobRoutes(provider: ProviderInfo | null = null) {
       update jobs j set status = 'queued', attempts = 0, busy_count = 0, run_after = now(), lease_until = null, error = null, updated_at = now()
       from mine m
       where j.id = ${id} and m.id = j.id and j.status = 'failed'
-        and not exists (select 1 from mine o where o.kind = m.kind and o.subject = m.subject and o.id <> m.id and (o.id > m.id or o.status in ('queued', 'running')))
+        and not exists (select 1 from mine o where o.kind = m.kind and o.subject = m.subject and o.id <> m.id and (not o.weak or m.weak) and (o.id > m.id or o.status in ('queued', 'running')))
       returning j.id`;
     return c.json({ queued: done.length > 0 });
   });

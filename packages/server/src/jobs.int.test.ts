@@ -5,6 +5,7 @@ import type { Env } from "./identity";
 import { asOwner, integration, ownerMiddleware } from "./int-support";
 import { problemOf } from "./job-problem";
 import { jobRoutes } from "./routes/jobs";
+import { receiptRoutes } from "./routes/receipts";
 
 // Synthetic data only. `jobs` has no row-level security: the route is all that scopes it.
 test("error text becomes a code, never itself", () => {
@@ -76,5 +77,62 @@ integration("background jobs", (db) => {
     expect(JSON.parse((await call("anna", "POST", `/jobs/${old}/retry`)).text).queued).toBe(false);
     expect((await sql`select count(*)::int as n from jobs where status = 'queued' and payload->>'fileId' = ${secret}`)[0]!.n).toBe(1);
     expect(await ids("anna")).not.toContain(old);
+  });
+
+  const setup = async (owner: string) => {
+    const sql = db().sql;
+    const who = await asOwner(sql, owner);
+    const file = async (name: string, kind = "statement") =>
+      (await sql`insert into files (household_id, uploaded_by, sha256, name, mime, size, kind) values (${who.householdId}, ${who.userId}, ${"sha-" + name}, ${name}, 'image/jpeg', 1, ${kind}) returning id`)[0]!.id as string;
+    const job = async (kind: string, payload: object, status: string, requires = "cpu") =>
+      Number((await sql`insert into jobs (household_id, kind, payload, status, attempts, error, requires) values (${who.householdId}, ${kind}, ${sql.json(payload as never)}, ${status}, 5, 'x', ${requires}) returning id`)[0]!.id);
+    const provider = { name: "p", destination: "d", model: "m", visionModel: "v" };
+    const app = new Hono<Env>();
+    app.use("*", ownerMiddleware(sql));
+    app.route("/v1", jobRoutes(provider));
+    app.route("/v1", receiptRoutes(provider));
+    const call = async (method: string, path: string) => (await app.request(`/v1${path}`, { method, headers: { "x-owner": owner } })).json() as Promise<any>;
+    return { sql, who, file, job, call };
+  };
+
+  test("a later scans-only parse neither hides nor blocks a real parse failure", async () => {
+    const { file, job, call } = await setup("cara");
+    const f = await file("scan.pdf");
+    const failed = await job("parse", { fileId: f }, "failed");
+    await job("parse", { fileId: f, scansOnly: true }, "done");
+    await job("parse", { fileId: f, scansOnly: true }, "queued");
+    expect((await call("GET", "/jobs")).jobs.map((j: { id: number }) => j.id)).toContain(failed);
+    expect(await call("POST", `/jobs/${failed}/retry`)).toEqual({ queued: true });
+  });
+
+  test("categorise: listed only when failed, and never with a time", async () => {
+    const { who, job, call } = await setup("dora");
+    const payload = { householdId: who.householdId };
+    await job("categorise", payload, "done");
+    await job("categorise", payload, "queued");
+    await job("categorise", payload, "running");
+    expect(await call("GET", "/jobs")).toMatchObject({ live: false, jobs: [] });
+    const failed = await job("categorise", payload, "failed");
+    const { jobs } = await call("GET", "/jobs");
+    expect(jobs.map((j: { id: number; updatedAt: string | null }) => [j.id, j.updatedAt])).toEqual([[failed, null]]);
+  });
+
+  test("a fresh model request waits for a retry and does not queue a second job", async () => {
+    const { sql, who, file, job, call } = await setup("emil");
+    await sql`update households set llm_enabled = true where id = ${who.householdId}`;
+    await sql`update memberships set llm_enabled = true where user_id = ${who.userId}`;
+    const f = await file("beleg.jpg", "receipt");
+    await sql`insert into parses (household_id, file_id, parser, parser_version, status, consent_keys) values (${who.householdId}, ${f}, 'p', '1', 'review', true)`;
+    const failed = await job("receipt", { fileId: f }, "failed", "llm");
+    let fresh!: Promise<unknown>;
+    // As a retry does it: the household's job lock held until the requeue commits.
+    await sql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtextextended(${`jobs|${who.householdId}`}, 0))`;
+      await tx`update jobs set status = 'queued' where id = ${failed}`;
+      fresh = call("POST", `/files/${f}/receipt/read`);
+      await Bun.sleep(500);
+    });
+    expect(await fresh).toEqual({ queued: true });
+    expect((await sql`select count(*)::int as n from jobs where kind = 'receipt' and household_id = ${who.householdId}`)[0]!.n).toBe(1);
   });
 });
