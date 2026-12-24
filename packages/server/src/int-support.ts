@@ -1,7 +1,7 @@
 import "./int-env";
-import { connect, migrate, withCtx, type Scoped, type Sql } from "@finance/core";
+import { CATEGORIES, connect, migrate, withCtx, type Scoped, type Sql } from "@finance/core";
 import { readdirSync, readFileSync } from "node:fs";
-import { afterAll, beforeAll, test } from "bun:test";
+import { afterAll, beforeAll, setDefaultTimeout, test } from "bun:test";
 import { Hono, type MiddlewareHandler } from "hono";
 import { categoriseHousehold as categoriseHouseholdIn, seedCategories } from "./categorise-job";
 import { loadMappings as loadMappingsIn, matchOnUpload as matchOnUploadIn } from "./csv-job";
@@ -39,6 +39,9 @@ export function integration(name: string, body: (db: () => Db) => void, opts: { 
     }
     return;
   }
+  // The one timeout of the database tests, for hooks and tests alike. Creating and dropping a
+  // database waits on the disk, which takes far more than bun's 5 s on a loaded host.
+  setDefaultTimeout(120_000);
   let db: Db;
   beforeAll(async () => { db = await freshDb(opts); });
   afterAll(async () => { await db?.drop(); });
@@ -96,27 +99,61 @@ export const HARDENING = (db: string) => `
   revoke create on schema public from public;
   revoke execute on function lo_creat(integer), lo_create(oid), lo_import(text), lo_import(text, oid) from public;`;
 
+const DIR = new URL("../../core/src/db/migrations/", import.meta.url);
+const files = readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort();
+
+/**
+ * A migrated and seeded database that `freshDb` copies, so migrations and seed run once and not once
+ * per suite. Named after what goes into it and kept on the (throwaway) server for the next run; a
+ * changed migration or category list gives a new one.
+ */
+let template: Promise<string> | undefined;
+async function buildTemplate(admin: Sql): Promise<string> {
+  const content = JSON.stringify([CATEGORIES, files.map((f) => [f, readFileSync(new URL(f, DIR), "utf8")])]);
+  const name = `finance_int_template_${new Bun.CryptoHasher("sha256").update(content).digest("hex").slice(0, 16)}`;
+  await admin.begin(async (lock) => {
+    await lock`select pg_advisory_xact_lock(424244)`;
+    if ((await lock`select 1 from pg_database where datname = ${name}`).length) return;
+    // Built under another name and renamed when complete: a killed run leaves no half-made template.
+    const building = `${name}_building`;
+    await admin.unsafe(`drop database if exists ${building} with (force)`);
+    await admin.unsafe(`create database ${building} owner finance_owner`);
+    const u = new URL(DATABASE_URL!);
+    u.pathname = `/${building}`;
+    const sql = connect(u.toString());
+    const owner = connect(urlAs(u.toString(), "finance_owner"));
+    try {
+      await sql.unsafe(HARDENING(building));
+      await migrate(owner);
+      await seedCategories(owner);
+    } finally {
+      await owner.end({ timeout: 5 });
+      await sql.end({ timeout: 5 });
+    }
+    await admin.unsafe(`alter database ${building} rename to ${name}`);
+  });
+  return name;
+}
+
 /** A new database owned by finance_owner on the server DATABASE_URL points to: migrated by finance_owner and seeded unless `migrate: false`. */
 export async function freshDb(opts: { migrate?: boolean } = {}): Promise<Db> {
   const admin = connect(DATABASE_URL);
   await ensureRoles(admin);
   const name = `finance_int_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-  await admin.unsafe(`create database ${name} owner finance_owner`);
+  const from = opts.migrate === false ? "" : ` template ${await (template ??= buildTemplate(admin))}`;
+  await admin.unsafe(`create database ${name} owner finance_owner${from}`);
   const u = new URL(DATABASE_URL!);
   u.pathname = `/${name}`;
   const url = u.toString();
   const appUrl = urlAs(url, "finance_app");
   const ownerUrl = urlAs(url, "finance_owner");
   const sql = connect(url);
-  // The hardening scripts/postgres-init/10-finance-roles.sh applies (a test checks they match).
+  // The hardening scripts/postgres-init/10-finance-roles.sh applies (a test checks they match). A copy
+  // of the template keeps its schema and function privileges but not those on the database itself.
   await sql.unsafe(HARDENING(name));
   const owner = connect(ownerUrl);
   const app = connect(appUrl);
   appPools.set(sql, app);
-  if (opts.migrate !== false) {
-    await migrate(owner);
-    await seedCategories(owner);
-  }
   return {
     sql,
     app,
@@ -193,9 +230,6 @@ export async function routes(sql: Sql) {
     return { status: res.status, json: (await res.json()) as any };
   };
 }
-
-const DIR = new URL("../../core/src/db/migrations/", import.meta.url);
-const files = readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort();
 
 /** Apply the migrations before `bound` exactly as the runner would, so data can exist when the next one arrives. */
 export async function migrateBefore(sql: Sql, bound: string) {

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { freshDb, integration, migrateBefore, seedOwner } from "./int-support";
 
 /** A top-level database test: skipped without DATABASE_URL, a failure under REQUIRE_DATABASE (the suite itself creates its own databases). */
-const dbTest = (name: string, fn: () => Promise<void>) => integration(name, () => void test(name, fn, 60_000));
+const dbTest = (name: string, fn: () => Promise<void>) => integration(name, () => void test(name, fn));
 
 // Migration 008 (RFC 0001 stage 2): on an empty database, and on one an "old backend" kept writing owner-only
 // rows to after 007 had run. Synthetic data only.
