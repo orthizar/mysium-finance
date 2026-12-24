@@ -39,10 +39,15 @@ Releases are automated, immutable and verifiable. Nobody tags by hand.
      be recorded in `schema_migrations`, and `/v1/status` must refuse a call without the token and
      answer one with it. The web image must answer `/signin` with 200;
    - **upgrade:** the server image of the highest published release below this one sets up a database
-     (its own init script and `migrate`), then the new image migrates it and passes the same checks.
-     For 0.4.0 and older, which migrated at start as the superuser, the test follows
-     [upgrading.md](upgrading.md). The database holds only what the old release itself creates at
-     start and on a first request, so a migration that fails only on real data is not caught.
+     (its own init script and `migrate`) and is given synthetic data through its API: two camt.053
+     statements (so originals on the volume, accounts and bookings), a second household member, an
+     account made private, a category set by hand and a payback link. Then the new image migrates it,
+     passes the same checks, and must serve both members what the old one served, originals byte for
+     byte, with nothing private for the other member. Only this data is covered, so a migration that
+     fails on other data (card bills, investments, receipts) is not caught. A release that renames or
+     drops one of the compared API fields fails here, and the script changes with it. For 0.4.0 and
+     older, which migrated at start as the superuser, the test follows [upgrading.md](upgrading.md),
+     without data.
 6. **`publish` job** adds the `X.Y.Z` tag to each verified digest (it fails if the tag already
    points at another digest, so a re-run cannot move a version), writes `IMAGE:VERSION@DIGEST`
    to the run summary (a downstream deploy reads this line). It uploads to the draft
