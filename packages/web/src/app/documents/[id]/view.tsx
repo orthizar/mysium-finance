@@ -132,7 +132,8 @@ export function DocumentView({
         ))}
       </div>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div className={cx("min-w-0 space-y-3 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:overflow-auto", pane !== "doc" && "max-lg:hidden")}>
+        {/* It scrolls by itself on a wide screen, so the keyboard must be able to reach it. */}
+        <div role="group" aria-label="Original" tabIndex={0} className={cx("min-w-0 space-y-3 rounded-lg lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:overflow-auto", pane !== "doc" && "max-lg:hidden")}>
           {chosen && (
             <p role="status" className="text-sm break-words lg:hidden">
               Selected: {chosen.title} {chosen.value}
@@ -140,7 +141,7 @@ export function DocumentView({
           )}
           {mime.startsWith("image/") && (
             <div className="relative overflow-hidden rounded-lg border border-border">
-              <img src={`/api/files/${fileId}/raw`} alt="Uploaded document" className="h-auto w-full" />
+              <img src={`/api/files/${fileId}/raw`} alt="Uploaded document" width={pages[0]?.width} height={pages[0]?.height} className="h-auto w-full" />
               {pages[0] && highlights(0)}
             </div>
           )}

@@ -34,9 +34,11 @@ export function PeriodControl({ month, today, first, marked = [] }: { month: str
     if (open) (grid.current?.querySelector<HTMLElement>("[aria-pressed=true]") ?? grid.current?.querySelector<HTMLElement>("button:enabled"))?.focus();
   }, [open]);
 
+  // Which way the content slides: see the ViewTransition of the page.
+  const toward = (m: string) => [m < month ? "month-prev" : "month-next"];
   const pick = (m: string) => {
     setOpen(false);
-    router.push(href(m), { scroll: false });
+    router.push(href(m), { scroll: false, transitionTypes: toward(m) });
   };
 
   const arrows = (e: React.KeyboardEvent) => {
@@ -51,7 +53,7 @@ export function PeriodControl({ month, today, first, marked = [] }: { month: str
 
   const stepper = (to: string, label: string, chevron: string, enabled: boolean) =>
     enabled ? (
-      <Link href={href(to)} scroll={false} aria-label={label} className={buttonClass({ size: "icon" })}>
+      <Link href={href(to)} scroll={false} transitionTypes={toward(to)} aria-label={label} className={buttonClass({ size: "icon" })}>
         <span aria-hidden>{chevron}</span>
       </Link>
     ) : (

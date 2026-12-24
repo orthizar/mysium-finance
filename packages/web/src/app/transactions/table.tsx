@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useEffect, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useRef, useState, useTransition, ViewTransition } from "react";
 import { CategorySheet } from "@/components/category-sheet";
 import { PrivateBadge } from "@/components/private-badge";
 import { Button, buttonClass } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import type { Category } from "@/lib/categories";
 import { cx } from "@/lib/cx";
 import { day, money } from "@/lib/format";
 import { kindLabel } from "@/lib/household";
+import { useFlip } from "@/lib/use-flip";
 
 const UNCATEGORISED = "other.uncategorised";
 /** The most ids one selection may hold (the server's limit). */
@@ -123,6 +124,8 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
   };
 
   const { rows, total, page, size } = data;
+  // Re-sorting moves the rows that stay, from where they were.
+  useFlip(body, JSON.stringify(view.sort));
   const pages = Math.max(1, Math.ceil(total / size));
   const words = view.q.split(/\s+/).filter((w) => w && !/^[<>]/.test(w));
   const grouped = (prefs.group ?? true) && view.sort[0]![0] === "date";
@@ -333,6 +336,7 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
                     )}
                     <tr
                       data-row
+                      data-flip={r.id}
                       tabIndex={i === Math.min(focusRow, rows.length - 1) ? 0 : -1}
                       onFocus={() => setFocusRow(i)}
                       onKeyDown={(e) => keys(e, i, r.id)}
@@ -346,9 +350,12 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
                       </td>
                       <td className={cx(cell, PIN_NAME, "max-lg:w-36 max-lg:max-w-36 max-lg:min-w-36 lg:w-full lg:max-w-0 lg:min-w-48")}>
                         <div className="flex items-center gap-2">
-                          <Link href={`/transactions/${r.id}`} tabIndex={-1} className="min-w-0 truncate font-medium">
-                            <Marked text={nameOf(r)} words={words} />
-                          </Link>
+                          {/* The name travels to the title of the booking's page. */}
+                          <ViewTransition name={`booking-${r.id}`} share="morph" default="none">
+                            <Link href={`/transactions/${r.id}`} tabIndex={-1} className="min-w-0 truncate font-medium">
+                              <Marked text={nameOf(r)} words={words} />
+                            </Link>
+                          </ViewTransition>
                           {r.private && <PrivateBadge />}
                         </div>
                         {/* What the hidden columns hold, where there is no room for them. */}

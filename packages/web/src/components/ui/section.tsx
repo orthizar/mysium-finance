@@ -24,7 +24,7 @@ export function Section({
   return (
     <section aria-labelledby={title ? id : undefined} className={cx("glass min-w-0", INSET[inset], className)} {...rest}>
       {(title || action) && (
-        <div className={cx("flex min-h-11 items-center justify-between gap-3", inset === "list" && "pt-2")}>
+        <div className={cx("flex min-h-11 items-center justify-between gap-3", inset === "list" && "pt-4 md:pt-5")}>
           {title && (
             <h2 id={id} className="text-base font-semibold">
               {title}

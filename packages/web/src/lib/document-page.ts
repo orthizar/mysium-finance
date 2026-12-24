@@ -11,7 +11,7 @@ interface Box {
   y1: number;
 }
 
-/** A salary certificate's Ziffer and an e-tax statement's totals, in words. Unknown names are shown as they are. */
+/** The fields of the certificates, fund documents and statements of interest, in words. Unknown names are shown as they are. */
 const LABEL: Record<string, string> = {
   periodStart: "Period from",
   periodEnd: "Period to",
@@ -42,15 +42,37 @@ const LABEL: Record<string, string> = {
   bankAccounts: "Bank accounts",
   positionsWithoutIsin: "Positions without ISIN",
   otherAssets: "Other assets",
+  year: "Tax year",
+  title: "Document title",
+  payments: "Payments",
+  recipient: "First recipient",
+  total: "Total",
+  fee: "Fee",
+  fees: "Fees",
+  rate: "Interest rate",
+  interest: "Interest",
+  balance: "Balance",
+  grossInterest: "Gross interest",
+  debitInterest: "Debit interest",
+  netInterest: "Net interest",
 };
 
-/** What was read from a certificate. Money arrives as integer Rappen; the tax year is a number but not money. */
+/** Numbers that are not money, and how they are written. */
+const NOT_MONEY: Record<string, (v: number) => string> = {
+  taxYear: String,
+  year: String,
+  payments: String,
+  rate: (v) => `${v} %`,
+};
+
+/** What was read from a certificate. Money arrives as integer Rappen; a year, a count and a rate do not. */
 export function fieldItems(fields: Fields, boxes: { label: string; box: Box }[]) {
   return Object.entries(fields)
     .filter(([, v]) => v !== "" && v !== 0)
     .map(([key, v]) => {
-      const text = typeof v === "string" || key === "taxYear";
-      const shown = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? day(v) : String(v);
+      const plain = NOT_MONEY[key];
+      const text = typeof v === "string" || plain !== undefined;
+      const shown = typeof v === "string" ? (/^\d{4}-\d{2}-\d{2}$/.test(v) ? day(v) : v) : plain?.(v);
       return {
         id: key,
         title: LABEL[key] ?? key,

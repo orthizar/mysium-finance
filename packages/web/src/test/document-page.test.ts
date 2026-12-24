@@ -11,6 +11,15 @@ test("fields: empty ones are left out, the tax year is not money, boxes follow t
   expect(items[1]!.boxes).toEqual([box]);
 });
 
+test("fields: a count, a rate and a year are never written as money", () => {
+  expect(fieldItems({ payments: 4, rate: 9.5, year: 2026, total: 100_00 }, []).map((i) => [i.title, i.sub ?? i.value])).toEqual([
+    ["Payments", "4"],
+    ["Interest rate", "9.5 %"],
+    ["Tax year", "2026"],
+    ["Total", money(100_00)],
+  ]);
+});
+
 test("the note never calls a receipt or evidence a booking", () => {
   expect(countingNote({ kind: "receipt", archived: false, evidence: false, booked: 0 })).toContain("never a new booking");
   expect(countingNote({ kind: "lohnausweis", archived: false, evidence: true, booked: 0 })).toContain("Evidence only");

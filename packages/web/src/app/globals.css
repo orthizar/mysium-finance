@@ -77,13 +77,6 @@
   --text-hero: 2.875rem;
   --text-hero--line-height: 1.05;
   --text-hero--letter-spacing: -0.03em;
-  --animate-sheet: sheet-in var(--duration-enter) ease-out;
-  @keyframes sheet-in {
-    from {
-      opacity: 0;
-      translate: 0 16px;
-    }
-  }
 }
 
 :root {
@@ -236,6 +229,14 @@
     @apply bg-background font-sans;
     color-scheme: light dark;
   }
+  /* Below `lg` a header sits on top and the tab bar at the bottom: a focused control is scrolled
+   * clear of both, never under them. */
+  @variant max-lg {
+    html {
+      scroll-padding-top: calc(4rem + env(safe-area-inset-top));
+      scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+    }
+  }
   html.light {
     color-scheme: light;
   }
@@ -295,5 +296,108 @@
     mask:
       linear-gradient(#000 0 0) content-box exclude,
       linear-gradient(#000 0 0);
+  }
+}
+
+/* Motion (spec section 7). Everything here says what changed, and only where motion is wanted: with
+ * reduced motion the final state is simply there. The HTML always holds the final state. */
+@media (prefers-reduced-motion: no-preference) {
+  /* The one orchestrated moment: the bar and the ring grow when a month appears. */
+  .grow-x {
+    transform-origin: left;
+    animation: grow-x 700ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+  .draw-seg {
+    animation: draw-seg 450ms ease-out backwards;
+  }
+
+  /* Sheets leave the way they came. `display` and `overlay` are held until the exit has run. */
+  .sheet,
+  .sheet::backdrop {
+    opacity: 0;
+    transition:
+      opacity var(--duration-exit) ease-in,
+      translate var(--duration-exit) ease-in,
+      overlay var(--duration-exit) allow-discrete,
+      display var(--duration-exit) allow-discrete;
+  }
+  .sheet {
+    translate: 0 16px;
+  }
+  .sheet[open],
+  .sheet[open]::backdrop {
+    opacity: 1;
+    translate: 0;
+    transition-duration: var(--duration-enter);
+    transition-timing-function: ease-out;
+  }
+  @starting-style {
+    .sheet[open],
+    .sheet[open]::backdrop {
+      opacity: 0;
+    }
+    .sheet[open] {
+      translate: 0 16px;
+    }
+  }
+
+  /* View transitions: the next month comes from the right, the previous from the left. */
+  ::view-transition-old(.slide-next) {
+    animation: var(--duration-exit) ease-in both leave-left;
+  }
+  ::view-transition-new(.slide-next) {
+    animation: var(--duration-enter) ease-out both enter-right;
+  }
+  ::view-transition-old(.slide-prev) {
+    animation: var(--duration-exit) ease-in both leave-right;
+  }
+  ::view-transition-new(.slide-prev) {
+    animation: var(--duration-enter) ease-out both enter-left;
+  }
+  ::view-transition-group(.morph) {
+    animation-duration: var(--duration-enter);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+@keyframes grow-x {
+  from {
+    scale: 0 1;
+  }
+}
+@keyframes draw-seg {
+  from {
+    stroke-dasharray: 0 999;
+  }
+}
+@keyframes leave-left {
+  to {
+    opacity: 0;
+    translate: -24px 0;
+  }
+}
+@keyframes leave-right {
+  to {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+@keyframes enter-right {
+  from {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+@keyframes enter-left {
+  from {
+    opacity: 0;
+    translate: -24px 0;
   }
 }

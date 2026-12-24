@@ -20,7 +20,7 @@ export function IncomeParts({ income, spending, parts, total, rate, refunds, ove
           <svg viewBox="0 0 120 120" width={148} height={148} className="shrink-0" role="img" aria-label={parts.map((p) => `${p.label} ${Math.round((p.amount * 100) / total)} %`).join(", ")}>
             <g transform="rotate(-90 60 60)" fill="none" strokeWidth={14} className="stroke-chart-1">
               {parts.map((p, i) => (
-                <circle key={p.label} cx={60} cy={60} r={R} className={SHADES[i]} strokeDasharray={`${Math.max(0.5, (p.amount / total) * C - 2)} ${C}`} strokeDashoffset={-starts[i]! * C} />
+                <circle key={p.label} cx={60} cy={60} r={R} className={`draw-seg ${SHADES[i]}`} style={{ animationDelay: `${i * 120}ms` }} strokeDasharray={`${Math.max(0.5, (p.amount / total) * C - 2)} ${C}`} strokeDashoffset={-starts[i]! * C} />
               ))}
             </g>
             {rate !== null && !over && !refunds.length && (
@@ -38,8 +38,11 @@ export function IncomeParts({ income, spending, parts, total, rate, refunds, ove
               {parts.map((p, i) => (
                 <tr key={p.label} className="border-b border-border last:border-0">
                   <th scope="row" className="py-2 text-left font-normal">
-                    <span aria-hidden className={`mr-2 inline-block size-2 rounded-full bg-chart-1 ${SHADES[i]}`} />
-                    {p.label}
+                    {/* The dot stays beside its name when the name has to wrap. */}
+                    <span className="flex items-center gap-2">
+                      <span aria-hidden className={`size-2 shrink-0 rounded-full bg-chart-1 ${SHADES[i]}`} />
+                      {p.label}
+                    </span>
                   </th>
                   <td className="py-2 pl-2 text-right whitespace-nowrap tabular-nums">{money(p.amount, true)}</td>
                   <td className="w-12 py-2 pl-2 text-right whitespace-nowrap text-muted-foreground tabular-nums">{Math.round((p.amount * 100) / total)} %</td>
