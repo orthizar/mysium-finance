@@ -89,7 +89,7 @@ async function Month({ month, today, months }: { month: string; today: string; m
   const s = monthSummary(rows, cats, month, today, have, counts);
   const pct = change(s.spent, s.usual);
   const top = s.movers[0];
-  const status = pct === null ? "No earlier month to compare with yet." : Math.abs(pct) < 4 ? "About usual." : `${Math.abs(pct)} % ${pct > 0 ? "more" : "less"} than usual.`;
+  const status = s.usual === null ? "No earlier month to compare with yet." : pct === null ? "Usual is not above zero, so there is no percentage." : Math.abs(pct) < 4 ? "About usual." : `${Math.abs(pct)} % ${pct > 0 ? "more" : "less"} than usual.`;
   const to = (path: string, extra = "") => monthHref(path, extra, month, today);
   const short = name.replace(/ \d{4}$/, "");
 
