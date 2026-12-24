@@ -1,0 +1,79 @@
+/** The document page's pure parts. */
+import { day, money } from "./format";
+
+export type Fields = Record<string, string | number>;
+
+interface Box {
+  page: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** A salary certificate's Ziffer and an e-tax statement's totals, in words. Unknown names are shown as they are. */
+const LABEL: Record<string, string> = {
+  periodStart: "Period from",
+  periodEnd: "Period to",
+  salary: "Salary (1)",
+  benefits: "Fringe benefits (2)",
+  irregular: "Irregular pay (3)",
+  capital: "Capital payments (4)",
+  participations: "Participations (5)",
+  boardFees: "Board fees (6)",
+  other: "Other pay (7)",
+  gross: "Gross (8)",
+  social: "Social contributions (9)",
+  pension: "Pension, regular (10.1)",
+  pensionBuyIn: "Pension buy-in (10.2)",
+  net: "Net (11)",
+  withholdingTax: "Withholding tax (12)",
+  taxYear: "Tax year",
+  canton: "Canton",
+  totalTaxValue: "Total tax value",
+  grossRevenueA: "Revenue with withholding tax (A)",
+  grossRevenueACanton: "Revenue A, canton",
+  grossRevenueB: "Revenue without withholding tax (B)",
+  grossRevenueBCanton: "Revenue B, canton",
+  withholdingTaxClaim: "Withholding tax to reclaim",
+  liabilities: "Liabilities",
+  liabilityInterest: "Interest on liabilities",
+  expenses: "Expenses",
+  bankAccounts: "Bank accounts",
+  positionsWithoutIsin: "Positions without ISIN",
+  otherAssets: "Other assets",
+};
+
+/** What was read from a certificate. Money arrives as integer Rappen; the tax year is a number but not money. */
+export function fieldItems(fields: Fields, boxes: { label: string; box: Box }[]) {
+  return Object.entries(fields)
+    .filter(([, v]) => v !== "" && v !== 0)
+    .map(([key, v]) => {
+      const text = typeof v === "string" || key === "taxYear";
+      const shown = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? day(v) : String(v);
+      return {
+        id: key,
+        title: LABEL[key] ?? key,
+        value: text ? "" : money(v),
+        sub: text ? shown : undefined,
+        boxes: boxes.filter((b) => b.label === key).map((b) => b.box),
+      };
+    });
+}
+
+export function countingNote({ kind, archived, evidence, booked }: { kind: string; archived: boolean; evidence: boolean; booked: number }): string {
+  if (archived) return "Kept as a document. It has no bookings and nothing from it is counted.";
+  if (kind === "receipt") return "A receipt is evidence for a booking on a statement, never a new booking. Applying a split only divides that booking's spending.";
+  if (evidence) return "Evidence only. The money is counted where it appears on an account statement, never a second time here.";
+  if (booked) return "These bookings count once. Another document that shows one of them is evidence, not a new booking.";
+  return "Nothing from this document is counted as a booking.";
+}
+
+/** Money checks the parsers do not mark as a total. */
+const MONEY_FIELD = /^(opening \+ bookings = closing|(sum of all entries|net of entries|credit sum|debit sum) matches file|Ziffer \d+ subtotal = its lines|certificate \d+ repeats (gross|net) \(\d+\))$/;
+
+/** A failed check's figure: a total (or a known money check) as money; flags and counts as they are. */
+export function checkFigure(c: { name: string; expected: number; actual: number; kind?: "total" | "field" }, v: number): string {
+  const flag = [c.expected, c.actual].every((x) => x === 0 || x === 1);
+  return (c.kind === "total" && !flag) || MONEY_FIELD.test(c.name) ? money(v) : String(v);
+}

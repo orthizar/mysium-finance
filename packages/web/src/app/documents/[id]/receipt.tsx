@@ -4,11 +4,13 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { Category } from "@/lib/categories";
 import { call } from "@/lib/call";
+import { buttonClass } from "@/components/ui/button";
+import { Section } from "@/components/ui/section";
 import { day, money } from "@/lib/format";
 import { CANNOT_READ, receiptError, toRappen, toText, type Data } from "@/lib/receipt";
 
 const field = "min-h-11 min-w-0 rounded-lg border border-input bg-card px-2 text-base";
-const button = "min-h-11 rounded-lg border border-border px-4 text-sm disabled:opacity-60";
+const button = buttonClass();
 
 type Send = (method: string, path: string, body?: unknown) => void;
 
@@ -31,8 +33,7 @@ export function Receipt({ fileId, data, categories }: { fileId: string; data: Da
 
   const reading = data.job === "queued" || data.job === "running";
   return (
-    <section className="space-y-3 rounded-xl border border-border bg-card p-4">
-      <h2 className="font-medium">Receipt</h2>
+    <Section title="Receipt" className="space-y-3">
       {!r && <p className="text-sm text-muted-foreground">A model can read the lines of this photo. You check them before anything changes.</p>}
       {data.job === "failed" && <p className="text-sm text-critical">The photo could not be read.</p>}
       {reading ? (
@@ -54,7 +55,7 @@ export function Receipt({ fileId, data, categories }: { fileId: string; data: Da
       {error && <p role="alert" className="rounded-lg bg-critical/15 p-3 text-sm">{error}</p>}
       {/* Keyed by what was read, so a new answer resets the form. */}
       {r && <Split key={JSON.stringify(r)} fileId={fileId} data={data} categories={categories} busy={busy} send={send} />}
-    </section>
+    </Section>
   );
 }
 
@@ -166,7 +167,7 @@ function Split({ fileId, data, categories, busy, send }: { fileId: string; data:
           type="button"
           disabled={busy || !adds || !match || r.currency !== "CHF"}
           onClick={() => send("PUT", "/split", { transactionId: match!.id, total: totalRappen, date, items: lines.map((l) => ({ name: l.name, amount: toRappen(l.amount), categoryId: l.categoryId || null })) })}
-          className="min-h-11 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60"
+          className={buttonClass({ variant: "primary" })}
         >
           Apply split
         </button>

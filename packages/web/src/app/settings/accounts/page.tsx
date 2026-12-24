@@ -2,6 +2,9 @@ import Link from "next/link";
 import { backend } from "@/lib/api";
 import { ContractError, kindLabel, maskNumber, numberLabel, parseAccounts, type Account } from "@/lib/household";
 import { PrivateBadge } from "@/components/private-badge";
+import { Empty } from "@/components/ui/empty";
+import { Page, PageHeader } from "@/components/ui/page";
+import { Section } from "@/components/ui/section";
 import { PrivacyToggle } from "./privacy-toggle";
 
 export const metadata = { title: "Accounts" };
@@ -26,13 +29,15 @@ async function load(): Promise<{ accounts: Account[] } | { problem: string }> {
 export default async function Accounts() {
   const res = await load();
   return (
-    <div className="space-y-4">
-      <div>
-        <Link href="/settings" className="inline-flex min-h-11 items-center text-sm text-brand-ink underline">
-          Settings
-        </Link>
-        <h1 className="text-2xl font-semibold">Accounts</h1>
-      </div>
+    <Page className="max-w-2xl">
+      <PageHeader
+        title="Accounts"
+        above={
+          <Link href="/settings" className="inline-flex min-h-11 items-center text-sm text-brand-ink">
+            ← Settings
+          </Link>
+        }
+      />
       <p className="text-sm text-muted-foreground">
         Shared accounts are visible to everyone in your{" "}
         <Link href="/settings/household" className="text-brand-ink underline">
@@ -41,17 +46,18 @@ export default async function Accounts() {
         . A private account is visible only to the person it belongs to.
       </p>
       {"problem" in res ? (
-        <p role="alert" className="rounded-xl border border-border bg-card p-4 text-sm">
+        <Section role="alert" className="text-sm">
           {res.problem}
-        </p>
+        </Section>
       ) : res.accounts.length === 0 ? (
-        <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
-          No accounts yet. They appear after you upload a statement.
-        </p>
+        <Section>
+          <Empty title="No accounts yet">They appear after you upload a statement.</Empty>
+        </Section>
       ) : (
-        <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+        <Section inset="list" aria-label="Your accounts">
+          <ul className="divide-y divide-border">
           {res.accounts.map((a) => (
-            <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+            <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
               <div className="min-w-0 flex-1 basis-48">
                 <p className="flex flex-wrap items-center gap-2 font-medium">
                   <span aria-label={`${kindLabel(a.kind)} ${numberLabel(a.number)}`} className="break-all tabular-nums">
@@ -70,8 +76,9 @@ export default async function Accounts() {
               <PrivacyToggle account={a} />
             </li>
           ))}
-        </ul>
+          </ul>
+        </Section>
       )}
-    </div>
+    </Page>
   );
 }
