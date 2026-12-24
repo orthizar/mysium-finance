@@ -51,7 +51,7 @@ export function ConfirmDialog({
             type="button"
             onClick={onConfirm}
             disabled={busy}
-            className={`min-h-11 rounded-lg px-4 text-sm font-medium disabled:opacity-60 ${danger ? "bg-critical text-white" : "bg-primary text-primary-foreground"}`}
+            className={`min-h-11 rounded-lg px-4 text-sm font-medium disabled:opacity-60 ${danger ? "bg-critical text-critical-foreground" : "bg-primary text-primary-foreground"}`}
           >
             {busy ? "Working…" : confirmLabel}
           </button>

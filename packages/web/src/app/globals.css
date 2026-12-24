@@ -13,11 +13,14 @@
  * where the floor is 15, which is the same fact branding.md already records as
  * a 1.75 contrast ratio and warns not to lean on.
  *
- * So the brand hues dress the chrome (the mark, the sign-in button, focus
- * rings) and every mark that encodes a number uses ONE hue: the brand blue
- * snapped into the passing band for each mode. Both snapped steps pass the
- * validator's lightness, chroma and contrast checks against the surface they
- * actually render on.
+ * So the brand blue dresses the chrome (the mark) and every mark that encodes a
+ * number uses ONE hue, Signal: the brand blue snapped into the passing band for
+ * each mode. Both snapped steps pass the validator's lightness, chroma and
+ * contrast checks against the surface they actually render on.
+ *
+ * Surfaces (UI rework spec, section 4): a ground with a static ambient glow and
+ * grain, and ONE level of translucent glass on it. `--card` is the panel tint,
+ * `--popover` the near-opaque surface for dialogs and native menus.
  *
  * Every chart here is single-series, which is what makes one hue sufficient
  * and why no chart carries a legend — the tile's own label names what is
@@ -62,120 +65,158 @@
   --color-warning-ink: var(--warning-ink);
   --color-critical-ink: var(--critical-ink);
   --color-track: var(--track);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
+  --color-signal: var(--chart-1);
+  --color-critical-foreground: var(--critical-foreground);
+  /* Two radii: 12 for controls (lg), 22 for panels (xl). */
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 22px;
+  --radius-2xl: 22px;
+  /* Type scale: 12 meta (xs, the floor), 14 secondary (sm), 16 body (base), 20 section title (xl),
+   * 24 page title (2xl), 46 hero figure. */
+  --text-hero: 2.875rem;
+  --text-hero--line-height: 1.05;
+  --text-hero--letter-spacing: -0.03em;
 }
 
 :root {
-  /* No webfont. The dataviz reference keeps every figure — including the hero
-   * number — in the system sans, and dropping next/font also drops a Google
-   * Fonts fetch from `next build`, which would otherwise make the image build
-   * depend on a network the CI runner might not have. */
-  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-  --radius: 0.75rem;
+  --duration-state: 120ms;
+  --duration-enter: 240ms;
+  --duration-exit: 160ms;
 
-  --background: #f3f4f5;
-  --foreground: #14181c;
-  --card: #ffffff;
-  --card-foreground: #14181c;
-  --popover: #ffffff;
-  --popover-foreground: #14181c;
-  --primary: #5dbcd9;
-  /* branding.md: #5dbcd9 measures 2.17 against white and fails body text at
-   * any size, so the label on a brand fill is dark, never white. */
-  --primary-foreground: #0b0b0b;
-  --secondary: #eceef0;
-  --secondary-foreground: #14181c;
-  --muted: #eceef0;
-  --muted-foreground: #5c6570;
-  --accent: #eceef0;
-  --accent-foreground: #14181c;
-  --destructive: #d03b3b;
-  --border: #e2e5e7;
-  --input: #e2e5e7;
+  --ground: #e9eff3;
+  --background: #e9eff3;
+  --foreground: #101820;
+  --card: rgb(255 255 255 / 55%);
+  --card-foreground: #101820;
+  --popover: #f8fbfc;
+  --popover-foreground: #101820;
+  --primary: #0f7f9c;
+  --primary-foreground: #ffffff;
+  --secondary: rgb(10 25 40 / 5%);
+  --secondary-foreground: #101820;
+  --muted: rgb(10 25 40 / 5%);
+  --muted-foreground: #556270;
+  --accent: rgb(10 25 40 / 5%);
+  --accent-foreground: #101820;
+  --destructive: #ab3e31;
+  --border: rgb(10 25 40 / 9%);
+  --input: rgb(10 25 40 / 18%);
   --ring: #178eac;
 
-  --brand: #5dbcd9;
+  /* The logo is a graphic, so it needs 3:1; the text steps need 4.5:1. */
+  --brand: #178eac;
   --brand-2: #479166;
-  /* The logo is a graphic, so it needs 3:1: #5dbcd9 is 1.97 on this ground. */
-  --brand-ink: #227893;
-  /* The single data hue, snapped into the light band. */
+  --brand-ink: #0e6f8a;
   --chart-1: #178eac;
-  --track: #cfe6ee;
+  --track: rgb(23 142 172 / 16%);
 
-  --good: #0ca30c;
-  --warning: #fab219;
-  --serious: #ec835a;
-  --critical: #d03b3b;
-  /* The status colours as text: the fills above are 1.7:1 to 4.4:1 on these grounds, under the 4.5:1
-   * small text needs. These clear it on the page, on cards and on their own 15 % tint. */
-  --good-ink: #067006;
-  --warning-ink: #7d5300;
-  --critical-ink: #b12a2a;
+  /* Status colours, always beside a word or a sign. Text and fill are one value: each clears 4.5:1
+   * on the ground, on a panel and on its own 15 % tint. */
+  --good: #17785a;
+  --warning: #9a5a0c;
+  --serious: #a84d22;
+  --critical: #ab3e31;
+  --critical-foreground: #ffffff;
+  --good-ink: #136a4f;
+  --warning-ink: #854d08;
+  --critical-ink: #9d382c;
+
+  --panel-hi: rgb(255 255 255 / 70%);
+  --edge: 23 142 172;
+  --glow: 23 142 172;
+  --grain: 0.05;
 }
 
 /* Dark values are declared twice on purpose: the media query follows the OS,
  * the class follows an explicit choice, and the class has to win both ways. */
 .dark,
 :root:where(.dark) {
-  --background: #0e1114;
-  --foreground: #e8eaec;
-  --card: #171b1f;
-  --card-foreground: #e8eaec;
-  --popover: #171b1f;
-  --popover-foreground: #e8eaec;
-  --primary: #5dbcd9;
-  --primary-foreground: #0b0b0b;
-  --secondary: #1d2227;
-  --secondary-foreground: #e8eaec;
-  --muted: #1d2227;
-  --muted-foreground: #98a0a8;
-  --accent: #1d2227;
-  --accent-foreground: #e8eaec;
-  --destructive: #d03b3b;
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: #34a1bf;
+  color-scheme: dark;
+  --ground: #060a10;
+  --background: #060a10;
+  --foreground: #eaf0f5;
+  --card: rgb(14 21 30 / 52%);
+  --card-foreground: #eaf0f5;
+  --popover: #0e151e;
+  --popover-foreground: #eaf0f5;
+  --primary: #34a1bf;
+  --primary-foreground: #04202a;
+  --secondary: rgb(255 255 255 / 6%);
+  --secondary-foreground: #eaf0f5;
+  --muted: rgb(255 255 255 / 6%);
+  --muted-foreground: #8f9cab;
+  --accent: rgb(255 255 255 / 6%);
+  --accent-foreground: #eaf0f5;
+  --destructive: #e0776b;
+  --border: rgb(255 255 255 / 7.5%);
+  --input: rgb(255 255 255 / 15%);
+  --ring: #6cc4dd;
 
+  --brand: #34a1bf;
+  --brand-2: #479166;
+  --brand-ink: #6cc4dd;
   --chart-1: #34a1bf;
-  --track: #24404b;
-  --brand-ink: #5dbcd9;
-  --good-ink: #3cc23c;
-  --warning-ink: #fab219;
-  --critical-ink: #f27070;
+  --track: rgb(255 255 255 / 8%);
+
+  --good: #5cc8a1;
+  --warning: #e8a85a;
+  --serious: #ec835a;
+  --critical: #e0776b;
+  --critical-foreground: #1c0906;
+  --good-ink: #5cc8a1;
+  --warning-ink: #e8a85a;
+  --critical-ink: #e98d82;
+
+  --panel-hi: rgb(255 255 255 / 5.5%);
+  --edge: 150 220 240;
+  --glow: 52 161 191;
+  --grain: 0.07;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:where(:not(.light)) {
-    --background: #0e1114;
-    --foreground: #e8eaec;
-    --card: #171b1f;
-    --card-foreground: #e8eaec;
-    --popover: #171b1f;
-    --popover-foreground: #e8eaec;
-    --primary: #5dbcd9;
-    --primary-foreground: #0b0b0b;
-    --secondary: #1d2227;
-    --secondary-foreground: #e8eaec;
-    --muted: #1d2227;
-    --muted-foreground: #98a0a8;
-    --accent: #1d2227;
-    --accent-foreground: #e8eaec;
-    --destructive: #d03b3b;
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: #34a1bf;
+    --ground: #060a10;
+    --background: #060a10;
+    --foreground: #eaf0f5;
+    --card: rgb(14 21 30 / 52%);
+    --card-foreground: #eaf0f5;
+    --popover: #0e151e;
+    --popover-foreground: #eaf0f5;
+    --primary: #34a1bf;
+    --primary-foreground: #04202a;
+    --secondary: rgb(255 255 255 / 6%);
+    --secondary-foreground: #eaf0f5;
+    --muted: rgb(255 255 255 / 6%);
+    --muted-foreground: #8f9cab;
+    --accent: rgb(255 255 255 / 6%);
+    --accent-foreground: #eaf0f5;
+    --destructive: #e0776b;
+    --border: rgb(255 255 255 / 7.5%);
+    --input: rgb(255 255 255 / 15%);
+    --ring: #6cc4dd;
 
+    --brand: #34a1bf;
+    --brand-2: #479166;
+    --brand-ink: #6cc4dd;
     --chart-1: #34a1bf;
-    --track: #24404b;
-    --brand-ink: #5dbcd9;
-    --good-ink: #3cc23c;
-    --warning-ink: #fab219;
-    --critical-ink: #f27070;
+    --track: rgb(255 255 255 / 8%);
+
+    --good: #5cc8a1;
+    --warning: #e8a85a;
+    --serious: #ec835a;
+    --critical: #e0776b;
+    --critical-foreground: #1c0906;
+    --good-ink: #5cc8a1;
+    --warning-ink: #e8a85a;
+    --critical-ink: #e98d82;
+
+    --panel-hi: rgb(255 255 255 / 5.5%);
+    --edge: 150 220 240;
+    --glow: 52 161 191;
+    --grain: 0.07;
   }
 }
 
@@ -184,15 +225,71 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply text-foreground;
   }
+  /* The ground is painted on the root, so the glow and the grain below can sit around the content. */
   html {
-    @apply font-sans;
+    @apply bg-background font-sans;
     color-scheme: light dark;
+  }
+  html.light {
+    color-scheme: light;
+  }
+  /* Ambient glow: two fixed radials of Signal in the corners. Static; nothing follows the pointer. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(450px 300px at calc(100% - 250px) 40px, rgb(var(--glow) / 0.22), transparent 100%),
+      radial-gradient(350px 260px at 90px calc(100% - 60px), rgb(var(--glow) / 0.1), transparent 100%);
+  }
+  /* Grain: a noise tile drawn by the browser from this data URI, so there is no image request. */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    pointer-events: none;
+    opacity: var(--grain);
+    mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .6 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  select option,
+  select optgroup {
+    background: var(--popover);
+    color: var(--popover-foreground);
   }
   /* A large standalone value uses the font's proportional figures; tabular is
    * reserved for columns that must align. */
   .tabular {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  /* One glass level (spec section 4): a translucent tint, a 22 px blur and a fixed edge light.
+   * Never put a .glass inside a .glass, and keep it to ten per screen: backdrop blur is not free. */
+  .glass {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: linear-gradient(180deg, var(--panel-hi), transparent 60%), var(--card);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    backdrop-filter: blur(22px) saturate(150%);
+  }
+  .glass::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgb(var(--edge) / 0.32), rgb(var(--edge) / 0.06) 45%, rgb(var(--edge) / 0.12));
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
   }
 }

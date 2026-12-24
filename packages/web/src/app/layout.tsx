@@ -12,15 +12,15 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f3f4f5" },
-    { media: "(prefers-color-scheme: dark)", color: "#0e1114" },
+    { media: "(prefers-color-scheme: light)", color: "#e9eff3" },
+    { media: "(prefers-color-scheme: dark)", color: "#060a10" },
   ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="flex min-h-full flex-col bg-background text-foreground">
+      <body className="flex min-h-full flex-col text-foreground">
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:p-3">
           Skip to content
         </a>
