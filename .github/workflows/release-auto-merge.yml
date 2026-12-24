@@ -3,24 +3,29 @@ name: release-auto-merge
 # changes or the label `hold`. The rules are .github/release/gate.jq; docs/releasing.md explains them.
 #
 # It merges itself instead of enabling GitHub's auto-merge, which would stay enabled when a later
-# push puts a breaking change into the PR, or when `hold` is added. It runs on a schedule from the
-# default branch (no pull_request_target, no workflow_run, no PR code is checked out or executed);
-# the cost is a delay of up to 15 minutes or more after the checks finish.
+# push puts a breaking change into the PR, or when `hold` is added. A push to main starts a run that
+# waits for release-please and the checks (wait-merge.sh); the schedule, which GitHub runs only every
+# few hours, and the manual trigger are the backup and try once. All run the default branch's code
+# (no pull_request_target, no workflow_run, no PR code is checked out or executed).
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "11,26,41,56 * * * *"
   workflow_dispatch:
 permissions: {}
+# A newer push replaces the waiting run: it judges all of main anyway. The backup runs have their
+# own group, so a waiting run never holds them up; an overlapping merge is harmless (auto-merge.sh).
 concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && 'push' || 'backup' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 jobs:
   merge:
     name: merge release PR
     # Without the release app (forks) release PRs stay manual: a GITHUB_TOKEN merge starts no release.
     if: vars.RELEASE_APP_CLIENT_ID != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 35
     permissions:
       contents: read # checkout, commits, releases
       pull-requests: read # the release PR
@@ -42,4 +47,5 @@ jobs:
           MERGE_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
           GH_REPO: ${{ github.repository }}
-        run: bash .github/release/auto-merge.sh
+          WAIT_SECONDS: ${{ github.event_name == 'push' && '1500' || '0' }}
+        run: bash .github/release/wait-merge.sh

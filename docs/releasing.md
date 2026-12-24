@@ -104,8 +104,21 @@ Pin deployments by digest (`image: ghcr.io/...:X.Y.Z@sha256:...`), not by tag al
 
 ## Automatic merge
 
-[`release-auto-merge.yml`](../.github/workflows/release-auto-merge.yml) runs every 15 minutes (and
-on demand) and merges the release PR with the release app's token, which starts the release run.
+[`release-auto-merge.yml`](../.github/workflows/release-auto-merge.yml) merges the release PR with
+the release app's token, which starts the release run. It runs:
+
+- **on every push to `main`:** it waits up to 25 minutes
+  ([`wait-merge.sh`](../.github/release/wait-merge.sh), one try a minute) for release-please to list
+  `main` in the PR and for the checks to pass. It stops early when there is nothing to release, or on
+  a refusal that waiting cannot lift: `hold`, anything breaking, `Release-As:`, a commit without a
+  Conventional Commit subject, a PR that is not purely the app's, or a failed required check on a PR
+  that lists all of `main`. A newer push replaces the waiting run. Failed API calls are retried;
+- **on a schedule and on demand**, as a backup, with a single try. The cron says every 15 minutes,
+  but GitHub runs it only every few hours.
+
+So after removing `hold` or re-running a failed check, start the workflow by hand or wait for the
+schedule.
+
 [`gate.jq`](../.github/release/gate.jq) decides; anything it cannot determine means **do not merge**,
 and the run's log lists the reasons. It merges only if all of this holds:
 
@@ -173,10 +186,11 @@ release workflow run (within 30 days).
   human.
 - **The release is tested before it is published.** A published release is immutable and nobody
   watches an automatic one, so a start-up or upgrade failure must stop it at the draft.
-- **A scheduled gate instead of GitHub's "auto-merge".** Auto-merge stays enabled when a later
+- **A gate of our own instead of GitHub's "auto-merge".** Auto-merge stays enabled when a later
   push adds a breaking change or someone adds `hold`; the gate judges the PR at the moment it
   merges it. Also rejected: `workflow_run` and `pull_request_target` triggers (privileged runs
-  driven by PR events) and a ruleset bypass.
+  driven by PR events) and a ruleset bypass. A run on `push` waits for the PR because the schedule
+  alone left releases hours late.
 - **release-please** over semantic-release or changesets: it keeps a reviewable release PR
   (the place to read the changelog, and to stop a release), needs no Node toolchain in the repo, supports draft
   releases with eager tags (required for immutable releases), and runs with the App token (`GITHUB_TOKEN` fallback).
