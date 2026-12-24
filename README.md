@@ -35,7 +35,7 @@ Three containers and Postgres, all on [Bun](https://bun.sh):
 | Service | What it does |
 |---|---|
 | `web` | Next.js app with OpenID Connect sign-in. The only service exposed |
-| `backend` | Hono API on the internal network, plus `POST /api/ingest` for the share sheet |
+| `backend` | Hono API on the internal network, plus `POST /api/ingest` for the share sheet and `POST /api/events` for card payments |
 | `worker` | Parsing, categorising and other jobs from a Postgres-backed queue |
 | `db` | Postgres. Data plus the job queue |
 
@@ -57,7 +57,8 @@ Keycloak, Authelia, Zitadel, …).
    On upgrade, existing data is claimed once by the matching username's first sign-in (the
    issuer must equal `OIDC_ISSUER`).
 3. `docker compose up -d`, then point your proxy at the `web` service on port 8080. Route
-   `POST /api/ingest` to `backend:8080` only if you want share-sheet uploads.
+   `POST /api/ingest` to `backend:8080` only if you want share-sheet uploads, and `POST /api/events`
+   only if a phone should send card payments.
 
 Upgrading an existing install: [docs/upgrading.md](docs/upgrading.md). **Upgrading from 0.4.0 or earlier
 is not automatic:** it needs new database roles and a one-off `migrate` run. Back up first.

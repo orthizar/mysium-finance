@@ -11,7 +11,8 @@ const { accounts, categories, files, parses, receipts, reimbursements, reparseCa
 
 /** A booking as it was, with what it takes to recognise it among new ones. */
 export interface Mark {
-  file: string;
+  /** Null: a phone event's unconfirmed booking (RFC 0010), known by its key alone. */
+  file: string | null;
   account: string;
   date: string;
   amount: string;
@@ -35,7 +36,7 @@ export type Carried = { category: string; booking: Mark } | { expense: Mark; inc
 
 export interface Row {
   id: string;
-  file: string;
+  file: string | null;
   account: string;
   date: string;
   amount: string;
@@ -135,7 +136,7 @@ async function setAside(tx: Tx, householdId: string, fileId: string) {
   if (elsewhere.length) {
     const others = await bookings(tx).where(and(eq(transactions.householdId, householdId), inArray(transactions.id, elsewhere)));
     for (const o of others) {
-      const file = await bookings(tx).where(and(eq(transactions.householdId, householdId), eq(transactions.fileId, o.file)));
+      const file = o.file ? await bookings(tx).where(and(eq(transactions.householdId, householdId), eq(transactions.fileId, o.file))) : [o];
       marks.set(o.id, markOf(o, file));
     }
   }
@@ -149,12 +150,17 @@ async function setAside(tx: Tx, householdId: string, fileId: string) {
   }
   for (const l of links) {
     const data: Carried = { expense: marks.get(l.expense)!, income: marks.get(l.income)! };
-    await tx.insert(reparseCarry).values({ householdId, fileId: data.expense.file, otherFileId: data.income.file, data });
+    // One of the two is a booking of this file, so one names a file.
+    await tx.insert(reparseCarry).values({ householdId, fileId: (data.expense.file ?? data.income.file)!, otherFileId: data.expense.file ? data.income.file : null, data });
   }
 }
 
 /** The current booking for a mark, if certain and not private to somebody else than it was. */
 async function current(tx: Tx, householdId: string, m: Mark): Promise<Row | undefined> {
+  if (m.file === null) {
+    const [own] = await bookings(tx).where(and(eq(transactions.householdId, householdId), eq(transactions.dedupeKey, m.key)));
+    return own && (m.privateTo === null || own.privateTo === null || own.privateTo === m.privateTo) ? own : undefined;
+  }
   const candidates = await bookings(tx).where(
     and(eq(transactions.householdId, householdId), eq(transactions.fileId, m.file), eq(transactions.bookingDate, m.date), sql`${transactions.amount} = ${m.amount}::bigint`, eq(accounts.number, m.account)),
   );
@@ -235,7 +241,7 @@ export async function movingUserData(tx: Tx, householdId: string, scanFiles: str
     .where(and(eq(reparseCarry.householdId, householdId), or(inArray(reparseCarry.fileId, scanFiles), inArray(reparseCarry.otherFileId, scanFiles))))
     .orderBy(desc(reparseCarry.createdAt));
   const resolve = async (m: Mark): Promise<Row | undefined> => {
-    if (!scanFiles.includes(m.file)) return current(tx, householdId, m);
+    if (!scanFiles.includes(m.file!)) return current(tx, householdId, m);
     const hits = await bookings(tx).where(
       and(eq(transactions.householdId, householdId), eq(transactions.fileId, originalFile), eq(transactions.bookingDate, m.date), sql`${transactions.amount} = ${m.amount}::bigint`, eq(accounts.number, m.account)),
     );
@@ -248,7 +254,7 @@ export async function movingUserData(tx: Tx, householdId: string, scanFiles: str
     if (await apply(tx, householdId, c, resolve)) await forget(tx, householdId, e.id);
     else {
       // Only the scan's side is named: the other booking of a link may be private to somebody else.
-      const m = "category" in c ? c.booking : "receipt" in c ? c.matched : scanFiles.includes(c.expense.file) ? c.expense : c.income;
+      const m = "category" in c ? c.booking : "receipt" in c ? c.matched : scanFiles.includes(c.expense.file!) ? c.expense : c.income;
       const u: Unmoved = { date: m.date, amount: Number(m.amount), text: m.text, what: "category" in c ? "category" : "receipt" in c ? "receipt split" : "payback link" };
       unmoved.set(JSON.stringify([u, m.key]), u);
     }
@@ -277,7 +283,8 @@ export async function forgetHeld(d: Db, ctx: Ctx, bookingId: string, side: "book
     .from(transactions)
     .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), visible(accounts, ctx)))
     .where(and(eq(transactions.id, bookingId), visible(transactions, ctx)));
-  if (!t) return;
+  // An unconfirmed booking has no file: nothing is ever set aside for it.
+  if (!t?.file) return;
   // Choices set aside under another current booking's own text are that booking's, not this one's.
   const others = await d
     .select({ text: transactions.text })

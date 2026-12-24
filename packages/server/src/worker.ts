@@ -1,4 +1,4 @@
-import { categorySuggestionsOn, cryptoSetting, Gate, inferenceFromEnv, jobs, krakenSource } from "@finance/core";
+import { categorySuggestionsOn, cryptoSetting, db, Gate, inferenceFromEnv, jobs, krakenSource } from "@finance/core";
 import { removeIfUnreferenced } from "./blob-gc";
 import { categoriseHousehold, enqueueCategorise, householdOfJob, type CategorisePayload } from "./categorise-job";
 import { openDatabase } from "./database";
@@ -8,6 +8,7 @@ import { readReceipt } from "./receipts";
 import { refreshCryptoPrices } from "./prices-job";
 import { enqueueScrubIfDue, runScrubJob } from "./scrub";
 import { workerRun, type Run } from "./scope";
+import { settle } from "./settle";
 import { suggestCategories, suggestExtraction } from "./suggest";
 import { blobs } from "./store";
 
@@ -33,6 +34,10 @@ const handlers: Record<string, (run: Run, job: jobs.Job<any>) => Promise<void>> 
   // The original of a deleted file. Queued with the deletion, so it only runs once that has committed.
   "blob-delete": async (_run, job) => {
     if ((await removeIfUnreferenced(sql, job.payload.sha256)) === "busy") throw new Error("an upload of the same bytes is in flight");
+  },
+  // RFC 0010: match phone events and statement lines again (queued by migration 026 for confirmations).
+  settle: async (run, job) => {
+    await run((sql) => db(sql).transaction((tx) => settle(tx, job.householdId!)));
   },
   categorise: async (run, job) => {
     const r = await categoriseHousehold(run, householdOfJob({ householdId: job.householdId, payload: job.payload as CategorisePayload }));

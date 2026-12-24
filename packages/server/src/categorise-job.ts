@@ -2,7 +2,7 @@ import { CATEGORIES, Classifier, counterparty, db, merchantKey, orm, ruleLabel, 
 import { householdOf, type Run } from "./scope";
 
 const { and, desc, eq, isNull, sql: q } = orm;
-const { accounts, categories, rules: rulesTable, settings, transactions } = schema;
+const { accounts, bookingSources, categories, rules: rulesTable, settings, transactions } = schema;
 
 export const DEFAULT_THRESHOLD = 0.8;
 
@@ -40,6 +40,8 @@ export async function categoriseHousehold(run: Run, householdId: string) {
       category_source: transactions.categorySource,
       category_id: transactions.categoryId,
       private_to: transactions.privateTo,
+      // RFC 0010: the phone's merchant name beats the statement text, where everybody who sees the booking may see it.
+      phone_name: q<string | null>`(select s.merchant from ${bookingSources} s where s.transaction_id = ${transactions}.id and s.kind in ('wallet', 'notification') and s.merchant <> '' and (s.private_to is null or s.private_to = ${transactions}.private_to) limit 1)`,
       month: q<string>`to_char(${transactions.bookingDate}, 'YYYY-MM')`,
     })
     .from(transactions)
@@ -61,7 +63,7 @@ export async function categoriseHousehold(run: Run, householdId: string) {
   const txns = rows.map((r) => {
     const t: TxnIn & { month: string; source: string | null; current: string | null; shared: boolean } = {
       id: r.id, amount: Number(r.amount), text: r.text, details: r.details, hint: r.category_hint,
-      counterparty: counterparty(r.text, r.details), month: r.month, source: r.category_source, current: r.category_id, shared: r.private_to === null,
+      counterparty: r.phone_name ?? counterparty(r.text, r.details), month: r.month, source: r.category_source, current: r.category_id, shared: r.private_to === null,
     };
     return t;
   });

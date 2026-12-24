@@ -257,7 +257,8 @@ integration("backend: ingest tokens and CSV mappings", (db) => {
     const me = await asOwner(sql, "tok-a");
     const created = await call("tok-a", "POST", "/tokens", { name: "  Pixel  " });
     expect(created.status).toBe(201);
-    expect(Object.keys(created.json).sort()).toEqual(["created_at", "id", "name", "token"]);
+    expect(Object.keys(created.json).sort()).toEqual(["created_at", "id", "name", "scope", "token"]);
+    expect(created.json.scope).toBe("upload");
     expect(created.json.name).toBe("Pixel");
     expect(created.json.token).toStartWith("mf_");
     const [stored] = await sql`select token_hash, household_id, user_id from ingest_tokens where id = ${created.json.id}`;
@@ -267,7 +268,7 @@ integration("backend: ingest tokens and CSV mappings", (db) => {
 
     const list = await call("tok-a", "GET", "/tokens");
     expect(list.json.tokens).toHaveLength(3);
-    expect(Object.keys(list.json.tokens[0]).sort()).toEqual(["created_at", "id", "last_used_at", "name"]);
+    expect(Object.keys(list.json.tokens[0]).sort()).toEqual(["created_at", "id", "last_used_at", "name", "scope"]);
     expect(list.json.tokens[0].last_used_at).toBeNull();
     expect((await call("tok-b", "GET", "/tokens")).json.tokens).toEqual([]);
 

@@ -12,6 +12,7 @@ import { detectAll, docTypeFor, route, type Route } from "./route";
 import { readConfirmation, replaceScans, SCAN_BLOCKED, SCAN_CHANGED, SCAN_CONFIRM, SCAN_REPLACE, SCAN_REPLACED, scanGate, scanHash, scanLines, scansUnder } from "./scan";
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
 import { visibleTo, type Run } from "./scope";
+import { settle } from "./settle";
 import { blobs } from "./store";
 
 const { accounts, files, fees, holdings, parses, statements, trades, transactions } = schema;
@@ -272,6 +273,8 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       const [kept] = await tx.select({ id: statements.id }).from(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, file.householdId), eq(statements.viaOcr, true))).limit(1);
       if (!kept) await tx.update(files).set({ ocrConfirmed: null }).where(and(eq(files.id, fileId), eq(files.householdId, file.householdId), eq(files.ocrConfirmed, confirmedAs)));
     }
+    // New lines may confirm phone events, and lines that went leave them unconfirmed again.
+    await settle(tx, file.householdId);
   }));
 }
 
@@ -391,7 +394,8 @@ async function parseCamtFile(run: Run, file: FileRow) {
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
-  await run((sql) => db(sql).transaction((tx) => keepingUserData(tx, file, async () => {
+  await run((sql) => db(sql).transaction(async (tx) => {
+    await keepingUserData(tx, file, async () => {
     const hid = file.householdId;
     if (!(await stillWanted(tx, file))) return;
     const [last] = await tx.select({ summary: parses.summary }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid), eq(parses.current, true)));
@@ -429,5 +433,7 @@ async function parseCamtFile(run: Run, file: FileRow) {
       summary: { account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length, accounts: stmts.flatMap((s) => (s.account ? [s.account] : [])), ...(blockedBy.length ? { blockedBy } : {}), ...(unmoved.length ? { unmoved } : {}) },
       error,
     });
-  })));
+    });
+    await settle(tx, file.householdId);
+  }));
 }

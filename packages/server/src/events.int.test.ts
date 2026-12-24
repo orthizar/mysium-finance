@@ -1,0 +1,529 @@
+import { db, migrate, type Extracted, type ParsedDoc } from "@finance/core";
+import { expect, test } from "bun:test";
+import { Hono } from "hono";
+
+import type { Env } from "./identity";
+import { addFile, appOf, asOwner, hid, integration, migrateBefore, ownerMiddleware, parseFile, type Db } from "./int-support";
+import { bookingRoutes } from "./routes/bookings";
+import { eventDeps, eventRoute, sourceRoutes } from "./routes/events";
+import { accountRoutes } from "./routes/accounts";
+import { fileRoutes } from "./routes/files";
+import { money } from "./routes/money";
+import { ingestRoute, sqlDeps, tokenRoutes, RateLimiter } from "./routes/tokens";
+import { workerRun } from "./scope";
+import { settle } from "./settle";
+
+// RFC 0010 over real Postgres and row-level security: money is counted once, whatever arrives first.
+// Synthetic data only.
+
+const IBAN = "CH9300762011623852957";
+const DAY = new Date(Date.now() - 40 * 86_400_000).toISOString().slice(0, 8) + "10"; // within the accepted age
+const at = (n: number) => new Date(Date.parse(DAY) + n * 86_400_000).toISOString().slice(0, 10);
+const MONTH = DAY.slice(0, 7);
+const extract = async (): Promise<Extracted> => ({ pdf: { pages: [{ width: 595, height: 842 }], words: [{ page: 1, text: "Saldo", x0: 60, y0: 90, x1: 110, y1: 100 }] }, ocr: false });
+
+type Line = [day: number, amount: number, text: string, purchase?: number];
+const statement = (lines: Line[], from = -9, to = 18, account = IBAN) =>
+  ({
+    kind: "account",
+    account,
+    reconciled: true,
+    checks: [{ name: "totals", ok: true, expected: 0, actual: 0 }],
+    opening: 100000,
+    closing: 100000 + lines.reduce((n, l) => n + l[1], 0),
+    periodStart: at(from),
+    periodEnd: at(to),
+    txns: lines.map(([d, amount, text, purchase]) => ({ date: at(d), amount, text, details: [], boxes: [], ...(purchase === undefined ? {} : { purchaseDate: at(purchase) }) })),
+  }) as unknown as ParsedDoc;
+
+function world(database: Db) {
+  const sql = database.sql;
+  const api = new Hono<Env>();
+  api.use("*", ownerMiddleware(sql));
+  for (const r of [tokenRoutes(), fileRoutes(), money(), bookingRoutes(), sourceRoutes(), accountRoutes()]) api.route("/v1", r);
+  const open = new Hono();
+  open.route("/", ingestRoute(sqlDeps(appOf(sql))));
+  open.route("/", eventRoute(eventDeps(appOf(sql)), new RateLimiter(1000, 60_000)));
+
+  const call = async (owner: string, method: string, path: string, body?: unknown) => {
+    const res = await api.request(`/v1${path}`, { method, headers: { "x-owner": owner, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: res.status, json: (await res.json()) as any };
+  };
+  const ok = async (owner: string, method: string, path: string, body?: unknown) => {
+    const r = await call(owner, method, path, body);
+    expect({ path, status: r.status, ...(r.status < 300 ? {} : { body: r.json }) }).toEqual({ path, status: r.status < 300 ? r.status : 200 });
+    return r.json;
+  };
+  const tokens = new Map<string, string>();
+  const tokenOf = async (owner: string) => {
+    if (!tokens.has(owner)) tokens.set(owner, (await ok(owner, "POST", "/tokens", { name: "Phone", scope: "events" })).token);
+    return tokens.get(owner)!;
+  };
+  const send = async (token: string, body: unknown, headers: Record<string, string> = {}) => {
+    const res = await open.request("/api/events", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+    return { status: res.status, json: (await res.json()) as any };
+  };
+  /** A card payment of `owner`, `n` days after the base day. */
+  const pay = async (owner: string, amount: string, merchant: string, n = 0, time = "12:00:00", card = "Muster Card", currency?: string) =>
+    send(await tokenOf(owner), { source: "wallet", occurredAt: `${at(n)}T${time}+01:00`, amount, merchant, card, ...(currency && { currency }) });
+
+  const file = (owner: string, name: string) => addFile(sql, owner, name, "rep", "application/pdf", owner + name);
+  const parse = (id: string, d: ParsedDoc) => parseFile(sql, id, extract, () => d);
+  const upload = async (owner: string, d: ParsedDoc, name = "konto.pdf") => {
+    const id = await file(owner, name);
+    await parse(id, d);
+    return id;
+  };
+  const rows = async (owner: string) =>
+    (await sql`select t.id, t.file_id is null as phone, t.held, t.amount::int as amount, t.text, t.counterparty, t.category_id as cat, t.private_to is not null as private, t.booking_date::text as date
+      from transactions t where t.household_id = ${hid(sql, owner)} order by t.booking_date, t.amount, t.dedupe_key`).map((r) => ({ ...r })) as unknown as { id: string; phone: boolean; held: string | null; amount: number; text: string; counterparty: string; cat: string | null; private: boolean; date: string }[];
+  /** What a list shows, briefly: `file` or `phone`, held, amount, name. */
+  const brief = async (owner: string) => (await rows(owner)).map((r) => `${r.phone ? "phone" : "file"}${r.held ? `(${r.held})` : ""} ${r.amount} ${r.counterparty}`);
+  /** Money out as the spending views say it (net of paybacks); the list agrees when nothing is paid back. */
+  const spent = async (owner: string) => {
+    const list = await ok(owner, "GET", `/bookings?size=100`);
+    const spending = await ok(owner, "GET", `/spending?from=2000-01&to=2100-01`);
+    const monthly = await ok(owner, "GET", `/summary/monthly`);
+    const net = 0 - spending.rows.reduce((a: number, r: any) => a + Number(r.amount), 0);
+    const links = await sql`select count(*)::int n from reimbursements where household_id = ${(await asOwner(sql, owner)).householdId}`;
+    if (!links[0]!.n) expect(net).toBe(Number(list.out));
+    // The month view counts the same bookings (uncategorised money is spending there only once categorised).
+    expect(monthly.months.reduce((a: number, m: any) => a + Number(m.spending ?? 0), 0)).toBeLessThanOrEqual(Number(list.out));
+    return net;
+  };
+  const assign = async (owner: string, card = "Muster Card", number = IBAN) => {
+    const [a] = await sql`select id from accounts where household_id = ${(await asOwner(sql, owner)).householdId} and number = ${number}`;
+    await ok(owner, "PUT", "/events/cards", { source: "wallet", card, accountId: a!.id });
+    return a!.id as string;
+  };
+  /** An account with no bookings yet and the owner's card on it. */
+  const setup = async (owner: string) => {
+    const { householdId } = await asOwner(sql, owner);
+    await sql`insert into accounts (household_id, kind, number) values (${householdId}, 'account', ${IBAN}) on conflict do nothing`;
+    await assign(owner);
+  };
+  const sources = async (owner: string) => sql`select id, kind, transaction_id, separate, dismissed_at, merchant from booking_sources where household_id = ${hid(sql, owner)} order by kind, date, created_at`;
+  const eventOf = async (owner: string, merchant: string) => (await sql`select id from booking_sources where household_id = ${hid(sql, owner)} and kind = 'wallet' and merchant = ${merchant}`)[0]!.id as string;
+  const idOf = async (owner: string, name: string) => (await rows(owner)).find((r) => r.counterparty === name)!.id;
+  return { sql, api, call, ok, send, pay, tokenOf, file, parse, upload, rows, brief, spent, assign, setup, sources, eventOf, idOf };
+}
+
+integration("events: the endpoint and its token", (database) => {
+  test("only an events token reaches it, and that token reaches nothing else", async () => {
+    const w = world(database());
+    await w.setup("t-anna");
+    const events = await w.tokenOf("t-anna");
+    const upload = (await w.ok("t-anna", "POST", "/tokens", { name: "Share" })).token;
+    expect((await w.send(upload, { source: "wallet" })).status).toBe(401);
+    const res = new Hono();
+    res.route("/", ingestRoute(sqlDeps(appOf(w.sql))));
+    const form = new FormData();
+    form.append("file", new File(["x"], "a.pdf"));
+    expect((await res.request("/api/ingest", { method: "POST", headers: { authorization: `Bearer ${events}` }, body: form })).status).toBe(401);
+    expect((await w.call("t-anna", "POST", "/tokens", { name: "x", scope: "admin" })).status).toBe(400);
+  });
+
+  test("what is not understood is counted and not stored; large bodies are refused", async () => {
+    const w = world(database());
+    await w.setup("t-bad");
+    const t = await w.tokenOf("t-bad");
+    const good = { source: "wallet", occurredAt: `${at(0)}T12:00:00+01:00`, amount: "1.00", merchant: "Kiosk", card: "Muster Card" };
+    for (const bad of [{ ...good, amount: "0.00" }, { ...good, amount: 12.5 }, { ...good, amount: "1,234" }, { ...good, occurredAt: "yesterday" }]) expect((await w.send(t, bad)).status).toBe(400);
+    expect((await w.send(t, { ...good, source: "banking" })).status).toBe(400);
+    expect((await w.send(t, "x".repeat(5000))).status).toBe(413);
+    expect(await w.rows("t-bad")).toEqual([]);
+    expect((await w.ok("t-bad", "GET", "/events/cards")).discarded).toEqual({ wallet: 4 });
+  });
+
+  test("a retry is stored once, by key or by content; two equal payments at different times stay two", async () => {
+    const w = world(database());
+    await w.setup("t-retry");
+    const t = await w.tokenOf("t-retry");
+    const body = { source: "wallet", occurredAt: `${at(0)}T12:00:00+01:00`, amount: "CHF 12.50", merchant: "Pizzeria Roma", card: "Muster Card" };
+    expect((await w.send(t, body)).json.duplicate).toBe(false);
+    expect((await w.send(t, body)).json.duplicate).toBe(true);
+    await w.send(t, body, { "idempotency-key": "abc" });
+    expect((await w.send(t, { ...body, amount: "13.00" }, { "idempotency-key": "abc" })).json.duplicate).toBe(true);
+    expect((await w.rows("t-retry")).length).toBe(2);
+  });
+
+  test("an event waits for its card's account, then counts, private to its sender", async () => {
+    const w = world(database());
+    const { householdId } = await asOwner(w.sql, "t-card");
+    const r = await w.pay("t-card", "12.50", "Pizzeria Roma");
+    expect(r.json).toMatchObject({ waiting: true });
+    expect(await w.rows("t-card")).toEqual([]);
+    await w.sql`insert into accounts (household_id, kind, number) values (${householdId}, 'account', ${IBAN})`;
+    expect((await w.ok("t-card", "GET", "/events/cards")).cards).toMatchObject([{ card: "Muster Card", waiting: 1, accountId: null }]);
+    await w.assign("t-card");
+    expect((await w.rows("t-card")).map((x) => [x.phone, x.amount, x.private, x.date, x.held])).toEqual([[true, -1250, true, at(0), null]]);
+    expect(await w.spent("t-card")).toBe(1250);
+    const list = await w.ok("t-card", "GET", "/bookings");
+    expect(list).toMatchObject({ unconfirmed: "1250" });
+    expect(list.rows[0]).toMatchObject({ unconfirmed: true, sources: ["wallet"] });
+    // A balance has no phone events in it, and the job queue got a categorise.
+    expect((await w.ok("t-card", "GET", `/bookings/balance?month=${MONTH}`)).days).toEqual([]);
+    expect((await w.sql`select count(*)::int n from jobs where kind = 'categorise' and household_id = ${householdId}`)[0]!.n).toBeGreaterThan(0);
+  });
+});
+
+integration("events: matching, in every order", (database) => {
+  const orders = ["phone first", "statement first"] as const;
+  for (const order of orders) {
+    test(`${order}: a line confirms the event, one booking is counted once`, async () => {
+      const w = world(database());
+      const owner = `m-${order.split(" ")[0]}`;
+      await w.setup(owner);
+      const doc = statement([[1, -1250, "KAUF Pizzeria", 0]]);
+      if (order === "phone first") await w.pay(owner, "12.50", "Pizzeria Roma");
+      const id = await w.upload(owner, doc);
+      if (order === "statement first") await w.pay(owner, "12.50", "Pizzeria Roma");
+      expect((await w.rows(owner)).length).toBe(1);
+      expect(await w.spent(owner)).toBe(1250);
+      expect((await w.ok(owner, "GET", "/bookings")).unconfirmed).toBe("0");
+      expect((await w.sources(owner)).map((s) => s.kind)).toEqual(["statement", "wallet"]);
+      // The bank's text stays; the phone's name is private, and so is not put on a shared booking.
+      expect((await w.rows(owner))[0]).toMatchObject({ phone: false, text: "KAUF Pizzeria", private: false });
+      expect((await w.rows(owner))[0]!.counterparty).not.toBe("Pizzeria Roma");
+      // Re-reading the file any number of times changes nothing.
+      await w.parse(id, doc);
+      await w.parse(id, doc);
+      expect((await w.rows(owner)).length).toBe(1);
+      expect(await w.spent(owner)).toBe(1250);
+      expect((await w.sources(owner)).map((s) => s.kind)).toEqual(["statement", "wallet"]);
+      // A second statement of the same period under another name adds nothing.
+      await w.upload(owner, doc, "copy.pdf");
+      expect(await w.spent(owner)).toBe(1250);
+    });
+  }
+
+  test("two equal purchases stay two, before and after the statement", async () => {
+    const w = world(database());
+    await w.setup("m-two");
+    await w.pay("m-two", "5.00", "Kaffee", 0, "08:00:00");
+    await w.pay("m-two", "5.00", "Kaffee", 0, "16:00:00");
+    expect(await w.spent("m-two")).toBe(1000);
+    await w.upload("m-two", statement([[1, -500, "KAUF Kaffee", 0], [1, -500, "KAUF Kaffee", 0]]));
+    expect((await w.rows("m-two")).map((r) => r.phone)).toEqual([false, false]);
+    expect(await w.spent("m-two")).toBe(1000);
+  });
+
+  test("two equal purchases, one on the statement so far: still two", async () => {
+    const w = world(database());
+    await w.setup("m-half");
+    await w.pay("m-half", "5.00", "Kaffee", 0);
+    await w.pay("m-half", "5.00", "Kaffee", 17);
+    await w.upload("m-half", statement([[1, -500, "KAUF Kaffee", 0]]));
+    expect(await w.spent("m-half")).toBe(1000);
+  });
+
+  test("the same amount on different days pairs by day", async () => {
+    const w = world(database());
+    await w.setup("m-days");
+    for (const n of [0, 1, 2]) await w.pay("m-days", "5.50", `Shop ${n}`, n);
+    await w.upload("m-days", statement([0, 1, 2].map((n) => [n, -550, `KAUF ${n}`, n] as Line)));
+    expect((await w.rows("m-days")).length).toBe(3);
+    expect(await w.spent("m-days")).toBe(1650);
+    const pairs = await w.sql`select s.merchant, t.text from booking_sources s join transactions t on t.id = s.transaction_id where s.kind = 'wallet' and s.household_id = ${hid(w.sql, "m-days")} order by s.merchant`;
+    expect(pairs.map((p) => `${p.merchant}/${p.text}`)).toEqual(["Shop 0/KAUF 0", "Shop 1/KAUF 1", "Shop 2/KAUF 2"]);
+  });
+
+  test("ambiguous: lines that differ are not guessed; counted once; merge and split are reversible", async () => {
+    const w = world(database());
+    const o = "m-amb";
+    await w.setup(o);
+    await w.pay(o, "20.00", "Muster Laden");
+    await w.upload(o, statement([[3, -2000, "Zahlung A"], [4, -2000, "Zahlung B"]]));
+    expect(await w.brief(o)).toEqual(["phone(duplicate) -2000 Muster Laden", "file -2000 Zahlung A", "file -2000 Zahlung B"]);
+    expect(await w.spent(o)).toBe(4000);
+    const booking = await w.idOf(o, "Muster Laden");
+    const detail = await w.ok(o, "GET", `/transactions/${booking}`);
+    expect(detail.transaction).toMatchObject({ held: "duplicate", unconfirmed: true });
+    expect(detail.merge.map((l: any) => l.text)).toEqual(["Zahlung A", "Zahlung B"]);
+    const event = await w.eventOf(o, "Muster Laden");
+    await w.ok(o, "POST", `/sources/${event}/merge`, { transactionId: detail.merge[1].id });
+    expect(await w.brief(o)).toEqual(["file -2000 Zahlung A", "file -2000 Zahlung B"]);
+    expect(await w.spent(o)).toBe(4000);
+    // Split: the person says it was another payment, so three count, and it stays so.
+    await w.ok(o, "POST", `/sources/${event}/split`);
+    expect(await w.spent(o)).toBe(6000);
+    await w.pay(o, "1.00", "Anderes");
+    expect((await w.brief(o)).filter((b) => b.startsWith("phone "))).toContain("phone -2000 Muster Laden");
+    // And back again.
+    await w.ok(o, "POST", `/sources/${event}/merge`, { transactionId: detail.merge[0].id });
+    // The extra payment the statement does not contain does not count.
+    expect(await w.spent(o)).toBe(4000);
+    // A line takes one event only.
+    await w.pay(o, "20.00", "Zweite", 0, "13:00:00");
+    const other = await w.eventOf(o, "Zweite");
+    expect((await w.call(o, "POST", `/sources/${other}/merge`, { transactionId: detail.merge[0].id })).status).toBe(409);
+  });
+
+  test("covered and not contained: stops counting until the person keeps or deletes it", async () => {
+    const w = world(database());
+    const o = "m-unc";
+    await w.setup(o);
+    await w.pay(o, "7.00", "Bar Fehlt", 0);
+    await w.pay(o, "8.00", "Bar Weg", 0, "13:00:00");
+    // A statement that does not reach a week past the day proves nothing.
+    await w.upload(o, statement([], -9, 3), "early.pdf");
+    expect(await w.spent(o)).toBe(1500);
+    await w.upload(o, statement([], 4, 9), "late.pdf");
+    expect((await w.rows(o)).map((r) => r.held)).toEqual(["uncovered", "uncovered"]);
+    expect(await w.spent(o)).toBe(0);
+    // Listed, but a spreadsheet summing the export does not get them.
+    expect((await w.ok(o, "GET", "/bookings")).total).toBe(2);
+    expect((await (await w.api.request("/v1/bookings/export", { headers: { "x-owner": o } })).text()).trim().split("\r\n")).toHaveLength(1);
+  }, 20_000);
+
+  test("keep counts it again; delete removes it and a retry does not bring it back", async () => {
+    const w = world(database());
+    const o = "m-keep";
+    await w.setup(o);
+    await w.upload(o, statement([], -9, 18));
+    await w.pay(o, "7.00", "Bar Fehlt");
+    await w.pay(o, "8.00", "Bar Weg", 0, "13:00:00");
+    expect(await w.spent(o)).toBe(0);
+    await w.ok(o, "POST", `/sources/${await w.eventOf(o, "Bar Fehlt")}/keep`);
+    await w.ok(o, "DELETE", `/sources/${await w.eventOf(o, "Bar Weg")}`);
+    expect(await w.brief(o)).toEqual(["phone -700 Bar Fehlt"]);
+    expect(await w.spent(o)).toBe(700);
+    expect((await w.pay(o, "8.00", "Bar Weg", 0, "13:00:00")).json.duplicate).toBe(true);
+    expect((await w.rows(o)).length).toBe(1);
+  });
+
+  test("a foreign-currency event is listed, not counted, and matched only by the person", async () => {
+    const w = world(database());
+    const o = "m-eur";
+    await w.setup(o);
+    await w.pay(o, "10.00", "Cafe Paris", 0, "12:00:00", "Muster Card", "EUR");
+    expect((await w.rows(o))[0]).toMatchObject({ held: "foreign" });
+    expect(await w.spent(o)).toBe(0);
+    await w.upload(o, statement([[1, -970, "KAUF PARIS", 0], [2, -1000, "KAUF CHF", 0]]));
+    expect((await w.rows(o)).length).toBe(3);
+    expect(await w.spent(o)).toBe(1970);
+    const event = await w.eventOf(o, "Cafe Paris");
+    expect((await w.call(o, "POST", `/sources/${event}/keep`)).status).toBe(409);
+    await w.ok(o, "POST", `/sources/${event}/merge`, { transactionId: await w.idOf(o, "KAUF PARIS") });
+    expect((await w.rows(o)).length).toBe(2);
+    expect(await w.spent(o)).toBe(1970);
+  });
+});
+
+integration("events: deletion, re-reading and what a person entered", (database) => {
+  test("deleting the statement leaves the event unconfirmed with the category, link and count", async () => {
+    const w = world(database());
+    const o = "d-del";
+    await w.setup(o);
+    await w.pay(o, "80.00", "Pizzeria Roma");
+    const [booking] = await w.rows(o);
+    await w.ok(o, "POST", `/transactions/${booking!.id}/category`, { category: "food.restaurants" });
+    await w.upload(o, statement([[2, 4000, "TWINT MUSTER ANNA"]], -9, 3), "back.pdf");
+    const income = await w.idOf(o, "TWINT MUSTER ANNA");
+    await w.ok(o, "POST", `/transactions/${booking!.id}/reimbursements`, { incomeId: income });
+    expect(await w.spent(o)).toBe(4000);
+    // Confirmed: category and payback move to the statement line.
+    const konto = await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]]));
+    const linked = async () => (await w.sql`select e.text, e.category_id as cat from reimbursements r join transactions e on e.id = r.expense_id where r.household_id = ${hid(w.sql, o)}`).map((r) => `${r.text} ${r.cat}`);
+    expect(await linked()).toEqual(["KAUF Roma food.restaurants"]);
+    expect(await w.spent(o)).toBe(4000);
+    // Deleted: the event is unconfirmed again, and keeps both.
+    await w.ok(o, "DELETE", `/files/${konto}`);
+    expect(await w.brief(o)).toContain("phone -8000 Pizzeria Roma");
+    expect(await linked()).toEqual(["Pizzeria Roma food.restaurants"]);
+    expect(await w.spent(o)).toBe(4000);
+    // And uploading it again confirms it again, once.
+    await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]]), "again.pdf");
+    expect((await w.rows(o)).filter((r) => r.amount === -8000).length).toBe(1);
+    expect(await linked()).toEqual(["KAUF Roma food.restaurants"]);
+    expect(await w.spent(o)).toBe(4000);
+  });
+
+  test("a re-read that loses the line brings the event back, with the newest category; a later read takes it", async () => {
+    const w = world(database());
+    const o = "d-reparse";
+    await w.setup(o);
+    await w.pay(o, "80.00", "Pizzeria Roma");
+    const id = await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]]));
+    const line = await w.idOf(o, "KAUF Roma");
+    await w.ok(o, "POST", `/transactions/${line}/category`, { category: "food.restaurants" });
+    await w.parse(id, statement([[1, -100, "Gebuehr"]]));
+    let [ev] = (await w.rows(o)).filter((r) => r.phone);
+    expect(ev).toMatchObject({ cat: "food.restaurants", held: "uncovered" });
+    await w.ok(o, "POST", `/transactions/${ev!.id}/category`, { category: "food.groceries" });
+    await w.parse(id, statement([[1, -8000, "KAUF Roma", 0]]));
+    expect((await w.rows(o)).map((r) => [r.phone, r.amount, r.cat])).toEqual([[false, -8000, "food.groceries"]]);
+    expect(await w.spent(o)).toBe(8000);
+  });
+
+  test("a payback linked to an unconfirmed booking survives a re-read of the payback's file", async () => {
+    const w = world(database());
+    const o = "d-link";
+    await w.setup(o);
+    await w.pay(o, "80.00", "Pizzeria Roma");
+    const back = statement([[2, 4000, "TWINT MUSTER ANNA"]], -9, 3);
+    const file = await w.upload(o, back);
+    await w.ok(o, "POST", `/transactions/${await w.idOf(o, "Pizzeria Roma")}/reimbursements`, { incomeId: await w.idOf(o, "TWINT MUSTER ANNA") });
+    await w.parse(file, back);
+    expect((await w.sql`select count(*)::int n from reimbursements where household_id = ${hid(w.sql, o)}`)[0]!.n).toBe(1);
+    expect(await w.spent(o)).toBe(4000);
+  });
+
+  test("a file of a scan, a CSV or camt.053 confirms an event the same way", async () => {
+    const w = world(database());
+    const o = "d-kind";
+    await w.setup(o);
+    await w.pay(o, "80.00", "Pizzeria Roma");
+    const id = await w.file(o, "export.csv");
+    const { householdId } = await asOwner(w.sql, o);
+    await w.sql`update files set kind = 'csv' where id = ${id}`;
+    await w.sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, dedupe_key) select ${householdId}, id, ${id}, ${at(1)}, -8000, 'Roma', 'csv-1' from accounts where household_id = ${householdId}`;
+    await workerRun(appOf(w.sql), householdId)((tx) => db(tx).transaction((d) => settle(d, householdId)));
+    expect((await w.sources(o)).map((s) => s.kind)).toEqual(["csv", "wallet"]);
+    expect(await w.spent(o)).toBe(8000);
+  });
+
+  test("changed wording on a re-read keeps one booking", async () => {
+    const w = world(database());
+    const o = "d-word";
+    await w.setup(o);
+    await w.pay(o, "80.00", "Pizzeria Roma");
+    const id = await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]]));
+    await w.sql`update parses set parser_version = 'older' where file_id = ${id} and current`;
+    await w.parse(id, statement([[1, -8000, "Kauf Pizzeria Roma Bern", 0]]));
+    expect((await w.rows(o)).length).toBe(1);
+    expect(await w.spent(o)).toBe(8000);
+  });
+
+  test("an applied receipt follows the booking both ways and is one of its sources", async () => {
+    const w = world(database());
+    const o = "d-receipt";
+    await w.setup(o);
+    await w.pay(o, "80.00", "Pizzeria Roma");
+    const [booking] = await w.rows(o);
+    const photo = await w.file(o, "beleg.jpg");
+    const { householdId, userId } = await asOwner(w.sql, o);
+    await w.sql`insert into receipts (household_id, private_to, file_id, transaction_id, account_id, status, total, merchant, provider, model, prompt_version, items)
+      select ${householdId}, ${userId}, ${photo}, t.id, t.account_id, 'applied', 8000, 'Pizzeria Roma', 'p', 'm', 'v', '[{"name":"Pizza","amount":8000,"categoryId":null}]'::jsonb from transactions t where t.id = ${booking!.id}`;
+    const kinds = async () => (await w.sql`select kind from booking_sources where household_id = ${householdId} and transaction_id is not null order by kind`).map((r) => r.kind);
+    expect(await kinds()).toEqual(["receipt", "wallet"]);
+    const konto = await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]]));
+    expect(await kinds()).toEqual(["receipt", "statement", "wallet"]);
+    await w.ok(o, "DELETE", `/files/${konto}`);
+    expect(await kinds()).toEqual(["receipt", "wallet"]);
+    expect((await w.sql`select transaction_id from receipts where file_id = ${photo}`)[0]!.transaction_id).toBe((await w.rows(o))[0]!.id);
+    expect(await w.spent(o)).toBe(8000);
+  });
+
+  test("revoking a token can remove what it created; the statement booking stays", async () => {
+    const w = world(database());
+    const o = "d-revoke";
+    await w.setup(o);
+    await w.pay(o, "80.00", "Pizzeria Roma");
+    await w.pay(o, "3.00", "Kiosk");
+    await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]], -9, 3));
+    const [t] = (await w.ok(o, "GET", "/tokens")).tokens;
+    await w.ok(o, "DELETE", `/tokens/${t.id}?remove=1`);
+    expect(await w.brief(o)).toHaveLength(1);
+    expect((await w.sources(o)).map((s) => s.kind)).toEqual(["statement"]);
+    expect(await w.spent(o)).toBe(8000);
+  });
+
+  test("the confirmation of a payment is a source of the one booking it names", async () => {
+    const w = world(database());
+    const o = "d-conf";
+    await w.setup(o);
+    const confirmation = { kind: "evidence", doc: "payment_confirmation", date: at(1), fields: { payments: 1, total: 8000, recipient: "Pizzeria Roma" }, boxes: [], checks: [], reconciled: true, txns: [], holdings: [], trades: [] } as unknown as ParsedDoc;
+    const conf = await w.upload(o, confirmation, "cre.pdf");
+    await w.upload(o, statement([[1, -8000, "Zahlung"]]));
+    const kinds = async () => (await w.sources(o)).map((s) => s.kind);
+    expect(await kinds()).toEqual(["confirmation", "statement"]);
+    await w.ok(o, "DELETE", `/files/${conf}`);
+    expect(await kinds()).toEqual(["statement"]);
+  });
+
+  test("the worker's settle job is idempotent", async () => {
+    const w = world(database());
+    const o = "d-job";
+    await w.setup(o);
+    await w.pay(o, "80.00", "Pizzeria Roma");
+    await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]]));
+    const before = await w.rows(o);
+    const { householdId } = await asOwner(w.sql, o);
+    await workerRun(appOf(w.sql), householdId)((tx) => db(tx).transaction((d) => settle(d, householdId)));
+    expect(await w.rows(o)).toEqual(before);
+  });
+});
+
+integration("events: upgrading a database that has bookings", (database) => {
+  test("026 backfills a source for every booking and applied receipt, changing nothing else", async () => {
+    const { sql, owner } = database();
+    await migrateBefore(owner, "026");
+    const [h] = await sql`insert into households (name, legacy_owner) values ('up', 'up') returning id`;
+    const [u] = await sql`insert into users (username) values ('up') returning id`;
+    const file = async (n: string, kind: string) => (await sql`insert into files (household_id, sha256, name, mime, size, kind) values (${h!.id}, ${n}, ${n}, 'x', 1, ${kind}) returning id`)[0]!.id as string;
+    const [a] = await sql`insert into accounts (household_id, kind, number) values (${h!.id}, 'account', ${IBAN}) returning id`;
+    const txn = async (f: string, n: number) => (await sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, dedupe_key) values (${h!.id}, ${a!.id}, ${f}, '2025-01-10', ${-n}, 'Pizzeria Roma', ${"k" + n}) returning id`)[0]!.id as string;
+    const pdf = await txn(await file("a.pdf", "rep"), 100);
+    await txn(await file("b.xml", "camt053"), 200);
+    await txn(await file("c.csv", "csv"), 300);
+    await sql`insert into receipts (household_id, file_id, transaction_id, status, total, provider, model, prompt_version) values (${h!.id}, ${await file("r.jpg", "receipt")}, ${pdf}, 'applied', 100, 'p', 'm', 'v')`;
+    await sql`insert into ingest_tokens (household_id, user_id, name, token_hash) values (${h!.id}, ${u!.id}, 'old', 'h')`;
+    const snapshot = async () => (await sql`select id, file_id, amount::text, text, counterparty from transactions order by amount`).map((r) => ({ ...r }));
+    const before = await snapshot();
+    await migrate(owner);
+    expect(await snapshot()).toEqual(before);
+    expect((await sql`select kind, amount::text from booking_sources order by amount, kind`).map((r) => `${r.kind} ${r.amount}`)).toEqual(["receipt -100", "statement -100", "camt053 -200", "csv -300"]);
+    expect((await sql`select scope from ingest_tokens`)[0]!.scope).toBe("upload");
+    expect((await sql`select count(*)::int n from transactions where held is not null`)[0]!.n).toBe(0);
+  });
+}, { migrate: false });
+
+integration("events: two members, private by default", (database) => {
+  test("the other member sees neither the event nor its name, and may delete the shared statement", async () => {
+    const w = world(database());
+    await w.setup("p-ann");
+    const ann = await asOwner(w.sql, "p-ann");
+    // A second member of Ann's household.
+    const ben = await asOwner(w.sql, "p-ben");
+    await w.sql`delete from memberships where user_id = ${ben.userId}`;
+    await w.sql`insert into memberships (household_id, user_id, role) values (${ann.householdId}, ${ben.userId}, 'member')`;
+    await w.pay("p-ann", "80.00", "Geheime Bar");
+    expect((await w.ok("p-ben", "GET", "/bookings")).total).toBe(0);
+    const konto = await w.upload("p-ann", statement([[1, -8000, "KAUF Roma", 0]]));
+    const seen = await w.ok("p-ben", "GET", "/bookings");
+    expect(seen.total).toBe(1);
+    expect(JSON.stringify(seen)).not.toContain("Geheime");
+    const detail = await w.ok("p-ben", "GET", `/transactions/${seen.rows[0].id}`);
+    expect(JSON.stringify(detail)).not.toContain("Geheime");
+    const event = await w.eventOf("p-ann", "Geheime Bar");
+    for (const [method, path] of [["POST", "split"], ["POST", "keep"], ["DELETE", ""]] as const) expect((await w.call("p-ben", method, `/sources/${event}${path && `/${path}`}`)).status).toBe(404);
+    // Ben's own equal payment cannot take the line Ann's event holds; it is not counted twice either.
+    await w.assign("p-ben");
+    await w.pay("p-ben", "80.00", "Bens Kauf");
+    expect((await w.ok("p-ben", "GET", "/bookings")).out).toBe("8000");
+    await w.ok("p-ben", "DELETE", `/files/${konto}`);
+    expect((await w.ok("p-ann", "GET", "/bookings")).out).toBe("8000");
+    expect((await w.ok("p-ben", "GET", "/bookings")).out).toBe("8000");
+    expect(JSON.stringify(await w.ok("p-ben", "GET", "/bookings"))).not.toContain("Geheime");
+  });
+
+  test("an account made private holds back the other member's event, without publishing or losing it", async () => {
+    const w = world(database());
+    await w.setup("q-ann");
+    const ann = await asOwner(w.sql, "q-ann");
+    const ben = await asOwner(w.sql, "q-ben");
+    await w.sql`delete from memberships where user_id = ${ben.userId}`;
+    await w.sql`insert into memberships (household_id, user_id, role) values (${ann.householdId}, ${ben.userId}, 'member')`;
+    await w.assign("q-ben");
+    await w.pay("q-ben", "9.00", "Bens Kauf");
+    await w.pay("q-ann", "4.00", "Anns Kauf", 0, "13:00:00");
+    const [a] = await w.sql`select id from accounts where household_id = ${ann.householdId}`;
+    await w.ok("q-ann", "PATCH", `/accounts/${a!.id}/privacy`, { private: true });
+    expect((await w.ok("q-ben", "GET", "/bookings")).out).toBe("0");
+    expect((await w.ok("q-ann", "GET", "/bookings")).out).toBe("400");
+    await w.ok("q-ann", "PATCH", `/accounts/${a!.id}/privacy`, { private: false });
+    expect((await w.ok("q-ben", "GET", "/bookings")).out).toBe("900");
+    expect((await w.ok("q-ann", "GET", "/bookings")).out).toBe("400");
+  });
+});

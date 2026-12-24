@@ -64,6 +64,9 @@ export function visibleTo(t: InHousehold & { privateTo?: AnyPgColumn }, househol
   return and(mine, viewer === null ? isNull(t.privateTo) : or(isNull(t.privateTo), eq(t.privateTo, viewer)));
 }
 
+/** False for a booking that is listed but not counted (RFC 0010: `held`). Every total puts this in its where clause. */
+export const counted = (t: { held: AnyPgColumn }) => isNull(t.held);
+
 /**
  * Income bookings whose payback link the caller may count: the link, its expense and its income are
  * all visible. A link to somebody's private expense is ignored, so the shared income stays income.
@@ -77,7 +80,7 @@ export function visibleIncomeIds(d: Db, ctx: Ctx) {
     .from(r)
     .innerJoin(e, eq(e.id, r.expenseId))
     .innerJoin(i, eq(i.id, r.incomeId))
-    .where(and(visible(r, ctx), visible(e, ctx), visible(i, ctx)));
+    .where(and(visible(r, ctx), visible(e, ctx), visible(i, ctx), counted(e), counted(i)));
 }
 
 /**
