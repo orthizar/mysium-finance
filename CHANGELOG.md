@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/orthizar/mysium-finance/compare/v0.6.0...v0.7.0) (2026-12-24)
+
+
+### Features
+
+* **web:** new design: four tabs, data tables, insights and a document page ([#160](https://github.com/orthizar/mysium-finance/issues/160)) ([e1c82e4](https://github.com/orthizar/mysium-finance/commit/e1c82e413eef4be2ae364504ff795071765ef541))
+
 ## [0.6.0](https://github.com/orthizar/mysium-finance/compare/v0.5.0...v0.6.0) (2026-12-24)
 
 
