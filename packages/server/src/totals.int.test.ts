@@ -113,14 +113,16 @@ integration("every total of one month agrees with the hand arithmetic", (db) => 
 
     // Top merchants are the same money as the categories: netted of paybacks, refunds and the split.
     const { merchants } = await get<{ merchants: { merchant: string; category: string; spent: string; n: number }[] }>("/spending?from=2026-03&to=2026-03");
+    // The refund at coop is money back, not a second visit. The kiosk booking has no category yet
+    // and is listed as uncategorised, which is where the categories count it.
     expect(merchants.map((m) => [m.merchant, m.category, m.spent, m.n])).toEqual([
       ["vermieter", "housing.rent", "100000", 1],
-      ["coop", "food.groceries", "25000", 2],
+      ["coop", "food.groceries", "25000", 1],
       ["migros", "food.groceries", "7000", 1],
       ["pizzeria roma", "food.restaurants", "5000", 1],
       ["migros", "shopping.general", "3000", 1],
       ["kiosk", "other.uncategorised", "2500", 1],
-    ].filter((m) => m[0] !== "kiosk")); // no category was ever set on the kiosk booking
+    ]);
 
     // Transactions counts money as booked, transfers included; the CSV holds the same rows.
     const page = await get<{ total: number; in: string; out: string; days: Record<string, string> }>("/bookings?month=2026-03&size=100");
@@ -138,6 +140,12 @@ integration("every total of one month agrees with the hand arithmetic", (db) => 
       expect(shop.rows.map((r) => r.id)).toEqual([split]);
       expect((await get<{ ids: string[] }>(`/bookings/ids?month=2026-03&category=${category}`)).ids).toEqual([split]);
     }
+
+    // A booking split entirely away from its own category is no longer listed under it.
+    await sql`update receipts set items = ${sql.json([{ name: "b", amount: 10000, categoryId: "shopping.general" }])} where transaction_id = ${split}`;
+    const under = async (category: string) => (await get<{ ids: string[] }>(`/bookings/ids?month=2026-03&category=${category}`)).ids;
+    expect(await under("food")).not.toContain(split);
+    expect(await under("shopping")).toEqual([split]);
 
     // The monthly summary agrees on income and spending.
     const summary = await get<{ months: { month: string; income: string; spending: string; saved: string }[] }>("/summary/monthly");

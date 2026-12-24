@@ -45,12 +45,13 @@ function filters(p: Query) {
   const dir = one(p, "dir");
   if (dir === "in") conds.push(gt(transactions.amount, 0n));
   if (dir === "out") conds.push(lt(transactions.amount, 0n));
-  // A group id ("food") takes all its categories. A receipt's split counts in its parts' categories,
-  // where the figures that link here counted it.
+  // A group id ("food") takes all its categories. A booking split by its receipt is found under its
+  // parts' categories only, where the figures that link here counted it.
   const cats = (p.category ?? []).filter((c) => VALID.has(c));
   const among = (id: orm.SQLWrapper) => or(inArray(id, cats), inArray(q`split_part(${id}, '.', 1)`, cats));
   const part = receiptParts;
-  if (cats.length) conds.push(or(among(categoryId), q`exists (select 1 from ${part} where ${part.transactionId} = ${transactions.id} and ${among(q`${part.categoryId}`)})`));
+  const parts = q`select 1 from ${part} where ${part.transactionId} = ${transactions.id}`;
+  if (cats.length) conds.push(or(and(q`not exists (${parts})`, among(categoryId)), q`exists (${parts} and ${among(q`${part.categoryId}`)})`));
   const accts = (p.acct ?? []).filter((a) => UUID.test(a));
   if (accts.length) conds.push(inArray(transactions.accountId, accts));
   const min = wholeRappen(one(p, "min"));

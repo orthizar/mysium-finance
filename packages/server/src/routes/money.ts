@@ -41,6 +41,7 @@ function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
         booking_date: t.bookingDate,
         category_id: q<string | null>`coalesce(${p.categoryId}, ${t.categoryId})`.as("category_id"),
         merchant: t.merchant,
+        booked: q<string>`${t.amount}`.as("booked"),
         amount: q<string>`case when ${p.total} is null then ${net} else ${share(p.upto)} - ${share(p.before)} end`.as("amount"),
       })
       .from(t)
@@ -147,22 +148,25 @@ export function money() {
       .from(net)
       .groupBy(q`1`, q`2`)
       .orderBy(q`1`, q`2`);
-    // The same net money as the categories, so no merchant can be larger than its category.
+    // The same netted rows as the categories. A merchant can still exceed its category: another
+    // merchant's refund lowers the category, and is no merchant money went to.
+    const merchantCategory = q<string>`coalesce(${net.category_id}, 'other.uncategorised')`;
     const merchants = await d
       .with(net)
       .select({
         merchant: net.merchant,
-        category: net.category_id,
+        category: merchantCategory,
         spent: q<string>`-sum(${net.amount})::bigint`,
-        n: q<number>`count(distinct ${net.id})::int`,
+        // Bookings that paid: a refund is not a visit.
+        n: q<number>`count(distinct ${net.id}) filter (where ${net.booked} < 0)::int`,
       })
       .from(net)
-      .innerJoin(categories, and(eq(categories.id, net.category_id), categoriesOf(ctx.householdId)))
+      .innerJoin(categories, and(eq(categories.id, merchantCategory), categoriesOf(ctx.householdId)))
       .where(eq(categories.kind, "expense"))
-      .groupBy(net.merchant, net.category_id)
+      .groupBy(net.merchant, merchantCategory)
       // What came back in full is not a merchant money went to.
       .having(q`sum(${net.amount}) < 0`)
-      .orderBy(q`3 desc`, net.merchant, net.category_id)
+      .orderBy(q`3 desc`, net.merchant, merchantCategory)
       .limit(25);
     return c.json({ from, to, rows: bigintsToStrings(rows), merchants: bigintsToStrings(merchants) });
   });
