@@ -141,7 +141,7 @@ export function DocumentView({
           )}
           {mime.startsWith("image/") && (
             <div className="relative overflow-hidden rounded-lg border border-border">
-              <img src={`/api/files/${fileId}/raw`} alt="Uploaded document" className="h-auto w-full" />
+              <img src={`/api/files/${fileId}/raw`} alt="Uploaded document" width={pages[0]?.width} height={pages[0]?.height} className="h-auto w-full" />
               {pages[0] && highlights(0)}
             </div>
           )}
