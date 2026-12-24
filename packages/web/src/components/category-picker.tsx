@@ -10,7 +10,7 @@ export interface Option {
 }
 
 /** Choose a category; optionally remember it for every booking at this merchant. */
-export function CategoryPicker({ txnId, value, options, groups, merchant }: { txnId: string; value: string | null; options: Option[]; groups: Option[]; merchant?: string | null }) {
+export function CategoryPicker({ txnId, value, options, groups, merchant, similar: forced }: { txnId: string; value: string | null; options: Option[]; groups: Option[]; merchant?: string | null; /** Decided by the caller, instead of the checkbox here. */ similar?: boolean }) {
   const router = useRouter();
   const [similar, setSimilar] = useState(true);
   const [pending, start] = useTransition();
@@ -18,7 +18,7 @@ export function CategoryPicker({ txnId, value, options, groups, merchant }: { tx
   const save = (category: string) =>
     start(async () => {
       setError(undefined);
-      const r = await call("POST", `/transactions/${txnId}/category`, { category, similar });
+      const r = await call("POST", `/transactions/${txnId}/category`, { category, similar: forced ?? similar });
       if (!r.ok) setError(saveError(r));
       else router.refresh();
     });

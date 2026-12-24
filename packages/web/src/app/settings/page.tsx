@@ -1,11 +1,20 @@
 import { existsSync } from "node:fs";
-import Link from "next/link";
 import { backendJson } from "@/lib/api";
+import { Page, PageHeader } from "@/components/ui/page";
+import { Row, RowList } from "@/components/ui/row";
+import { Section } from "@/components/ui/section";
 import { SHORTCUT_PATH } from "@/lib/shortcut";
 import { StorageCheck, type StorageReport } from "./storage-check";
 import { Tokens, type Token } from "./tokens";
 
 export const metadata = { title: "Settings" };
+
+const LINKS = [
+  { href: "/settings/household", title: "Household", about: "Who shares these accounts, and reading documents with a model" },
+  { href: "/settings/accounts", title: "Accounts", about: "Which accounts stay private" },
+  { href: "/insights/investments", title: "Investments and prices", about: "Holdings and their prices" },
+  { href: "/settings/csv", title: "CSV mappings", about: "Describe your bank\u2019s CSV export once, so uploads of it can be read and checked" },
+];
 
 export default async function Settings() {
   const [{ tokens }, { storage }] = await Promise.all([
@@ -14,37 +23,23 @@ export default async function Settings() {
   ]);
   const signed = existsSync(SHORTCUT_PATH);
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Settings</h1>
+    <Page className="max-w-2xl">
+      <PageHeader title="Settings" />
 
-      <section className="space-y-2 rounded-xl border border-border bg-card p-4">
-        <h2 className="font-medium">Household</h2>
-        <p className="text-sm text-muted-foreground">See who shares these accounts, add or remove people, and choose which accounts stay private.</p>
-        <div className="flex flex-wrap gap-2 text-sm">
-          <Link href="/settings/household" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4">
-            Manage household
-          </Link>
-          <Link href="/settings/accounts" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4">
-            Accounts
-          </Link>
-          <Link href="/insights/investments" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4">
-            Investments and prices
-          </Link>
-        </div>
-      </section>
+      <Section inset="list" aria-label="Manage">
+        <RowList>
+          {LINKS.map((l) => (
+            <Row key={l.href} href={l.href} trailing={<span aria-hidden>›</span>}>
+              <p className="font-medium">{l.title}</p>
+              <p className="text-sm text-muted-foreground">{l.about}</p>
+            </Row>
+          ))}
+        </RowList>
+      </Section>
 
       {storage !== undefined && <StorageCheck report={storage} />}
 
-      <section className="space-y-2 rounded-xl border border-border bg-card p-4">
-        <h2 className="font-medium">CSV imports</h2>
-        <p className="text-sm text-muted-foreground">Describe your bank’s CSV export once, so that uploads of it can be read and checked.</p>
-        <Link href="/settings/csv" className="inline-flex min-h-11 items-center rounded-lg border border-border px-4 text-sm">
-          CSV mappings
-        </Link>
-      </section>
-
-      <section className="space-y-3 rounded-xl border border-border bg-card p-4">
-        <h2 className="font-medium">Share from iPhone</h2>
+      <Section title="Share from iPhone" className="space-y-3">
         <p className="text-sm text-muted-foreground">
           The Mysium Finance shortcut appears in the share sheet for PDFs and photos and uploads them here. Each
           device gets its own token, which only allows uploading and can be revoked below.
@@ -69,9 +64,9 @@ export default async function Settings() {
             sign it on a Mac with <code>scripts/sign-shortcut.sh</code>, and mount the result at <code>{SHORTCUT_PATH}</code>.
           </p>
         )}
-      </section>
+      </Section>
 
       <Tokens initial={tokens} />
-    </div>
+    </Page>
   );
 }

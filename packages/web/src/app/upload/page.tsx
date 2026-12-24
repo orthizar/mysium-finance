@@ -1,6 +1,8 @@
 import { unstable_rethrow } from "next/navigation";
 import { backend } from "@/lib/api";
-import { Uploader } from "./uploader";
+import { Page, PageHeader } from "@/components/ui/page";
+import { Section } from "@/components/ui/section";
+import { Uploader } from "@/components/upload/uploader";
 
 export const metadata = { title: "Upload" };
 
@@ -17,10 +19,11 @@ async function mappingNames(): Promise<string[]> {
 
 export default async function Upload() {
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Upload</h1>
-      <p className="text-muted-foreground">PostFinance PDFs, a ZIP export, or a photo of a receipt. Files already uploaded are skipped.</p>
-      <Uploader mappings={await mappingNames()} />
-    </div>
+    <Page className="max-w-xl">
+      <PageHeader title="Upload" />
+      <Section>
+        <Uploader mappings={await mappingNames()} />
+      </Section>
+    </Page>
   );
 }

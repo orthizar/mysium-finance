@@ -2,10 +2,11 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { buttonClass } from "@/components/ui/button";
+import { UploadButton } from "@/components/upload/upload-button";
 import { cx } from "@/lib/cx";
 import { PERIOD_ROUTES } from "@/lib/period";
 
-/** The four tabs (UI rework spec section 3). Settings and Upload are utilities, not tabs. */
+/** The four tabs (UI rework spec section 3). Settings and Upload (a sheet) are utilities, not tabs. */
 const TABS = [
   { href: "/", label: "Overview", icon: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" },
   { href: "/insights", label: "Insights", icon: "M4 20V10M10 20V4M16 20v-8M22 20H2" },
@@ -44,10 +45,9 @@ export function Nav() {
       <header className="sticky top-0 z-20 border-b border-border bg-background/80 pt-[env(safe-area-inset-top)] backdrop-blur-xl lg:hidden">
         <div className="flex h-14 items-center gap-2 px-4">
           <Brand />
-          <Link href="/upload" aria-current={current("/upload")} className={buttonClass({ variant: "primary", className: "ml-auto" })}>
+          <UploadButton className="ml-auto">
             <Icon d={UPLOAD} />
-            Upload
-          </Link>
+          </UploadButton>
           <Link href="/settings" aria-label="Settings" aria-current={settings} className={buttonClass({ variant: "ghost", size: "icon", className: "aria-[current=page]:text-brand-ink" })}>
             <Icon d={SETTINGS} />
           </Link>
@@ -75,10 +75,9 @@ export function Nav() {
           ))}
         </nav>
         <div className="mt-auto grid gap-2">
-          <Link href="/upload" aria-current={current("/upload")} className={buttonClass({ variant: "primary" })}>
+          <UploadButton>
             <Icon d={UPLOAD} />
-            Upload
-          </Link>
+          </UploadButton>
           <Link href="/settings" aria-current={settings} className={buttonClass({ variant: "ghost", className: "justify-start! aria-[current=page]:text-brand-ink" })}>
             <Icon d={SETTINGS} />
             Settings

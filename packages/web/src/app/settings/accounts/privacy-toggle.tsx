@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { call } from "@/lib/call";
+import { Button } from "@/components/ui/button";
 import { SIGN_IN_AGAIN, errorMessage, numberLabel, privacyAction, type Account } from "@/lib/household";
 
 export function PrivacyToggle({ account }: { account: Account }) {
@@ -31,10 +32,10 @@ export function PrivacyToggle({ account }: { account: Account }) {
 
   return (
     <div className="space-y-1">
-      <button type="button" onClick={() => setOpen(true)} className="min-h-11 rounded-lg border border-border px-3 text-sm">
+      <Button onClick={() => setOpen(true)}>
         {toPrivate ? "Make private" : "Make shared"}
         <span className="sr-only"> for the account {numberLabel(account.number)}</span>
-      </button>
+      </Button>
       {error && (
         <p role="alert" className="text-sm text-critical-ink">
           {error}
