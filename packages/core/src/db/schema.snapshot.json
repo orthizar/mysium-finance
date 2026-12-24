@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "3edfa90d-75e2-48c2-8ec1-4129742aa4ce",
+  "id": "b9d95a1a-4a2d-42e8-b8c0-a154c76ef0c0",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -2992,6 +2992,19 @@
       "schema": "public",
       "table": "booking_sources",
       "name": "idempotency_key",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "booking_sources",
+      "name": "chosen_key",
       "type": "text",
       "typeSchema": null,
       "notNull": false,

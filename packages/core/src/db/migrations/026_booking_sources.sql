@@ -35,6 +35,8 @@ create table if not exists booking_sources (
   card text,
   account_id uuid constraint booking_sources_account_id_fkey references accounts(id) on delete set null,
   idempotency_key text,
+  -- The dedupe key of the line the person chose: taken again when its file is read again.
+  chosen_key text,
   -- The person said this is a payment of its own: never matched to a statement line again.
   separate boolean not null default false,
   -- Deleted by the person; kept so that a retried request does not bring it back.

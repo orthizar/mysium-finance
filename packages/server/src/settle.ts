@@ -34,6 +34,15 @@ export function compatible(e: Pick<Source, "accountId" | "amount" | "currency" |
   return l.bookingDate >= day(e.date, -DAYS_BEFORE) && l.bookingDate <= day(e.date, DAYS_AFTER);
 }
 
+/**
+ * Whether a match may be made without the person: never with a line dated before the purchase. The
+ * day of tolerance backwards only makes such a line a possible duplicate.
+ */
+export const certain = (e: Parameters<typeof compatible>[0], l: Parameters<typeof compatible>[1]) => compatible(e, l) && (l.purchaseDate ?? l.bookingDate) >= e.date;
+
+/** The part of a line's dedupe key that survives a new wording: account, date and amount. */
+const slot = (key: string) => key.split("|").slice(0, 3).join("|") + "|";
+
 export interface Pairing<E, L> {
   event: E;
   line: L;
@@ -108,16 +117,28 @@ async function restore(tx: Tx, hid: string, kept: KeptInput, to: Booking) {
   if (kept.receipt) await moveReceipt(tx, hid, eq(receipts.id, kept.receipt), to, true);
 }
 
-/** Link an applied receipt to `to`, which takes over its privacy, unless `to` has one. */
+/**
+ * Link an applied receipt to `to`, unless `to` has one. A receipt is never published this way: a
+ * private one whose new line others see goes back to review, for the person to apply or not.
+ */
 async function moveReceipt(tx: Tx, hid: string, which: orm.SQL, to: Booking, onlyUnlinked = false) {
   const [taken] = await tx.select({ id: receipts.id }).from(receipts).where(and(eq(receipts.householdId, hid), eq(receipts.transactionId, to.id), eq(receipts.status, "applied")));
   if (taken) return;
-  const moved = await tx
-    .update(receipts)
-    .set({ transactionId: to.id, accountId: to.accountId, privateTo: to.privateTo })
-    .where(and(eq(receipts.householdId, hid), which, eq(receipts.status, "applied"), onlyUnlinked ? isNull(receipts.transactionId) : undefined))
-    .returning({ file: receipts.fileId });
-  for (const r of moved) await tx.update(files).set({ privateTo: to.privateTo }).where(and(eq(files.id, r.file), eq(files.householdId, hid)));
+  const found = await tx
+    .select({ id: receipts.id, file: receipts.fileId, privateTo: receipts.privateTo })
+    .from(receipts)
+    .where(and(eq(receipts.householdId, hid), which, eq(receipts.status, "applied"), onlyUnlinked ? isNull(receipts.transactionId) : undefined));
+  for (const r of found) {
+    const mine = and(eq(receipts.id, r.id), eq(receipts.householdId, hid));
+    if (r.privateTo !== null && r.privateTo !== to.privateTo) {
+      await tx.update(receipts).set({ status: "review", transactionId: null, accountId: null }).where(mine);
+      continue;
+    }
+    // A statement line of a private account narrows a shared receipt; a phone booking changes nothing.
+    const privateTo = to.fileId && to.privateTo ? to.privateTo : r.privateTo;
+    await tx.update(receipts).set({ transactionId: to.id, accountId: to.accountId, privateTo }).where(mine);
+    if (privateTo !== r.privateTo) await tx.update(files).set({ privateTo }).where(and(eq(files.id, r.file), eq(files.householdId, hid)));
+  }
 }
 
 /** Delete an event's own booking, first moving what was entered on it to `to`. The phone's entry wins. */
@@ -212,16 +233,51 @@ async function linkConfirmations(tx: Tx, hid: string) {
   }
 }
 
-/** Bring the household's bookings in line with its sources. Household-wide: run it as the worker. */
-export async function settle(tx: Tx, hid: string) {
-  await lockReparse(tx, hid);
-  await linkConfirmations(tx, hid);
-  const load = () =>
-    tx
-      .select()
+/** Events further apart than this can never want the same line. */
+const APART = DAYS_BEFORE + DAYS_AFTER;
+
+/**
+ * The events a new one can change: those not on a statement line, of its account and amount, near it
+ * in date directly or through each other. Lines and statements did not change, so nothing else can.
+ */
+async function around(tx: Tx, hid: string, id: string): Promise<Source[]> {
+  const [me] = await tx.select().from(bookingSources).where(and(eq(bookingSources.id, id), eq(bookingSources.householdId, hid)));
+  if (!me?.accountId) return [];
+  const peers = (
+    await tx
+      .select({ source: bookingSources })
       .from(bookingSources)
-      .where(and(eq(bookingSources.householdId, hid), inArray(bookingSources.kind, [...PHONE_SOURCES])))
-      .orderBy(bookingSources.date, bookingSources.occurredAt, bookingSources.createdAt, bookingSources.id);
+      .leftJoin(transactions, eq(transactions.id, bookingSources.transactionId))
+      .where(and(eq(bookingSources.householdId, hid), inArray(bookingSources.kind, [...PHONE_SOURCES]), eq(bookingSources.accountId, me.accountId), eq(bookingSources.amount, me.amount), isNull(transactions.fileId)))
+      .orderBy(bookingSources.date, bookingSources.occurredAt, bookingSources.createdAt, bookingSources.id)
+  ).map((p) => p.source);
+  let cluster: Source[] = [];
+  for (const e of peers) {
+    const last = cluster.at(-1);
+    if (last && e.date > day(last.date, APART)) {
+      if (cluster.some((c) => c.id === id)) break;
+      cluster = [];
+    }
+    cluster.push(e);
+  }
+  return cluster;
+}
+
+/**
+ * Bring the household's bookings in line with its sources. Household-wide: run it as the worker.
+ * `added`: only a new event arrived, so only what it can change is looked at.
+ */
+export async function settle(tx: Tx, hid: string, added?: string) {
+  await lockReparse(tx, hid);
+  if (!added) await linkConfirmations(tx, hid);
+  const load = () =>
+    added
+      ? around(tx, hid, added)
+      : tx
+          .select()
+          .from(bookingSources)
+          .where(and(eq(bookingSources.householdId, hid), inArray(bookingSources.kind, [...PHONE_SOURCES])))
+          .orderBy(bookingSources.date, bookingSources.occurredAt, bookingSources.createdAt, bookingSources.id);
   let events = await load();
   if (!events.length) return;
   const accts = new Map<string, Account>((await tx.select({ id: accounts.id, privateTo: accounts.privateTo }).from(accounts).where(eq(accounts.householdId, hid))).map((a) => [a.id, a]));
@@ -246,20 +302,47 @@ export async function settle(tx: Tx, hid: string) {
   const lineOrOwn = events.flatMap((e) => (e.transactionId ? [e.transactionId] : []));
   const booked = new Map((lineOrOwn.length ? await tx.select({ id: transactions.id, fileId: transactions.fileId }).from(transactions).where(inArray(transactions.id, lineOrOwn)) : []).map((t) => [t.id, t.fileId]));
   let open = events.filter((e) => usable(e) && !(e.transactionId && booked.get(e.transactionId)));
-  const freeLines = async () => {
+  if (!open.length) return;
+  /** Statement lines no event is on. */
+  const free = (where: orm.SQL | undefined) => {
     const taken = tx.select({ id: bookingSources.transactionId }).from(bookingSources).where(and(eq(bookingSources.householdId, hid), inArray(bookingSources.kind, [...PHONE_SOURCES]), isNotNull(bookingSources.transactionId)));
-    const amounts = [...new Set(open.map((e) => e.amount))];
-    if (!amounts.length) return [];
     return tx
       .select()
       .from(transactions)
-      .where(and(eq(transactions.householdId, hid), isNotNull(transactions.fileId), inArray(transactions.amount, amounts), orm.notInArray(transactions.id, taken)))
+      .where(and(eq(transactions.householdId, hid), isNotNull(transactions.fileId), orm.notInArray(transactions.id, taken), where))
       .orderBy(transactions.bookingDate, transactions.dedupeKey);
   };
-  const matchable = (e: Source) => !e.separate && e.currency === "CHF";
+  /** Those of the open events' accounts, amounts and days. */
+  const freeLines = async () => {
+    if (!open.length) return [];
+    const dates = open.map((e) => e.date).sort();
+    const on = sql`coalesce(${transactions.purchaseDate}, ${transactions.bookingDate})`;
+    return free(
+      and(
+        inArray(transactions.accountId, [...new Set(open.map((e) => e.accountId!))]),
+        inArray(transactions.amount, [...new Set(open.map((e) => e.amount))]),
+        sql`${on} between ${day(dates[0]!, -DAYS_BEFORE)}::date and ${day(dates.at(-1)!, DAYS_AFTER)}::date`,
+      ),
+    );
+  };
+
+  // What the person chose comes first, whatever the amounts and dates say. A line worded anew is
+  // known by account, date and amount when only one is left there.
+  const unsure = new Set<string>();
+  for (const e of open.filter((e) => e.chosenKey)) {
+    const near = (await free(and(eq(transactions.accountId, e.accountId!), sql`starts_with(${transactions.dedupeKey}, ${slot(e.chosenKey!)})`))).filter((l) => seenBy(l, e));
+    const line = near.find((l) => l.dedupeKey === e.chosenKey) ?? (near.length === 1 ? near[0] : undefined);
+    if (line) {
+      await attach(tx, hid, e, line.id);
+      await tx.update(bookingSources).set({ chosenKey: line.dedupeKey }).where(and(eq(bookingSources.id, e.id), eq(bookingSources.householdId, hid)));
+      open = open.filter((o) => o.id !== e.id);
+    } else if (near.length) unsure.add(e.id);
+  }
+
+  const matchable = (e: Source) => !e.separate && e.currency === "CHF" && !unsure.has(e.id);
   // The same day first: it is evidence enough to settle what the wider window leaves open.
   const sameDay = (e: Source, l: Booking) => compatible(e, l) && (l.purchaseDate ?? l.bookingDate) === e.date;
-  for (const fits of [sameDay, compatible]) {
+  for (const fits of [sameDay, certain]) {
     const found = pairs(open.filter(matchable), await freeLines(), fits, (e) => flat(e.merchant), (l) => flat([l.text, ...l.details].join("\n")));
     for (const { event, line } of found) await attach(tx, hid, event, line.id);
     const done = new Set(found.map((p) => p.event.id));
@@ -271,14 +354,14 @@ export async function settle(tx: Tx, hid: string) {
     ? await tx
         .select({ account: statements.accountId, start: statements.periodStart, end: statements.periodEnd, privateTo: statements.privateTo })
         .from(statements)
-        .where(and(eq(statements.householdId, hid), eq(statements.reconciled, true)))
+        .where(and(eq(statements.householdId, hid), eq(statements.reconciled, true), inArray(statements.accountId, [...new Set(open.map((e) => e.accountId!))])))
     : [];
   for (const e of open) {
     const own = await materialise(tx, hid, e);
     const held =
       e.currency !== "CHF" ? "foreign"
       : e.separate ? null
-      : lines.some((l) => compatible(e, l)) ? "duplicate"
+      : unsure.has(e.id) || lines.some((l) => compatible(e, l)) ? "duplicate"
       : covered(periods.filter((p) => p.account === e.accountId && seenBy(p, e)), e.date, day(e.date, DAYS_AFTER)) ? "uncovered"
       : null;
     if (own.held !== held) await tx.update(transactions).set({ held }).where(and(eq(transactions.id, own.id), eq(transactions.householdId, hid)));

@@ -149,7 +149,11 @@ any order:
   cannot be told apart.
 - A row with `held` set is listed and not counted: `duplicate` (lines could be it, not guessed),
   `uncovered` (statements cover its days up to 7 after and do not contain it), `foreign` (not CHF).
-- The person merges, splits, keeps or deletes. Splitting or keeping ends automatic matching.
+- A line dated before the purchase is never taken without the person.
+- The person merges, splits, keeps or deletes. Splitting or keeping ends automatic matching; a
+  merged line is remembered by its dedupe key and taken again when its file is read again.
+- A receipt is never published by a match: a private one goes back to review on a shared line.
+- A new event re-checks only events of its account and amount near its date.
 - A line that goes (re-read, deleted file) leaves the event unconfirmed again, with its category,
   payback links and receipt.
 

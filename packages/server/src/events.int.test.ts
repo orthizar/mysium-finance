@@ -399,6 +399,8 @@ integration("events: deletion, re-reading and what a person entered", (database)
     const w = world(database());
     const o = "d-receipt";
     await w.setup(o);
+    const me = await asOwner(w.sql, o);
+    await w.sql`update accounts set private_to = ${me.userId} where household_id = ${me.householdId}`;
     await w.pay(o, "80.00", "Pizzeria Roma");
     const [booking] = await w.rows(o);
     const photo = await w.file(o, "beleg.jpg");
@@ -407,7 +409,9 @@ integration("events: deletion, re-reading and what a person entered", (database)
       select ${householdId}, ${userId}, ${photo}, t.id, t.account_id, 'applied', 8000, 'Pizzeria Roma', 'p', 'm', 'v', '[{"name":"Pizza","amount":8000,"categoryId":null}]'::jsonb from transactions t where t.id = ${booking!.id}`;
     const kinds = async () => (await w.sql`select kind from booking_sources where household_id = ${householdId} and transaction_id is not null order by kind`).map((r) => r.kind);
     expect(await kinds()).toEqual(["receipt", "wallet"]);
-    const konto = await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]]));
+    const konto = await w.file(o, "konto.pdf");
+    await w.sql`update files set uploaded_by = ${userId} where id = ${konto}`;
+    await w.parse(konto, statement([[1, -8000, "KAUF Roma", 0]]));
     expect(await kinds()).toEqual(["receipt", "statement", "wallet"]);
     await w.ok(o, "DELETE", `/files/${konto}`);
     expect(await kinds()).toEqual(["receipt", "wallet"]);
@@ -478,6 +482,111 @@ integration("events: upgrading a database that has bookings", (database) => {
     expect((await sql`select count(*)::int n from transactions where held is not null`)[0]!.n).toBe(0);
   });
 }, { migrate: false });
+
+integration("events: review findings", (database) => {
+  test("a line the person chose stays chosen when its file is read again, also with another amount", async () => {
+    const w = world(database());
+    const o = "f-tip";
+    await w.setup(o);
+    await w.pay(o, "20.00", "Muster Laden");
+    const doc = statement([[1, -2200, "KAUF mit Trinkgeld"]]);
+    const id = await w.upload(o, doc);
+    await w.ok(o, "POST", `/sources/${await w.eventOf(o, "Muster Laden")}/merge`, { transactionId: await w.idOf(o, "KAUF mit Trinkgeld") });
+    await w.parse(id, doc);
+    expect((await w.rows(o)).map((r) => [r.phone, r.amount])).toEqual([[false, -2200]]);
+    expect(await w.spent(o)).toBe(2200);
+    // Worded differently by a newer parser: still the one line of that day and amount.
+    await w.sql`update parses set parser_version = 'older' where file_id = ${id} and current`;
+    await w.parse(id, statement([[1, -2200, "Kauf mit Trinkgeld Bern"]]));
+    expect((await w.rows(o)).length).toBe(1);
+    expect(await w.spent(o)).toBe(2200);
+    // Gone with its file, back with it.
+    await w.ok(o, "DELETE", `/files/${id}`);
+    expect((await w.rows(o)).map((r) => [r.phone, r.amount])).toEqual([[true, -2000]]);
+    await w.upload(o, doc, "again.pdf");
+    expect((await w.rows(o)).map((r) => [r.phone, r.amount])).toEqual([[false, -2200]]);
+  });
+
+  test("of two lines that differ, the chosen one is taken again", async () => {
+    const w = world(database());
+    const o = "f-pick";
+    await w.setup(o);
+    await w.pay(o, "20.00", "Muster Laden");
+    const doc = statement([[3, -2000, "Zahlung A"], [4, -2000, "Zahlung B"]]);
+    const id = await w.upload(o, doc);
+    await w.ok(o, "POST", `/sources/${await w.eventOf(o, "Muster Laden")}/merge`, { transactionId: await w.idOf(o, "Zahlung B") });
+    await w.parse(id, doc);
+    expect(await w.brief(o)).toEqual(["file -2000 Zahlung A", "file -2000 Zahlung B"]);
+    const [on] = await w.sql`select t.text from booking_sources s join transactions t on t.id = s.transaction_id where s.kind = 'wallet' and s.household_id = ${hid(w.sql, o)}`;
+    expect(on!.text).toBe("Zahlung B");
+  });
+
+  test("a private receipt is never published by a shared statement line: its split waits for the person", async () => {
+    const w = world(database());
+    const o = "f-receipt";
+    await w.setup(o);
+    await w.pay(o, "80.00", "Pizzeria Roma");
+    const [booking] = await w.rows(o);
+    const { householdId, userId } = await asOwner(w.sql, o);
+    const photo = await w.file(o, "beleg.jpg");
+    await w.sql`update files set private_to = ${userId} where id = ${photo}`;
+    await w.sql`insert into receipts (household_id, private_to, file_id, transaction_id, account_id, status, total, provider, model, prompt_version)
+      select ${householdId}, ${userId}, ${photo}, t.id, t.account_id, 'applied', 8000, 'p', 'm', 'v' from transactions t where t.id = ${booking!.id}`;
+    await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]]));
+    const [r] = await w.sql`select r.status, r.transaction_id, r.private_to, f.private_to as file from receipts r join files f on f.id = r.file_id where r.file_id = ${photo}`;
+    expect({ ...r }).toEqual({ status: "review", transaction_id: null, private_to: userId, file: userId });
+    expect(await w.spent(o)).toBe(8000);
+  });
+
+  test("sharing an account does not publish the receipt on a phone booking", async () => {
+    const w = world(database());
+    const o = "f-toggle";
+    await w.setup(o);
+    await w.pay(o, "80.00", "Pizzeria Roma");
+    const [booking] = await w.rows(o);
+    const { householdId, userId } = await asOwner(w.sql, o);
+    const [a] = await w.sql`select id from accounts where household_id = ${householdId}`;
+    const photo = await w.file(o, "beleg.jpg");
+    await w.sql`update files set private_to = ${userId} where id = ${photo}`;
+    await w.sql`insert into receipts (household_id, private_to, file_id, transaction_id, account_id, status, total, provider, model, prompt_version)
+      values (${householdId}, ${userId}, ${photo}, ${booking!.id}, ${a!.id}, 'applied', 8000, 'p', 'm', 'v')`;
+    await w.ok(o, "PATCH", `/accounts/${a!.id}/privacy`, { private: true });
+    await w.ok(o, "PATCH", `/accounts/${a!.id}/privacy`, { private: false });
+    expect((await w.sql`select private_to from receipts where file_id = ${photo}`)[0]!.private_to).toBe(userId);
+    expect((await w.sql`select private_to from files where id = ${photo}`)[0]!.private_to).toBe(userId);
+  });
+
+  for (const printed of [true, false]) {
+    test(`today's payment is not moved onto yesterday's line (${printed ? "purchase date" : "booking date"} a day before)`, async () => {
+      const w = world(database());
+      const o = `f-yesterday-${printed}`;
+      await w.setup(o);
+      const yesterday: Line = printed ? [-1, -500, "KAUF Kaffee", -1] : [-1, -500, "KAUF Kaffee"];
+      const id = await w.upload(o, statement([yesterday]));
+      await w.pay(o, "5.00", "Kaffee");
+      expect(await w.brief(o)).toEqual([expect.stringMatching(/^file -500/), "phone(duplicate) -500 Kaffee"]);
+      // Today's own line arrives and takes it.
+      await w.parse(id, statement([yesterday, [1, -500, "KAUF Kaffee", 0]]));
+      const on = await w.sql`select t.booking_date::text as date from booking_sources s join transactions t on t.id = s.transaction_id where s.kind = 'wallet' and s.household_id = ${hid(w.sql, o)}`;
+      expect(on.map((r) => r.date)).toEqual([at(1)]);
+      expect(await w.spent(o)).toBe(1000);
+    });
+  }
+
+  test("a new event re-checks only what it can change, not the whole history", async () => {
+    const w = world(database());
+    const o = "f-scope";
+    await w.setup(o);
+    await w.pay(o, "7.00", "Alt");
+    await w.pay(o, "9.00", "Gebucht");
+    await w.upload(o, statement([[1, -900, "KAUF Gebucht", 0]], -9, 3));
+    // Marks no full pass would leave.
+    await w.sql`update transactions set held = 'uncovered' where household_id = ${hid(w.sql, o)} and amount = -700`;
+    await w.sql`update transactions set counterparty = 'unberuehrt' where household_id = ${hid(w.sql, o)} and amount = -900`;
+    await w.pay(o, "5.00", "Neu");
+    expect((await w.rows(o)).map((r) => [r.amount, r.held, r.counterparty === "unberuehrt"])).toEqual(expect.arrayContaining([[-700, "uncovered", false], [-900, null, true], [-500, null, false]]));
+  });
+});
 
 integration("events: two members, private by default", (database) => {
   test("the other member sees neither the event nor its name, and may delete the shared statement", async () => {

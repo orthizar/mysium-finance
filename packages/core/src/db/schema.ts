@@ -637,6 +637,7 @@ export const bookingSources = pgTable(
     card: text(),
     accountId: uuid("account_id"),
     idempotencyKey: text("idempotency_key"),
+    chosenKey: text("chosen_key"),
     separate: boolean().notNull().default(false),
     dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
     kept: jsonb().$type<KeptInput>(),

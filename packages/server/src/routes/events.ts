@@ -50,7 +50,7 @@ export function eventDeps(pool: Sql): EventDeps {
           .returning({ id: bookingSources.id });
         await touch(tx, tok);
         if (added.length) {
-          await settle(tx, tok.householdId);
+          await settle(tx, tok.householdId, added[0]!.id);
           await enqueueCategorise(sql, tok.householdId);
         }
         return { duplicate: !added.length, waiting: !card };
@@ -170,7 +170,7 @@ export function sourceRoutes() {
       if (line.accountId !== event.accountId || date < day(event.date, -MERGE_DAYS.before) || date > day(event.date, MERGE_DAYS.after)) return "no_match";
       const [taken] = await tx.select({ id: bookingSources.id }).from(bookingSources).where(and(eq(bookingSources.transactionId, line.id), inArray(bookingSources.kind, [...PHONE_SOURCES])));
       if (taken) return "line_used";
-      await set(tx, event, { separate: false });
+      await set(tx, event, { separate: false, chosenKey: line.dedupeKey });
       await attach(tx, event.householdId, event, line.id);
     });
   });
@@ -180,7 +180,7 @@ export function sourceRoutes() {
     change(c, async (tx, event, booking) => {
       if (!booking?.fileId) return "not_matched";
       await detach(tx, event.householdId, event);
-      await set(tx, event, { separate: true });
+      await set(tx, event, { separate: true, chosenKey: null });
     }),
   );
 
@@ -189,7 +189,7 @@ export function sourceRoutes() {
     change(c, async (tx, event, booking) => {
       if (booking?.fileId) return "already_matched";
       if (event.currency !== "CHF") return "foreign";
-      await set(tx, event, { separate: true });
+      await set(tx, event, { separate: true, chosenKey: null });
     }),
   );
 
@@ -198,7 +198,7 @@ export function sourceRoutes() {
     change(c, async (tx, event, booking) => {
       if (booking?.fileId) await detach(tx, event.householdId, event);
       else if (booking) await drop(tx, event.householdId, booking.id);
-      await set(tx, event, { dismissedAt: new Date(), transactionId: null, kept: null });
+      await set(tx, event, { dismissedAt: new Date(), transactionId: null, kept: null, chosenKey: null });
     }),
   );
 

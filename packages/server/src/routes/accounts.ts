@@ -93,7 +93,8 @@ export function accountRoutes() {
       const split = await d
         .select({ id: receipts.id, file: receipts.fileId })
         .from(receipts)
-        .where(and(eq(receipts.accountId, id), eq(receipts.status, "applied"), visible(receipts, ctx)));
+        // The receipt on a phone event's booking stays as private as that booking (RFC 0010).
+        .where(and(eq(receipts.accountId, id), eq(receipts.status, "applied"), visible(receipts, ctx), q`not exists (select 1 from ${transactions} where ${transactions.id} = ${receipts.transactionId} and ${transactions.fileId} is null)`));
       if (split.length) {
         await d.update(receipts).set({ privateTo: to }).where(and(inArray(receipts.id, split.map((r) => r.id)), visible(receipts, ctx)));
         await d.update(files).set({ privateTo: to }).where(and(inArray(files.id, split.map((r) => r.file)), visible(files, ctx)));
