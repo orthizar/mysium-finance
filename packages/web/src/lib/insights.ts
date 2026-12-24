@@ -84,21 +84,25 @@ export const change = (spent: number, usual: number | null) => (usual && usual >
 export const savingsRate = (income: number, spending: number) => (income > 0 ? Math.round(((income - spending) * 100) / income) : null);
 
 /**
- * Where the income of `month` went, four parts at most. "Saved" is what was not spent; when spending
- * exceeds income there is none and the parts are shares of the spending.
+ * Where the income of `month` went, four parts at most, summing to the income. "Saved" is the income
+ * not spent. A part that got back more than it spent cannot be a slice: it is listed in `refunds`.
+ * When spending exceeds income (`over`) the parts are shares of the spending.
  */
 export function incomeParts(l: Ledger, month: string) {
   const rows = l.expenses(month);
-  const of = (match: (id: string) => boolean) => Math.max(0, -sum(rows.filter((r) => match(r.category)).map((r) => Number(r.amount))));
+  const net = (label: string, match: (id: string) => boolean) => ({ label, amount: -sum(rows.filter((r) => match(r.category)).map((r) => Number(r.amount))) });
+  const groups = [
+    net("Fixed costs", isFixed),
+    net("Everyday", (id) => !isFixed(id) && top(id) !== "leisure"),
+    net("Leisure and travel", (id) => !isFixed(id) && top(id) === "leisure"),
+  ];
   const income = l.income(month);
-  const spending = l.spending(month);
-  const parts = [
-    { label: "Fixed costs", amount: of(isFixed) },
-    { label: "Everyday", amount: of((id) => !isFixed(id) && top(id) !== "leisure") },
-    { label: "Leisure and travel", amount: of((id) => top(id) === "leisure") },
-    { label: "Saved", amount: Math.max(0, income - spending) },
-  ].filter((p) => p.amount > 0);
-  return { income, spending, parts, total: sum(parts.map((p) => p.amount)) };
+  const spent = groups.filter((g) => g.amount > 0);
+  const out = sum(spent.map((g) => g.amount));
+  const over = out > income;
+  const parts = [...spent, ...(!over && income > out ? [{ label: "Saved", amount: income - out }] : [])];
+  const refunds = groups.filter((g) => g.amount < 0).map((g) => ({ label: g.label, amount: -g.amount }));
+  return { income, spending: l.spending(month), parts, total: sum(parts.map((x) => x.amount)), refunds, over };
 }
 
 export function incomeSources(l: SpendRow[], cats: Cat[], month: string) {
@@ -121,22 +125,25 @@ export function yearLines(l: Ledger, month: string, have: ReadonlySet<string>) {
 
 export interface Balance { account: string; period_end: string; closing: string }
 
+const lastDay = (ym: string) => `${ym}-${new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5)), 0)).getUTCDate()}`;
+
 /**
  * Month-end balance of all bank accounts for the twelve months to `month`. A month counts only when
- * every account known by then has a statement ending in it (or was closed at zero before it).
+ * every known account has a statement ending on its last day (or was closed at zero before), so the
+ * line never jumps because an account's statements begin.
  */
 export function balanceSeries(balances: Balance[], month: string) {
   const byAccount = new Map<string, Balance[]>();
   for (const b of [...balances].sort((a, b) => a.period_end.localeCompare(b.period_end))) byAccount.set(b.account, [...(byAccount.get(b.account) ?? []), b]);
   return Array.from({ length: 12 }, (_, i) => {
     const m = addMonths(month, i - 11);
-    const values = [...byAccount.values()]
-      .filter((list) => list[0]!.period_end.slice(0, 7) <= m)
-      .map((list) => {
-        const last = list.findLast((b) => b.period_end.slice(0, 7) <= m)!;
-        if (last.period_end.slice(0, 7) === m) return Number(last.closing);
-        return last === list.at(-1) && Number(last.closing) === 0 ? 0 : null;
-      });
+    const end = lastDay(m);
+    const values = [...byAccount.values()].map((list) => {
+      const last = list.findLast((b) => b.period_end <= end);
+      if (!last) return null;
+      if (last.period_end === end) return Number(last.closing);
+      return last === list.at(-1) && Number(last.closing) === 0 ? 0 : null;
+    });
     return { month: m, value: values.length && values.every((v) => v !== null) ? sum(values as number[]) : null };
   });
 }
@@ -153,35 +160,58 @@ export const readable = (statement: string) =>
 
 export interface Evidence { id: string; statement: string; bookings: number; of: string; href: string }
 
+/** Bookings of a month, each counted once even when a receipt split it over categories. */
+export interface BookingCounts { all: number; expense: number; income: number; groups: Record<string, number> }
+
+const listed = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : (xs[0] ?? ""));
+
 /**
- * Up to five facts, each with the bookings it rests on. In an unfinished month the comparisons are
- * left out: the backend compares with whole months.
+ * The comparisons with usual, from the same groups and months as the "Against usual" panel: the
+ * backend's own are replaced, because it averages other months and never pro-rates.
  */
-export function factsWithEvidence(facts: Fact[], rows: SpendRow[], cats: Cat[], month: string, today: string): Evidence[] {
-  const l = ledger(rows, cats);
-  const usable = month === today.slice(0, 7) ? facts.filter((f) => f.id !== "spend.vs-baseline" && !f.id.startsWith("category.change.")) : facts;
-  const has = (id: string) => usable.filter((f) => f.id === id || f.id.startsWith(`${id}.`));
-  const picked = [
+function comparisons(groups: Group[], baseline: string[], partial: boolean): Fact[] {
+  const fact = (id: string, statement: string): Fact => ({ id, statement, numbers: [] });
+  const out: Fact[] = [];
+  const spent = sum(groups.map((g) => g.spent));
+  const usual = sum(groups.map((g) => g.usual ?? 0));
+  if (baseline.length && usual > 0 && spent > 0) {
+    const delta = spent - usual;
+    out.push(fact("spend.vs-baseline", `Spending${partial ? " so far" : ""} was ${money(Math.abs(delta))} (${Math.abs(change(spent, usual)!)}%) ${delta >= 0 ? "above" : "below"} the average of ${listed(baseline.map(monthTitle))}${partial ? ", pro rata" : ""}.`));
+  }
+  groups
+    .filter((g) => g.spent > 0 && (g.usual ?? 0) > 0 && Math.abs(g.spent - g.usual!) >= 5000)
+    .slice(0, 2)
+    .forEach((g) => out.push(fact(`category.change.${g.id}`, `${g.name} was ${money(g.spent)}, ${Math.abs(change(g.spent, g.usual)!)}% ${g.spent > g.usual! ? "above" : "below"} its usual ${money(g.usual)}.`)));
+  return out;
+}
+
+/** Up to five facts, each with the number of bookings it rests on. `groups` come from `againstUsual`. */
+export function factsWithEvidence(facts: Fact[], groups: Group[], baseline: string[], counts: BookingCounts, month: string, today: string): Evidence[] {
+  const all = [...facts.filter((f) => f.id !== "spend.vs-baseline" && !f.id.startsWith("category.change.")), ...comparisons(groups, baseline, month === today.slice(0, 7))];
+  const has = (id: string) => all.filter((f) => f.id === id || f.id.startsWith(`${id}.`));
+  const groupOf = (f: Fact) =>
+    f.id.startsWith("category.change.")
+      ? groups.find((g) => g.id === f.id.slice("category.change.".length))
+      : f.id.startsWith("category.top.")
+        ? groups.find((g) => f.statement.startsWith(`${g.name} was CHF`))
+        : undefined;
+  const changed = has("category.change").map((f) => groupOf(f)!.id);
+  return [
     ...(has("spend.vs-baseline").length ? has("spend.vs-baseline") : has("spend.total")),
     ...has("category.change"),
     ...has("income.balance"),
     // A category already named as a change is not named a second time.
-    ...has("category.top").filter((t) => !has("category.change").some((c) => t.statement.split(" was CHF")[0] === c.statement.split(" was CHF")[0])),
-  ].slice(0, 5);
-  const count = (match: (r: SpendRow) => boolean) => sum(l.expenses(month).filter(match).map((r) => r.n));
-  return picked.map((f) => {
-    const group = f.id.startsWith("category.change.")
-      ? cats.find((c) => c.id === f.id.slice("category.change.".length))
-      : f.id.startsWith("category.top.")
-        ? cats.find((c) => !c.parent && f.statement.startsWith(`${c.name} was CHF`))
-        : undefined;
-    const incomes = f.id === "income.balance" ? sum(rows.filter((r) => r.month === month && cats.some((c) => c.id === r.category && c.kind === "income")).map((r) => r.n)) : 0;
-    return {
-      id: f.id,
-      statement: readable(f.statement),
-      bookings: group ? count((r) => top(r.category) === group.id) : count(() => true) + incomes,
-      of: group ? group.name : monthTitle(month),
-      href: monthHref("/transactions", group ? `category=${group.id}` : "", month, today),
-    };
-  });
+    ...has("category.top").filter((f) => !changed.includes(groupOf(f)?.id ?? "")),
+  ]
+    .slice(0, 5)
+    .map((f) => {
+      const group = groupOf(f);
+      return {
+        id: f.id,
+        statement: readable(f.statement),
+        bookings: group ? (counts.groups[group.id] ?? 0) : f.id === "income.balance" ? counts.all : counts.expense,
+        of: group ? group.name : monthTitle(month),
+        href: monthHref("/transactions", group ? `category=${group.id}` : "", month, today),
+      };
+    });
 }

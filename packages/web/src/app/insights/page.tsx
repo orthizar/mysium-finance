@@ -11,7 +11,7 @@ import { backendJson } from "@/lib/api";
 import { short, ticks } from "@/lib/chart";
 import { categories } from "@/lib/categories";
 import { money } from "@/lib/format";
-import { againstUsual, balanceSeries, elapsed, factsWithEvidence, incomeParts, incomeSources, ledger, savingsRate, usualMonths, yearLines, type Balance, type Fact, type SpendRow } from "@/lib/insights";
+import { againstUsual, balanceSeries, elapsed, factsWithEvidence, incomeParts, incomeSources, ledger, savingsRate, usualMonths, yearLines, type Balance, type BookingCounts, type Fact, type SpendRow } from "@/lib/insights";
 import { addMonths } from "@/lib/month";
 import { defaultMonth, monthTitle, partialLabel, resolveMonth, todayZurich } from "@/lib/period";
 import { AgainstUsual } from "./_components/against-usual";
@@ -64,7 +64,7 @@ export default async function Insights({ searchParams }: { searchParams: Promise
   const now = today.slice(0, 7);
   // One query for the usual months, the six before for the saving average, and last year's line.
   const from = `${Number(month.slice(0, 4)) - 1}-01`;
-  const [{ categories: cats, label }, { rows }, { merchants }, { months }, facts, { budgets }, { goals }, review, { percent }, { balances }] = await Promise.all([
+  const [{ categories: cats, label }, { rows }, { merchants }, { months }, facts, { budgets }, { goals }, review, { percent }, { balances }, counts] = await Promise.all([
     categories(),
     backendJson<Spending>(`/v1/spending?from=${from}&to=${now}`),
     backendJson<Spending>(`/v1/spending?from=${month}&to=${month}`),
@@ -75,6 +75,7 @@ export default async function Insights({ searchParams }: { searchParams: Promise
     backendJson<{ transactions: { booking_date: string }[] }>("/v1/review"),
     backendJson<{ percent: number | null }>("/v1/savings-goal"),
     backendJson<{ balances: Balance[] }>("/v1/balances"),
+    backendJson<BookingCounts>(`/v1/booking-counts?month=${month}`),
   ]);
   const have = new Set(months.map((x) => x.month));
   const marked = [...new Set(review.transactions.map((t) => t.booking_date.slice(0, 7)))];
@@ -117,7 +118,7 @@ export default async function Insights({ searchParams }: { searchParams: Promise
   const basis = baseline.length
     ? `${title}${partial ? " so far" : ""} against the average of ${baseline.map(monthTitle).join(", ")}${part ? ", pro rata for the days gone except fixed costs" : ""}.`
     : `${title} has no other month to compare with yet.`;
-  const evidence = factsWithEvidence(facts.facts, rows, cats, month, today);
+  const evidence = factsWithEvidence(facts.facts, groups, baseline, counts, month, today);
   const parts = incomeParts(l, month);
   const rate = savingsRate(parts.income, parts.spending);
   const year = yearLines(l, month, have);
@@ -176,13 +177,13 @@ export default async function Insights({ searchParams }: { searchParams: Promise
       <Section title="Balance">
         {known.length ? (
           <ChartFrame
-            note={`Month-end balance of your bank accounts, cards not counted. A month without a statement for every account is left out.${floor ? ` The scale starts at ${money(floor, true)} (${short(floor)}), not at zero.` : ""}`}
+            note={`Month-end balance of your bank accounts, cards not counted. A month is shown only when every bank account has a statement ending on its last day.${floor ? ` The scale starts at ${money(floor, true)} (${short(floor)}), not at zero.` : ""}`}
             table={<DataTable caption="Month-end balance" head={["Month", "Balance"]} rows={balance.map((b) => [monthTitle(b.month), cell(b.value)])} />}
           >
             <LineChart label="Month-end balance, twelve months" labels={balance.map((b) => shortMonth(b.month))} names={balance.map((b) => monthTitle(b.month))} series={[{ name: "Balance", values: balance.map((b) => b.value) }]} />
           </ChartFrame>
         ) : (
-          <p className="py-4 text-sm text-muted-foreground">No month-end balance yet. It needs an account statement for every bank account in the same month.</p>
+          <p className="py-4 text-sm text-muted-foreground">No month-end balance yet. It needs, for every bank account, a statement ending on the last day of the same month.</p>
         )}
       </Section>
 

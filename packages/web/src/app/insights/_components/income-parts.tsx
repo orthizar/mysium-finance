@@ -6,12 +6,13 @@ const SHADES = ["opacity-100", "opacity-70", "opacity-45", "opacity-25"];
 const R = 46;
 const C = 2 * Math.PI * R;
 
+type Part = { label: string; amount: number };
+
 /** Where the income went: a ring of at most four parts and the same numbers as a table. */
-export function IncomeParts({ income, spending, parts, total, rate }: { income: number; spending: number; parts: { label: string; amount: number }[]; total: number; rate: number | null }) {
+export function IncomeParts({ income, spending, parts, total, rate, refunds, over }: { income: number; spending: number; parts: Part[]; total: number; rate: number | null; refunds: Part[]; over: boolean }) {
   const starts = parts.map((_, i) => parts.slice(0, i).reduce((a, p) => a + p.amount, 0) / total);
-  const short = income < spending;
   return (
-    <Section title={short ? "Where the money went" : "Where the income went"}>
+    <Section title={over ? "Where the money went" : "Where the income went"}>
       {!total ? (
         <p className="py-4 text-sm text-muted-foreground">No income or spending this month.</p>
       ) : (
@@ -22,7 +23,7 @@ export function IncomeParts({ income, spending, parts, total, rate }: { income: 
                 <circle key={p.label} cx={60} cy={60} r={R} className={SHADES[i]} strokeDasharray={`${Math.max(0.5, (p.amount / total) * C - 2)} ${C}`} strokeDashoffset={-starts[i]! * C} />
               ))}
             </g>
-            {rate !== null && (
+            {rate !== null && !over && !refunds.length && (
               <g textAnchor="middle">
                 <text x={60} y={60} className="fill-foreground text-base font-semibold">{`${rate} %`}</text>
                 <text x={60} y={76} className="fill-muted-foreground text-[11px]">
@@ -32,7 +33,7 @@ export function IncomeParts({ income, spending, parts, total, rate }: { income: 
             )}
           </svg>
           <table className="w-full min-w-0 text-sm">
-            <caption className="sr-only">Parts of {short ? "spending" : "income"}</caption>
+            <caption className="sr-only">Parts of {over ? "spending" : "income"}</caption>
             <tbody>
               {parts.map((p, i) => (
                 <tr key={p.label} className="border-b border-border last:border-0">
@@ -52,9 +53,10 @@ export function IncomeParts({ income, spending, parts, total, rate }: { income: 
         <p className="mt-2 text-sm text-muted-foreground">
           {income === 0
             ? "No income this month, so the parts are shares of the spending."
-            : short
-              ? `Spending was ${money(spending - income)} more than the income, so the parts are shares of the spending.`
+            : over
+              ? `${spending > income ? `Spending was ${money(spending - income)} more than the income` : "Spending before refunds was more than the income"}, so the parts are shares of the spending.`
               : `Of ${money(income)} income.`}{" "}
+          {refunds.map((r) => `${r.label} got ${money(r.amount)} more back in refunds than was spent; that is not in the parts above. `)}
           Fixed costs are rent, energy, health insurance, phone and internet, and other insurance.
         </p>
       )}

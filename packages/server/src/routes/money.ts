@@ -2,6 +2,7 @@ import { alias, bigintsToStrings, CATEGORIES, computeAggregates, jobs, merchantK
 import { Hono, type Context } from "hono";
 import { DEPOT_NUMBER, depotId, depotLabels, depotLists, resolveFees, totalFees } from "../fee-key";
 import { forgetHeld } from "../keep-user-data";
+import { bookingCounts } from "./booking-counts";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
 import { categoriesOf, ctxOf, dbOf, netsSpending, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
 
@@ -268,6 +269,19 @@ export function money() {
       .where(and(visible(statements, ctx), eq(schema.accounts.kind, "account"), eq(statements.reconciled, true), isNotNull(statements.periodEnd)))
       .orderBy(statements.periodEnd);
     return c.json({ balances });
+  });
+
+  /** How many bookings the figures of `month` rest on (`bookingCounts`). */
+  app.get("/booking-counts", async (c) => {
+    const month = c.req.query("month") ?? "";
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must be YYYY-MM" }, 400);
+    const d = dbOf(c);
+    const net = netSpending(d, ctxOf(c), month, month);
+    const rows = await d
+      .with(net)
+      .select({ id: net.id, category: q<string>`coalesce(${net.category_id}, 'other.uncategorised')` })
+      .from(net);
+    return c.json(bookingCounts(rows));
   });
 
   app.get("/budgets", async (c) =>
