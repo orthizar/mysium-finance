@@ -1,6 +1,6 @@
 # RFC 0011: Model-written insights from computed aggregates
 
-- Status: Accepted (2026-12-24)
+- Status: Rejected (2026-12-25)
 - Author: AI-drafted (Claude Code), for maintainer review
 - Date: 2026-12-24
 - Roadmap issue: #25 (closed with the deterministic half; reopen it or open a new one for this)
@@ -227,3 +227,9 @@ Accepted by the maintainer (2026-12-24): a separate insights opt-in; one fact pe
 without review and labelled, dropped if not better than the fixed text; the proposed adoption bar
 (200+ synthetic months, no false claim accepted, 80% accepted, 60% blind preference, judged by the
 maintainer; English only). Other open decisions take the proposed option.
+
+## Rejected (2026-12-25)
+
+Built and reviewed, then dropped by the maintainer. A word-list check let a model swap figures
+within a sentence. A check strict enough to stop that leaves a model almost no room to reword, so
+it could not have met the bar of being preferred over the fixed text. The fixed sentences stay.
