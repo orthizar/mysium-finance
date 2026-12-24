@@ -229,6 +229,14 @@
     @apply bg-background font-sans;
     color-scheme: light dark;
   }
+  /* Below `lg` a header sits on top and the tab bar at the bottom: a focused control is scrolled
+   * clear of both, never under them. */
+  @variant max-lg {
+    html {
+      scroll-padding-top: calc(4rem + env(safe-area-inset-top));
+      scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+    }
+  }
   html.light {
     color-scheme: light;
   }
