@@ -36,6 +36,13 @@ integration("holdings per depot", (db) => {
     expect(await rows("h-copy")).toEqual([{ account: "111.111", value: "100000" }]);
   });
 
+  test("the fund documents' dashed depot number and the bare digits are one depot, also after a reparse", async () => {
+    const a = await upload("h-dash", statement(undefined));
+    await parseFile(db().sql, a, extract, statement("12-345678-9"));
+    await upload("h-dash", statement("123456789"));
+    expect(await rows("h-dash")).toEqual([{ account: "12-345678-9", value: "100000" }]);
+  });
+
   test("without a depot number one position counts once, whatever the content", async () => {
     const a = await upload("h-none", statement(undefined));
     await upload("h-none", statement(undefined));
