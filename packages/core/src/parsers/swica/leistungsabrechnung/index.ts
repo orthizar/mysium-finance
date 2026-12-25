@@ -27,6 +27,7 @@ export function parseStatement(pdf: PdfText): ParsedEvidence {
   const persons: { row: Row; from: number; to: number }[] = [];
   let grand: (Row & { side: string; words: Word[] }) | undefined;
   let balance: number | undefined;
+  let owedToYou = false;
   let headings = false;
   let open = false;
 
@@ -37,7 +38,7 @@ export function parseStatement(pdf: PdfText): ParsedEvidence {
     const side = /^Total zu (Ihren|unseren) Gunsten\b/.exec(text)?.[1];
     if (HEADINGS.test(text)) headings = true;
     else if (side && row) (grand = { ...row, side, words }), (open = false);
-    else if (/^Saldo zu (Ihren|unseren) Gunsten\b/.test(text)) balance = figures.at(-1);
+    else if (/^Saldo zu (Ihren|unseren) Gunsten\b/.test(text)) (balance = figures.at(-1)), (owedToYou = text.startsWith("Saldo zu Ihren"));
     else if (/^Total\b/.test(text) && row) {
       persons.push({ row, from: persons.at(-1)?.to ?? 0, to: claims.length });
       open = false;
@@ -52,7 +53,7 @@ export function parseStatement(pdf: PdfText): ParsedEvidence {
   const checks: Check[] = [
     check("column headings found", 1, headings ? 1 : 0, "count"),
     check("claims and totals found", 1, claims.length && persons.length && grand && balance !== undefined ? 1 : 0, "count"),
-    check("reimbursement to you", 1, grand?.side === "Ihren" ? 1 : 0, "count"),
+    check("reimbursement to you", 1, grand?.side === "Ihren" && owedToYou ? 1 : 0, "count"),
   ];
   const read: Claim[] = claims.map((c, i) => {
     const name = `claim ${i + 1}`;

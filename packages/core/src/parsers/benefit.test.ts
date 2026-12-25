@@ -67,3 +67,18 @@ test("visana: the insured person's date of birth is dropped, not moved", () => {
   const text = anonymise(born, "visana.leistungsabrechnung", 1).fixture.words.map((w) => w.text).join(" ");
   expect(text).toContain("01.01.1970");
 });
+
+test("visana: a cost share row that repeats (two insured persons) reports no progress", () => {
+  const pdf = load("visana.leistungsabrechnung", "garant");
+  const second = pdf.words.filter((w) => w.page === 3 && w.y1 > 760).map((w) => ({ ...w, y0: w.y0 + 30, y1: w.y1 + 30 }));
+  expect(second.length).toBeGreaterThan(0);
+  const r = run("visana", { ...pdf, words: [...pdf.words, ...second] });
+  expect(Object.keys(r.fields).filter((k) => /franchise(Used|Max)|coPay(Used|Max)|costShareYear/.test(k))).toEqual([]);
+});
+
+test("swica: a balance that you owe is not read as paid to you", () => {
+  const pdf = load("swica.leistungsabrechnung", "garant");
+  const saldo = pdf.words.find((w) => w.text === "Saldo" && w.x0 < 100)!;
+  const words = pdf.words.map((w) => (w.y1 === saldo.y1 && w.text === "Ihren" ? { ...w, text: "unseren" } : w));
+  expect(run("swica", { ...pdf, words }).reconciled).toBe(false);
+});

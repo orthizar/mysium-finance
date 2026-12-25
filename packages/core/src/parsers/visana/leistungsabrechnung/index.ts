@@ -48,6 +48,7 @@ export function parseStatement(pdf: PdfText): ParsedEvidence {
   let net: { side: Side; amount: number } | undefined;
   let transfer: number | undefined;
   let overview = 0;
+  let repeated = false;
   let year: number | undefined;
   const share: Partial<Record<"franchise" | "coPay", { max: number; used: number }>> = {};
 
@@ -88,7 +89,9 @@ export function parseStatement(pdf: PdfText): ParsedEvidence {
         else if (!sumRow) rows.push(pair);
       }
     } else if (overview && /^(Franchise|Selbstbehalt) /.test(text) && figures.length === 2) {
-      share[text.startsWith("Franchise") ? "franchise" : "coPay"] = { max: figures[0]!, used: figures[1]! };
+      const row = text.startsWith("Franchise") ? "franchise" : "coPay";
+      if (share[row]) repeated = true;
+      share[row] = { max: figures[0]!, used: figures[1]! };
     } else if (block) {
       if (isColumnHeading(text)) block.edges = columnEdges(words);
       else if (/^Behandlung\b/.test(text)) block.dates = words.flatMap((w) => isoDate(w.text) ?? []);
@@ -132,9 +135,9 @@ export function parseStatement(pdf: PdfText): ParsedEvidence {
     ...(transfer === undefined ? [] : [total("transfer = net payment", net?.amount ?? 0, transfer, "money")]),
   );
 
-  // Several overviews would be several insured persons: no single progress to report then.
+  // Several overviews, or a row twice in one, would be several insured persons: no single progress then.
   let progress: Progress | undefined;
-  if (overview === 1) {
+  if (overview === 1 && !repeated) {
     const { franchise, coPay } = share;
     checks.push(check("cost share overview read", 1, franchise && coPay ? 1 : 0, "count"));
     if (franchise && coPay) {
