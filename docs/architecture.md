@@ -371,7 +371,8 @@ The unit tests use fakes for the database. `packages/server/src/*.int.test.ts` r
 migrations and the server's SQL against a Postgres: the migration runner, `parseFile` for PDF,
 camt.053 and CSV (the reconciliation gate, the coverage check and its advisory lock), the CSV
 mapping routes, the fee ledger and `/fees`, the `/spending` and `/insights` netting, household
-scoping and private accounts, migration 008 on seeded databases, and row-level security (`rls.int.test.ts`). Each suite creates its own database on the server `DATABASE_URL` points to and drops it
+scoping and private accounts, migration 008 on seeded databases, and row-level security (`rls.int.test.ts`). Each suite creates its own database on the server `DATABASE_URL` points to, as a copy of one
+migrated and seeded template (`finance_int_template_<hash>`, kept for the next run), and drops it
 afterwards; files go to a temporary directory. All data is synthetic.
 
 `DATABASE_URL` is a superuser: it only creates the throwaway databases and the two roles

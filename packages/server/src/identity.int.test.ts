@@ -12,7 +12,7 @@ import { money } from "./routes/money";
 import { hashToken, tokenRoutes } from "./routes/tokens";
 
 /** A top-level database test: skipped without DATABASE_URL, a failure under REQUIRE_DATABASE (the suite itself creates its own databases). */
-const dbTest = (name: string, fn: () => Promise<void>) => integration(name, () => void test(name, fn, 30_000));
+const dbTest = (name: string, fn: () => Promise<void>) => integration(name, () => void test(name, fn));
 
 // Identity resolution (RFC 0001 stage 1) and the dual-write of household_id, against a real database.
 // Synthetic data only.
