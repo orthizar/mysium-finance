@@ -1,4 +1,4 @@
-import { cryptoSetting, Gate, inferenceFromEnv, jobs, krakenSource } from "@finance/core";
+import { categorySuggestionsOn, cryptoSetting, Gate, inferenceFromEnv, jobs, krakenSource } from "@finance/core";
 import { removeIfUnreferenced } from "./blob-gc";
 import { categoriseHousehold, enqueueCategorise, householdOfJob, type CategorisePayload } from "./categorise-job";
 import { openDatabase } from "./database";
@@ -8,6 +8,7 @@ import { readReceipt } from "./receipts";
 import { refreshCryptoPrices } from "./prices-job";
 import { enqueueScrubIfDue, runScrubJob } from "./scrub";
 import { workerRun, type Run } from "./scope";
+import { suggestCategories, suggestExtraction } from "./suggest";
 import { blobs } from "./store";
 
 await blobs().check(); // a misconfigured or unusable store stops the start, not the first job
@@ -39,8 +40,12 @@ const handlers: Record<string, (run: Run, job: jobs.Job<any>) => Promise<void>> 
   },
 };
 
-/** Jobs that need a model (`jobs.requires = 'llm'`). #24 adds the layout fallback. */
-const llmHandlers: Record<string, LlmHandler> = { receipt: readReceipt };
+/** Jobs that need a model (`jobs.requires = 'llm'`). Category suggestions are off until measured. */
+const llmHandlers: Record<string, LlmHandler> = {
+  receipt: readReceipt,
+  "suggest-categories": suggestCategories(categorySuggestionsOn()),
+  extract: suggestExtraction(),
+};
 
 let stopping = false;
 process.on("SIGTERM", () => (stopping = true));

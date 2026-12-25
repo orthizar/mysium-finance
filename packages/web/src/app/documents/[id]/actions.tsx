@@ -3,6 +3,8 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { KIND } from "@/components/doc-meta";
 import { call } from "@/lib/call";
+import { Button } from "@/components/ui/button";
+import { Section } from "@/components/ui/section";
 
 export interface DocActions {
   classify: { id: string; kind: string }[];
@@ -29,9 +31,9 @@ export function Actions({ fileId, actions }: { fileId: string; actions: DocActio
   };
 
   return (
-    <section aria-label="Review actions" className="space-y-2">
+    <>
       {(actions.classify.length > 0 || actions.archive || actions.unarchive) && (
-        <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+        <Section title="What is this?" className="space-y-3">
           {actions.classify.length > 0 && (
             <form
               className="flex flex-col gap-2 sm:flex-row sm:items-end"
@@ -42,7 +44,7 @@ export function Actions({ fileId, actions }: { fileId: string; actions: DocActio
             >
               <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-medium">
                 This is a …
-                <select required value={parser} onChange={(e) => setParser(e.target.value)} className="min-h-11 w-full rounded-lg border border-border bg-card px-3 text-base">
+                <select required value={parser} onChange={(e) => setParser(e.target.value)} className="min-h-11 w-full rounded-lg border border-input bg-card px-3 text-base">
                   <option value="">Choose a document type</option>
                   {actions.classify.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -51,26 +53,26 @@ export function Actions({ fileId, actions }: { fileId: string; actions: DocActio
                   ))}
                 </select>
               </label>
-              <button type="submit" disabled={disabled || !parser} className="min-h-11 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60">
-                Read again
-              </button>
+              <Button type="submit" variant="primary" disabled={disabled || !parser}>
+                Read as this
+              </Button>
             </form>
           )}
           {actions.archive && (
-            <button type="button" disabled={disabled} onClick={() => run("archive", undefined, "Kept as a document.")} className="min-h-11 w-full rounded-lg border border-border px-4 text-sm disabled:opacity-60 sm:w-auto">
+            <Button disabled={disabled} onClick={() => run("archive", undefined, "Kept as a document.")} className="w-full sm:w-auto">
               Keep as document
-            </button>
+            </Button>
           )}
           {actions.unarchive && (
-            <button type="button" disabled={disabled} onClick={() => run("unarchive", undefined, "Back in review. Reload in a moment to see the result.")} className="min-h-11 w-full rounded-lg border border-border px-4 text-sm disabled:opacity-60 sm:w-auto">
+            <Button disabled={disabled} onClick={() => run("unarchive", undefined, "Back in review. Reload in a moment to see the result.")} className="w-full sm:w-auto">
               Move back to review
-            </button>
+            </Button>
           )}
-        </div>
+        </Section>
       )}
       <p role="status" className="text-sm text-muted-foreground empty:hidden">
         {message}
       </p>
-    </section>
+    </>
   );
 }

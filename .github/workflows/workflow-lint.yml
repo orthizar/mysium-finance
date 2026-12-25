@@ -24,6 +24,19 @@ jobs:
         uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
         with:
           args: -color
+  release-scripts:
+    name: release scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The rules that decide whether a release PR merges by itself.
+      - run: bash .github/release/gate.test.sh
+      - run: bash .github/release/wait-merge.test.sh
   zizmor:
     name: zizmor
     runs-on: ubuntu-latest

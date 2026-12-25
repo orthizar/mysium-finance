@@ -20,10 +20,11 @@ import {
   type TestResult,
 } from "@/lib/csv-mapping";
 import { day, money } from "@/lib/format";
+import { buttonClass } from "@/components/ui/button";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const control = "min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-base text-foreground aria-[invalid=true]:border-critical";
-const card = "space-y-3 rounded-xl border border-border bg-card p-4";
+const card = "glass space-y-3 p-4 md:p-5";
 const SIGNED_OUT = "You are signed out. Reload the page and sign in again.";
 
 async function post(body: object): Promise<Preview | { failed: string }> {
@@ -399,7 +400,7 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
               const row = preview?.rows.find((r) => r.line === (a.line < 0 ? preview.total + a.line : a.line));
               set({ account: row?.cells[a.column] ?? form.account });
             }}
-            className="min-h-11 rounded-lg border border-border px-4 text-sm"
+            className={buttonClass()}
           >
             Use the value from that cell
           </button>
@@ -420,10 +421,10 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
       )}
 
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={!!busy} onClick={() => void run(false)} className="min-h-11 rounded-lg border border-border bg-card px-4 text-sm font-medium disabled:opacity-60">
+        <button type="button" disabled={!!busy} onClick={() => void run(false)} className={buttonClass()}>
           Test mapping
         </button>
-        <button disabled={!!busy} className="min-h-11 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60">
+        <button disabled={!!busy} className={buttonClass({ variant: "primary" })}>
           {busy === "save" ? "Saving…" : "Save mapping"}
         </button>
       </div>

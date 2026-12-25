@@ -49,3 +49,4 @@ Files in this directory, in numeric order. Numbers are never reused.
 | 0007 | [Price source for funds and crypto](0007-price-source-funds-crypto.md) | Accepted (2026-12-22) | 0.5 Investments |
 | 0008 | [eCH-0196 e-tax statement](0008-ech-0196-tax-statement.md) | Accepted | 0.6 Swiss documents |
 | 0009 | [Safe de-duplication so OCR-read documents can book](0009-ocr-safe-deduplication.md) | Accepted | 0.7 Inference, any provider |
+| 0010 | [Phone notification payments and booking sources](0010-payment-events.md) | Accepted (2026-12-24) | 0.4 Any bank |

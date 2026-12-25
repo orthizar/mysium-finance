@@ -10,6 +10,7 @@
 - {name: ci, color: 0e8a16, description: Workflows and automation}
 - {name: docs, color: 0075ca, description: Documentation}
 - {name: ai-assisted, color: fbca04, description: Change prepared with an AI agent}
+- {name: hold, color: b60205, description: "Release PR: do not merge automatically"}
 - {name: breaking, color: e99695, description: Breaking change}
 - {name: wontfix, color: ffffff, description: Will not be worked on}
 - {name: javascript, color: 168700, description: "Dependabot: JavaScript/Bun updates"}

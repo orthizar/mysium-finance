@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetActions } from "@/components/ui/sheet";
 
-/** A native modal dialog: focus is trapped, Escape closes it, no extra library. */
+/** A question before something that cannot be undone. */
 export function ConfirmDialog({
   open,
   title,
@@ -21,42 +22,17 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) d.showModal();
-    if (!open && d.open) d.close();
-  }, [open]);
   return (
-    <dialog
-      ref={ref}
-      aria-labelledby="confirm-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) onCancel();
-      }}
-      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-border bg-card p-4 text-foreground backdrop:bg-black/50"
-    >
-      <div className="space-y-3">
-        <h2 id="confirm-title" className="text-lg font-semibold">
-          {title}
-        </h2>
-        <div className="space-y-2 text-sm text-muted-foreground">{children}</div>
-        <div className="flex justify-end gap-2 pt-2">
-          <button type="button" onClick={onCancel} disabled={busy} className="min-h-11 rounded-lg border border-border px-4 text-sm">
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={busy}
-            className={`min-h-11 rounded-lg px-4 text-sm font-medium disabled:opacity-60 ${danger ? "bg-critical text-white" : "bg-primary text-primary-foreground"}`}
-          >
-            {busy ? "Working…" : confirmLabel}
-          </button>
-        </div>
-      </div>
-    </dialog>
+    <Sheet open={open} title={title} onClose={() => !busy && onCancel()}>
+      <div className="space-y-2 text-sm text-muted-foreground">{children}</div>
+      <SheetActions>
+        <Button onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+        <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} disabled={busy}>
+          {busy ? "Working…" : confirmLabel}
+        </Button>
+      </SheetActions>
+    </Sheet>
   );
 }

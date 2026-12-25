@@ -1,6 +1,9 @@
 "use client";
 import { useState } from "react";
 import { day } from "@/lib/format";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { Button } from "@/components/ui/button";
+import { Section } from "@/components/ui/section";
 
 export interface Token {
   id: string;
@@ -15,6 +18,8 @@ export function Tokens({ initial }: { initial: Token[] }) {
   const [fresh, setFresh] = useState<string>();
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string>();
+  const [doomed, setDoomed] = useState<Token>();
+  const [busy, setBusy] = useState(false);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -28,10 +33,18 @@ export function Tokens({ initial }: { initial: Token[] }) {
   }
 
   async function revoke(id: string) {
-    if (!confirm("Revoke this token? The shortcut on that device stops working.")) return;
-    const r = await fetch(`/api/tokens/${id}`, { method: "DELETE" });
-    if (r.ok) setTokens(tokens.filter((t) => t.id !== id));
-    else setError(`Could not revoke (HTTP ${r.status})`);
+    setBusy(true);
+    setError(undefined);
+    try {
+      const r = await fetch(`/api/tokens/${id}`, { method: "DELETE" });
+      if (r.ok) setTokens(tokens.filter((t) => t.id !== id));
+      else setError(`Could not revoke (HTTP ${r.status})`);
+    } catch {
+      setError("Could not revoke: the server could not be reached.");
+    } finally {
+      setBusy(false);
+      setDoomed(undefined);
+    }
   }
 
   async function copy() {
@@ -41,8 +54,7 @@ export function Tokens({ initial }: { initial: Token[] }) {
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-border bg-card p-4">
-      <h2 className="font-medium">Upload tokens</h2>
+    <Section title="Upload tokens" className="space-y-3">
       <form onSubmit={create} className="flex gap-2">
         <label htmlFor="token-name" className="sr-only">
           Device name
@@ -52,17 +64,17 @@ export function Tokens({ initial }: { initial: Token[] }) {
           value={name}
           onChange={(e) => setName(e.target.value)}
           maxLength={60}
-          className="min-h-11 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-base"
+          className="min-h-11 min-w-0 flex-1 rounded-lg border border-input bg-card px-3 text-base"
         />
-        <button className="min-h-11 rounded-lg bg-primary px-4 font-medium text-primary-foreground">Create</button>
+        <Button type="submit" variant="primary">
+          Create
+        </Button>
       </form>
       {fresh && (
         <div role="status" className="space-y-2 rounded-lg bg-muted p-3">
           <p className="text-sm">Copy this now. It will not be shown again.</p>
           <code className="block break-all text-sm">{fresh}</code>
-          <button type="button" onClick={copy} className="min-h-11 rounded-lg border border-border px-4 text-sm">
-            {copied ? "Copied" : "Copy"}
-          </button>
+          <Button onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
         </div>
       )}
       {error && (
@@ -79,13 +91,16 @@ export function Tokens({ initial }: { initial: Token[] }) {
                 Created {day(t.created_at)} · {t.last_used_at ? `last used ${day(t.last_used_at)}` : "never used"}
               </p>
             </div>
-            <button type="button" onClick={() => revoke(t.id)} className="min-h-11 rounded-lg px-3 text-sm text-critical-ink">
-              Revoke
-            </button>
+            <Button variant="ghost" onClick={() => setDoomed(t)} className="text-critical-ink!">
+              Revoke<span className="sr-only"> {t.name}</span>
+            </Button>
           </li>
         ))}
         {!tokens.length && <li className="py-3 text-sm text-muted-foreground">No tokens yet.</li>}
       </ul>
-    </section>
+      <ConfirmDialog open={!!doomed} busy={busy} danger title="Revoke this token?" confirmLabel="Revoke" onConfirm={() => doomed && revoke(doomed.id)} onCancel={() => setDoomed(undefined)}>
+        <p>The shortcut on the device “{doomed?.name}” stops working.</p>
+      </ConfirmDialog>
+    </Section>
   );
 }
