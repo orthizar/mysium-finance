@@ -106,7 +106,8 @@ services:
       - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
     secrets: [finance_owner_password, finance_app_password]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U finance -d finance"]
+      # Over TCP: the temporary server of the first start listens on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U finance -d finance"]
       interval: 3s
       timeout: 5s
       retries: 20
