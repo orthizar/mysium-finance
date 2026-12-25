@@ -11,7 +11,7 @@ interface Box {
   y1: number;
 }
 
-/** The fields of the certificates, fund documents and statements of interest, in words. Unknown names are shown as they are. */
+/** The fields of the certificates, fund documents, benefit statements and statements of interest, in words. Unknown names are shown as they are. */
 const LABEL: Record<string, string> = {
   periodStart: "Period from",
   periodEnd: "Period to",
@@ -55,6 +55,23 @@ const LABEL: Record<string, string> = {
   grossInterest: "Gross interest",
   debitInterest: "Debit interest",
   netInterest: "Net interest",
+  tiers: "Billing",
+  claims: "Claims",
+  treatmentFrom: "Treatment from",
+  treatmentTo: "Treatment to",
+  billed: "Billed",
+  insurerShare: "Insurer's share",
+  patientShare: "Your share",
+  franchise: "Franchise (deductible)",
+  coPay: "Co-pay (Selbstbehalt)",
+  notCovered: "Not covered",
+  paidToYou: "Paid to you",
+  youOwe: "You owe the insurer",
+  costShareYear: "Cost share year",
+  franchiseUsed: "Franchise used so far",
+  franchiseMax: "Franchise per year",
+  coPayUsed: "Co-pay used so far",
+  coPayMax: "Co-pay maximum per year",
 };
 
 /** Numbers that are not money, and how they are written. */
@@ -62,15 +79,25 @@ const NOT_MONEY: Record<string, (v: number) => string> = {
   taxYear: String,
   year: String,
   payments: String,
+  claims: String,
+  costShareYear: String,
   rate: (v) => `${v} %`,
+};
+
+const TIERS: Record<string, string> = {
+  garant: "Tiers garant: reimbursed to you",
+  payant: "Tiers payant: paid to the provider",
+  mixed: "Tiers garant and payant",
 };
 
 /** What was read from a certificate. Money arrives as integer Rappen; a year, a count and a rate do not. */
 export function fieldItems(fields: Fields, boxes: { label: string; box: Box }[]) {
   return Object.entries(fields)
-    .filter(([, v]) => v !== "" && v !== 0)
+    // Zero says nothing, except how much of the franchise or co-pay is used up.
+    .filter(([k, v]) => v !== "" && (v !== 0 || k === "franchiseUsed" || k === "coPayUsed"))
     .map(([key, v]) => {
       const plain = NOT_MONEY[key];
+      if (key === "tiers") return { id: key, title: LABEL[key]!, value: "", sub: TIERS[String(v)] ?? String(v), boxes: [] };
       const text = typeof v === "string" || plain !== undefined;
       const shown = typeof v === "string" ? (/^\d{4}-\d{2}-\d{2}$/.test(v) ? day(v) : v) : plain?.(v);
       return {

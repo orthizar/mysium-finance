@@ -28,7 +28,8 @@ and investment records on your own hardware.
   documents, interest and fee closings, and payment confirmations.
 - **Any bank by camt.053 or CSV.** For CSV you describe the export once (Settings, CSV mappings); it
   needs opening and closing balances to be accepted.
-- **Swiss documents:** the eCH-0196 e-tax statement and the salary certificate (Lohnausweis). They
+- **Swiss documents:** the eCH-0196 e-tax statement, the salary certificate (Lohnausweis) and the benefit
+  statements of two health insurers (Visana, SWICA), with franchise progress where printed. They
   are evidence: they never create bookings.
 - **Scans and photos** of account statements are read locally with Tesseract, and are booked only
   after you have compared them with the image and confirmed.
