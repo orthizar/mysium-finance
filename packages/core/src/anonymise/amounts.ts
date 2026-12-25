@@ -5,6 +5,7 @@
  * nothing is written.
  */
 import { closeEnough, sum } from "../parsers/common";
+import { compactLine, isTableHeader, ROWS } from "../parsers/ch/kontoauszug";
 import { isStatementHeader } from "../parsers/postfinance/rep";
 
 /** A printed number: `value` is scaled by 10^dp (Rappen when dp is 2). */
@@ -198,6 +199,62 @@ const lohnausweis: Rule = (lines) => {
   }
 };
 
+const kontoauszug: Rule = (lines) => {
+  let cols: { debit: number; credit: number; saldo: number } | undefined;
+  let balance = 0;
+  let debit = 0;
+  let credit = 0;
+  let opening: Cell | undefined;
+  const summary: [string, Cell][] = [];
+  const rows: { line: Line; row: string; cell: (name: "debit" | "credit" | "saldo") => Cell | undefined }[] = [];
+  for (const line of lines) {
+    const compact = compactLine(line.text);
+    if (isTableHeader(compact)) {
+      const at = (re: RegExp) => line.words.find((w) => re.test(compactLine(w.text)));
+      const d = at(/Be[lt]astung/);
+      const c = at(/Gutschrift/);
+      const s = at(/^CHF$/) ?? at(/Sa[lt]do/);
+      if (d && c && s) cols = { debit: d.x1, credit: c.x1, saldo: s.x1 };
+      continue;
+    }
+    if (!cols) {
+      const m = /^(Anfangssa[lt]do|Be[lt]astungen|Gutschriften|Sch[lt]usssa[lt]do)/.exec(compact);
+      const cell = amounts(line)[0];
+      if (m && cell) summary.push([m[1]!, cell]);
+      continue;
+    }
+    const x = cols;
+    const cell = (name: keyof typeof x) => amounts(line).find((c) => Math.abs(c.x1 - x[name]) < 30);
+    rows.push({ line, row: compact.replace(/^[^A-Za-z]+/, ""), cell });
+  }
+  const dated = (l: Line) => /^\d{2}\.\d{2}\.\d{2}/.test(compactLine(l.text));
+  const booking = (r: (typeof rows)[number]) => dated(r.line) && !!(r.cell("debit") ?? r.cell("credit"));
+  // The opening is raised by all the debits, so that no balance turns negative.
+  const spent = sum(rows.filter(booking).map((r) => r.cell("debit")?.value ?? 0));
+  for (const r of rows) {
+    const saldo = r.cell("saldo");
+    if (ROWS.opening.test(r.row) && !opening && saldo) {
+      saldo.value += spent;
+      opening = saldo;
+      balance = saldo.value;
+    } else if (booking(r)) {
+      const out = r.cell("debit")?.value ?? 0;
+      const into = r.cell("credit")?.value ?? 0;
+      debit += out;
+      credit += into;
+      balance += into - out;
+      set(saldo, balance);
+    } else if (ROWS.turnover.test(r.row) || ROWS.per.test(compactLine(r.line.text))) {
+      set(r.cell("debit"), debit);
+      set(r.cell("credit"), credit);
+      set(saldo, balance);
+    } else if (ROWS.closing.test(r.row)) set(saldo, balance);
+  }
+  for (const [name, cell] of summary) {
+    set(cell, name.startsWith("Anf") ? (opening?.value ?? 0) : name.startsWith("Be") ? debit : name.startsWith("Gut") ? credit : balance);
+  }
+};
+
 /** Parsers the anonymiser supports. Documents without derived figures need no rule. */
 export const RULES: Record<string, Rule> = {
   "postfinance.rep": rep,
@@ -207,4 +264,5 @@ export const RULES: Record<string, Rule> = {
   "postfinance.cre": cre,
   "postfinance.dep": dep,
   "ch.lohnausweis": lohnausweis,
+  "ch.kontoauszug": kontoauszug,
 };
