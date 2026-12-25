@@ -1,0 +1,177 @@
+{
+ "kind": "evidence",
+ "doc": "sq_interest",
+ "fields": {
+  "netInterest": 585,
+  "taxWithheld": 0,
+  "balance": 125000
+ },
+ "trades": [],
+ "holdings": [],
+ "boxes": [
+  {
+   "label": "netInterest",
+   "box": {
+    "page": 1,
+    "x0": 50,
+    "y0": 330,
+    "x1": 548,
+    "y1": 338
+   }
+  },
+  {
+   "label": "netInterest",
+   "box": {
+    "page": 2,
+    "x0": 50,
+    "y0": 330,
+    "x1": 548,
+    "y1": 338
+   }
+  }
+ ],
+ "date": "2025-12-31",
+ "account": "CH9300762011623852957",
+ "checks": [
+  {
+   "name": "CHF: sum of credit interest = Total",
+   "expected": 400,
+   "actual": 400,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "CHF: sum of debit interest = Total",
+   "expected": 100,
+   "actual": 100,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "CHF: sum of net interest = Total",
+   "expected": 300,
+   "actual": 300,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "CHF: sum of withholding tax = Total",
+   "expected": 0,
+   "actual": 0,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "CHF: sum of CHF = Total",
+   "expected": 300,
+   "actual": 300,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "CHF: credit − debit = net interest",
+   "expected": 300,
+   "actual": 300,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "CHF: net interest − withholding tax = total",
+   "expected": 300,
+   "actual": 300,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "EUR: sum of credit interest = Total",
+   "expected": 400,
+   "actual": 400,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "EUR: sum of debit interest = Total",
+   "expected": 100,
+   "actual": 100,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "EUR: sum of net interest = Total",
+   "expected": 300,
+   "actual": 300,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "EUR: sum of withholding tax = Total",
+   "expected": 0,
+   "actual": 0,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "EUR: sum of CHF = Total",
+   "expected": 285,
+   "actual": 285,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "EUR: sum of interest after tax = Total",
+   "expected": 300,
+   "actual": 300,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "EUR: credit − debit = net interest",
+   "expected": 300,
+   "actual": 300,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "EUR: net interest − withholding tax = total",
+   "expected": 300,
+   "actual": 300,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "EUR: total × rate = CHF",
+   "expected": 285,
+   "actual": 285,
+   "unit": "money",
+   "ok": true,
+   "tolerance": {
+    "rappen": 1,
+    "reason": "the CHF figure is rounded and the printed rate has five decimals"
+   }
+  },
+  {
+   "name": "pages not read",
+   "expected": 0,
+   "actual": 0,
+   "unit": "count",
+   "ok": true
+  }
+ ],
+ "reconciled": true,
+ "txns": []
+}

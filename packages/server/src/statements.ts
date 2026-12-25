@@ -105,6 +105,21 @@ export async function foreignAccountIds(tx: Tx, file: { householdId: string; upl
   return rows.filter((a) => a.privateTo !== file.uploadedBy).map((a) => a.id);
 }
 
+/**
+ * Whether a document that names `named` is about the account `number`: the number itself, or the IBAN
+ * around it (a portfolio prints the account number, seven digits or more, which its IBAN contains).
+ */
+export function namesAccount(number: string, named: string): boolean {
+  const digits = normaliseAccount(named).replace(/[.-]/g, "");
+  return number === normaliseAccount(named) || (/^\d{7,}$/.test(digits) && /^CH\d{2}/.test(number) && number.slice(4).includes(digits));
+}
+
+/** Who the private accounts an evidence document names belong to; none when every such account is shared. */
+export async function privateOwners(tx: Tx, householdId: string, named: string): Promise<string[]> {
+  const rows = await tx.select({ number: accounts.number, privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, householdId), isNotNull(accounts.privateTo)));
+  return rows.filter((a) => namesAccount(a.number, named)).map((a) => a.privateTo!);
+}
+
 /** `col not in ids`, or nothing to filter when there are none. */
 export const outside = (col: Parameters<typeof notInArray>[0], ids: string[]) => (ids.length ? notInArray(col, ids) : undefined);
 

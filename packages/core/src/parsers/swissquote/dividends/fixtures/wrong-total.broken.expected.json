@@ -1,0 +1,136 @@
+{
+ "kind": "evidence",
+ "doc": "sq_dividends",
+ "fields": {
+  "periodStart": "2025-01-01",
+  "periodEnd": "2025-12-31",
+  "grossRevenue": 738,
+  "taxWithheld": 175,
+  "netRevenue": 563
+ },
+ "trades": [
+  {
+   "kind": "distribution",
+   "date": "2025-03-15",
+   "isin": "CH0000000001",
+   "name": "Muster Aktien Fonds",
+   "units": 3,
+   "price": 1,
+   "gross": 300,
+   "commission": 0,
+   "tax": 105,
+   "total": 195,
+   "box": {
+    "page": 2,
+    "x0": 60,
+    "y0": 166,
+    "x1": 798,
+    "y1": 174
+   }
+  },
+  {
+   "kind": "distribution",
+   "date": "2025-09-15",
+   "isin": "CH0000000001",
+   "name": "Muster Aktien Fonds",
+   "units": 4,
+   "price": 0.5,
+   "gross": 200,
+   "commission": 0,
+   "tax": 70,
+   "total": 130,
+   "box": {
+    "page": 2,
+    "x0": 249,
+    "y0": 191,
+    "x1": 798,
+    "y1": 199
+   }
+  },
+  {
+   "kind": "distribution",
+   "date": "2025-06-20",
+   "isin": "IE0000000002",
+   "name": "Muster Welt Fonds",
+   "units": 10,
+   "gross": 238,
+   "commission": 0,
+   "tax": 0,
+   "total": 238,
+   "box": {
+    "page": 2,
+    "x0": 38,
+    "y0": 215,
+    "x1": 798,
+    "y1": 223
+   }
+  }
+ ],
+ "holdings": [],
+ "boxes": [],
+ "date": "2025-12-31",
+ "account": "CH9300762011623852957",
+ "checks": [
+  {
+   "name": "withholding tax of the entries = printed total",
+   "expected": 175,
+   "actual": 175,
+   "unit": "money",
+   "ok": true,
+   "kind": "total",
+   "tolerance": {
+    "rappen": 1,
+    "reason": "each line is rounded on its own while the bank totals unrounded values"
+   }
+  },
+  {
+   "name": "net of the entries = printed total",
+   "expected": 963,
+   "actual": 563,
+   "unit": "money",
+   "ok": false,
+   "kind": "total",
+   "tolerance": {
+    "rappen": 1,
+    "reason": "each line is rounded on its own while the bank totals unrounded values"
+   }
+  },
+  {
+   "name": "one total line",
+   "expected": 1,
+   "actual": 1,
+   "unit": "count",
+   "ok": true
+  },
+  {
+   "name": "lines with an amount that were not read",
+   "expected": 0,
+   "actual": 0,
+   "unit": "count",
+   "ok": true
+  },
+  {
+   "name": "entries whose columns do not add up",
+   "expected": 0,
+   "actual": 0,
+   "unit": "count",
+   "ok": true
+  },
+  {
+   "name": "entries without a security",
+   "expected": 0,
+   "actual": 0,
+   "unit": "count",
+   "ok": true
+  },
+  {
+   "name": "foreign entries that do not convert",
+   "expected": 0,
+   "actual": 0,
+   "unit": "count",
+   "ok": true
+  }
+ ],
+ "reconciled": false,
+ "txns": []
+}

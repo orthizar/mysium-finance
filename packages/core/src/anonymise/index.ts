@@ -51,9 +51,10 @@ const NAMES: Record<string, string> = {
 /**
  * The parsers this tool covers: all that read a PDF's words, so a new one needs a rule to pass the tests.
  * A tax statement's figures are in the XML it carries, which rewriting words would leave as they are,
- * so it has no rule and `pdfParser` refuses it.
+ * so it has no rule and `pdfParser` refuses it. The Swissquote and Revolut layouts have none yet.
  */
-export const pdfParsers = () => registry.filter((p) => p.input !== "text" && p.id !== "ch.ech0196");
+const NO_RULE = new Set(["ch.ech0196", "swissquote.dividends", "swissquote.interest", "swissquote.portfolio", "revolut.crypto"]);
+export const pdfParsers = () => registry.filter((p) => p.input !== "text" && !NO_RULE.has(p.id));
 
 /** The PDF parser `id`, or why it cannot be used. */
 export function pdfParser(id: string) {

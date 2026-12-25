@@ -77,6 +77,14 @@ integration("prices", (db) => {
     expect(await valued()).toEqual(["10000", ["10000"]]);
   });
 
+  test("a tax statement that names the depot by its IBAN states the same position as the account number", async () => {
+    await asOwner(db().sql, "p-iban");
+    await holding("p-iban", { isin: A, asOf: "2025-12-31", units: "1", price: "100", value: 10000, account: "1162385" });
+    await holding("p-iban", { isin: A, asOf: "2025-12-31", units: "1", price: "101", value: 10100, account: "CH9300762011623852957" });
+    await db().sql`update holdings set source = 'tax' where household_id = ${hid(db().sql, "p-iban")} and value = 10100`;
+    expect((await call("p-iban", "GET", "/prices")).json.total).toBe("10100");
+  });
+
   test("bad input stores nothing", async () => {
     for (const body of [{ instrument: A, date: "2025-01-01", price: 1.5 }, { instrument: A, date: "2999-01-01", price: "1" }, { instrument: "x", date: "2025-01-01", price: "1" }])
       expect((await call("p-bad", "POST", "/prices", body)).status).toBe(400);
