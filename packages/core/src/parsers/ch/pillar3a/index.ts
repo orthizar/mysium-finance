@@ -28,19 +28,44 @@ interface Certificate {
   years: string[];
   provider: string;
   totalBox: Word[];
+  /** Everything on the page, to tell a copy from another certificate. */
+  page: string;
 }
 
 /** The index of the last line matching `re`, or -1. */
 const lastOf = (ls: Word[][], re: RegExp) => ls.reduce((found, l, i) => (re.test(compact(l)) ? i : found), -1);
+
+/**
+ * The words of the figure in the amount column, which starts at `edge`. Thousands may stick out
+ * to the left of it: a digit group a word space away belongs to the figure. One further off, but
+ * still close, leaves it unclear where the figure starts, so none is read.
+ */
+function figure(line: Word[], edge: number): Word[] {
+  let i = line.findIndex((w) => w.x0 >= edge);
+  if (i < 0) return [];
+  const end = line.slice(i);
+  for (; i > 0; i--) {
+    const prev = line[i - 1]!;
+    const gap = end[0]!.x0 - prev.x1;
+    if (gap >= 30 || !/[\d'’]$/.test(prev.text)) break;
+    if (gap >= 8 || !/^[\d\s'’]+$/.test(prev.text)) return [];
+    end.unshift(prev);
+  }
+  return end;
+}
 
 function certificates(pdf: PdfText): Certificate[] {
   const all = wordLines(pdf.words);
   return pdf.pages.flatMap((size, i) => {
     const ls = all.filter((l) => l[0]!.page === i + 1);
     const end = ls.findIndex((l) => TOTAL.test(compact(l)));
-    if (end < 0 && !ls.some((l) => TITLE.test(compact(l)))) return [];
+    // The form has its total line, or at least its title and the columns under it: a cover letter
+    // that only names the form is neither.
+    const form = ls.some((l) => TITLE.test(compact(l))) && ls.some((l) => /Année|Anno|fondazionebancaria/i.test(compact(l)));
+    if (end < 0 && !form) return [];
     // The amounts (and the year above them) stand in the form's right-hand column.
-    const right = (l: Word[]) => l.filter((w) => w.x0 >= size.width * 0.83);
+    const edge = size.width * 0.83;
+    const right = (l: Word[]) => l.filter((w) => w.x0 >= edge);
     const above = end < 0 ? ls : ls.slice(0, end);
     // The contribution lines start below the last column heading, "Jahr - Année - Anno".
     const head = lastOf(above, /Année|Anno/);
@@ -50,8 +75,8 @@ function certificates(pdf: PdfText): Certificate[] {
     // The institution is named right below the labels of box a, in the left half of the page.
     const label = lastOf(above, /fondazionebancaria/i);
     const provider = label < 0 ? "" : text((above[label + 1] ?? []).filter((w) => w.x0 < size.width * 0.55));
-    const totalBox = end < 0 ? [] : right(ls[end]!);
-    return [{ total: amount(totalBox), lines: rows.flatMap((l) => amount(right(l)) ?? []), years: [...new Set(years)], provider, totalBox }];
+    const totalBox = end < 0 ? [] : figure(ls[end]!, edge);
+    return [{ total: amount(totalBox), lines: rows.flatMap((l) => amount(figure(l, edge)) ?? []), years: [...new Set(years)], provider, totalBox, page: ls.map(compact).join("\n") }];
   });
 }
 
@@ -70,7 +95,7 @@ export function parsePillar3a(pdf: PdfText): ParsedEvidence {
       : []),
     // A second page with the form must be a copy: two different certificates are ambiguous.
     ...others.map((o, i) =>
-      check(`certificate ${i + 2} is a copy of the first`, 1, o.total === first!.total && o.years.join() === first!.years.join() && o.lines.join() === first!.lines.join() ? 1 : 0, "count"),
+      check(`certificate ${i + 2} is a copy of the first`, 1, o.page === first!.page ? 1 : 0, "count"),
     ),
   ];
   return evidence("pillar_3a_certificate", checks, {
@@ -85,7 +110,9 @@ export function parsePillar3a(pdf: PdfText): ParsedEvidence {
  * every page is searched, and the form's title with its total line is enough on its own.
  */
 function detect({ name, pdf }: DocInput): Detection | null {
-  const named = /^pillar3a|vorsorgebescheinigung|bescheinigung.*3a|3a.*bescheinigung/i.test(name.replace(/^.*\//, ""));
+  // "3a" alone is also a year's suffix or a house number: it takes "Säule" or "Vorsorge" with it.
+  const file = name.replace(/^.*\//, "").normalize("NFC");
+  const named = /^pillar3a|vorsorgebescheinigung|^(?=.*bescheinigung).*(vorsorge|(säule|saeule|pilier|pilastro)[ _-]*3a(?![a-z\d]))/i.test(file);
   const lines = pdf ? wordLines(pdf.words).map(compact) : [];
   if (lines.some((l) => TITLE.test(l)) && lines.some((l) => TOTAL.test(l))) return { confidence: 0.9, reason: "form 21 title and 3a total" };
   return named ? { confidence: 0.6, reason: "file name" } : null;

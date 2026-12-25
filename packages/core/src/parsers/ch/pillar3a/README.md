@@ -22,7 +22,8 @@ contributions are already bookings on the account that paid them.
 
 Printed total checked: the contribution lines = "Total Beiträge an die Säule 3a". A certificate
 without that total, or whose total, lines or year cannot be read, goes to review. Contribution
-limits are not checked.
+limits are not checked. A second page with the form must be an exact copy; otherwise the file goes to
+review.
 
 Read: the contribution year (heading of the amount column), the institution and the total.
 

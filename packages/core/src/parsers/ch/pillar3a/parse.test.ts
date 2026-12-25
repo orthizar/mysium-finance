@@ -65,3 +65,34 @@ test("file names", () => {
   for (const n of ["pillar3a_2025.pdf", "2025_Vorsorgebescheinigung.pdf", "Bescheinigung Säule 3a.pdf"]) expect(kindFromName(n)).toBe("pillar3a");
   for (const n of ["Vorsorgeausweis_2025.pdf", "Lohnausweis.pdf"]) expect(kindFromName(n)).not.toBe("pillar3a");
 });
+
+test("two policies with the same amounts are not copies of each other", () => {
+  const policy = (n: string): Row[] => [TITLE, YEAR, HEAD, [418, [62, n], [530, "500.00"]], sumLine("500.00")];
+  expect(failed(doc(policy("V000000001"), policy("V000000002")))).toEqual(["certificate 2 is a copy of the first"]);
+  const at = (name: string): Row[] => [TITLE, [191, [70, name]], YEAR, HEAD, line("500.00"), sumLine("500.00")];
+  expect(parsePillar3a(doc(at("Muster Stiftung A"), at("Muster Stiftung B"))).reconciled).toBe(false);
+});
+
+test("a cover letter that quotes the form's title is not a certificate", () => {
+  const letter: Row[] = [[200, [50, "Sie erhalten die Bescheinigung über Vorsorgebeiträge."]]];
+  expect(parsePillar3a(doc(letter, cert())).reconciled).toBe(true);
+  expect(parsePillar3a(doc(cert(), letter)).reconciled).toBe(true);
+  expect(failed(doc(letter))).toContain("certificate total found");
+});
+
+test("thousands printed left of the amount column are not dropped", () => {
+  const split = (y: number, x: number): Row => [y, [x, "12"], [496, "345.00"]];
+  const total = (x: number): Row => [535, [66, "Total Beiträge an die Säule 3a"], [x, "12"], [496, "345.00"]];
+  const r = parsePillar3a(doc([TITLE, YEAR, HEAD, split(418, 482), total(482)]));
+  expect(r.reconciled).toBe(true);
+  expect(r.fields.contributions).toBe(1234500);
+  // Too far apart to be sure it is one figure: review, never the right half alone.
+  const apart = parsePillar3a(doc([TITLE, YEAR, HEAD, split(418, 470), total(470)]));
+  expect(apart.reconciled).toBe(false);
+  expect(apart.fields.contributions).toBe(0);
+});
+
+test("a file name with 3a in it is not enough", () => {
+  for (const n of ["Steuerbescheinigung_2023a.pdf", "Bescheinigung Weg 13a.pdf", "3a_Zinsbescheinigung.pdf", "Bescheinigung Säule 13a.pdf"]) expect(kindFromName(n)).not.toBe("pillar3a");
+  for (const n of ["Bescheinigung_Vorsorge_2025.pdf", "Bescheinigung pilier 3a.pdf", "Saeule-3a-Bescheinigung.pdf", "Bescheinigung Säule 3a.pdf".normalize("NFD")]) expect(kindFromName(n)).toBe("pillar3a");
+});
