@@ -67,10 +67,15 @@ export const HINTS: [RegExp, string][] = [
   [/Bankdienstleistungen/i, "finance.fees"],
   [/Bussen/i, "finance.fines"],
   [/Oeffentliche Dienstleistung/i, "finance.taxes"],
+  // A Yuh transfer that names nobody: money exchanged between the account's own currencies.
+  [/^Yuh Währungstausch$/, "transfer.own"],
 ];
 
 /** Seed merchant rules (case-insensitive substring of the merchant/counterparty). */
 export const SEEDS: [RegExp, string][] = [
+  // Yuh securities and interest lines. First: an instrument's name must not reach a merchant rule.
+  [/^(Kauf|Verkauf) - [\d'.]+ /, "savings.funds"],
+  [/^(Dividende - |Habenzinsen$)/, "income.interest"],
   [/^(COOP|MIGROS|MIGROLINO|LIDL|ALDI|DENNER|VOLG|SPAR|LANDI)\b|^MG /i, "food.groceries"],
   [/COOP PRONTO|AVEC|MIGROLINO/i, "food.groceries"],
   [/MCDONALD|BURGER KING|JUSTEAT|JUST EAT|UBER ?EATS|SMOOD|KEBAB|SNACK|IMBISS|SUBWAY/i, "food.takeaway"],

@@ -33,8 +33,11 @@ export interface Stored extends Period {
   kind: string;
 }
 
-/** Sources whose booking texts differ from every other source's, so the per-booking dedupe key is blind to them. */
-const reworded = (kind: string) => kind === "camt053" || kind === "csv";
+/**
+ * Sources whose booking texts differ from every other source's, so the per-booking dedupe key is blind to
+ * them. Yuh prints the same booking in a monthly statement and in an overview, wrapped differently.
+ */
+const reworded = (kind: string) => kind === "camt053" || kind === "csv" || kind === "yuh";
 
 /**
  * Whether a statement may create bookings given the statements already stored for the same

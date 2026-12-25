@@ -86,3 +86,11 @@ test("a shared boundary day without chaining balances, or a wider overlap, stays
   // Without balances nothing is assumed.
   expect(coverage({ start: "2025-01-31", end: "2025-02-28", kind: "camt053" }, [{ start: "2025-01-01", end: "2025-01-31", kind: "camt053" }]).ok).toBe(false);
 });
+
+test("a Yuh overview and a monthly statement of the same days never both book", () => {
+  const year = { start: "2025-01-01", end: "2025-12-31", kind: "yuh" };
+  const month = { start: "2025-03-01", end: "2025-03-31", kind: "yuh" };
+  expect(coverage(month, [year]).ok).toBe(false);
+  expect(coverage(year, [month]).ok).toBe(false);
+  expect(coverage({ start: "2025-04-01", end: "2025-04-30", kind: "yuh" }, [month]).ok).toBe(true);
+});

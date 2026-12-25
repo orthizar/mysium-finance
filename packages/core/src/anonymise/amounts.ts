@@ -198,6 +198,67 @@ const lohnausweis: Rule = (lines) => {
   }
 };
 
+/** Balances run through the rows; a section's totals and closing balance follow from them. */
+const yuh: Rule = (lines) => {
+  let cols: { debit: number; credit: number; saldo: number } | undefined;
+  let balance = 0;
+  let debit = 0;
+  let credit = 0;
+  /** An overview prints a section's figures above its table: opening, debits, credits, closing. */
+  let summary: Cell[] = [];
+  const settle = () => {
+    set(summary[1], debit);
+    set(summary[2], credit);
+    set(summary[3], balance);
+  };
+  for (const l of lines) {
+    if (/^KONTOAUSZUG in [A-Z]{3}$/.test(l.text)) {
+      settle();
+      summary = [];
+      cols = undefined;
+      debit = credit = 0;
+      continue;
+    }
+    const x1 = (label: RegExp) => l.words.find((w) => label.test(w.text))?.x1;
+    const [d, c, s] = [x1(/^Belastung$/), x1(/^Gutschrift$/), x1(/^Saldo( in [A-Z]{3})?$/)];
+    if (d !== undefined && c !== undefined && s !== undefined) {
+      cols = { debit: d, credit: c, saldo: s };
+      continue;
+    }
+    const figures = amounts(l);
+    if (!cols) {
+      if (/^(Saldo per|Total [Bb]elastung|Total [Gg]utschrift)\b/.test(l.text) && figures[0]) {
+        summary.push(figures[0]);
+        if (summary.length === 1) balance = figures[0].value;
+      }
+      continue;
+    }
+    const cell: Partial<Record<"debit" | "credit" | "saldo", Cell>> = {};
+    for (const f of figures) {
+      // A credit and its value date can be one word; its right edge is then the date's.
+      const joined = l.words.some((w) => w.x1 === f.x1 && /\s\d{2}\.\d{2}\.\d{4}$/.test(w.text));
+      const col = joined ? "credit" : (["debit", "credit", "saldo"] as const).find((k) => Math.abs(f.x1 - cols![k]) <= 20);
+      if (col) cell[col] = f;
+    }
+    if (/^Total [A-Z]{3}\b/.test(l.text)) set(figures.at(-1), balance);
+    else if (/\bNeuer Saldo\b/.test(l.text)) {
+      set(cell.debit, debit);
+      set(cell.credit, credit);
+      set(cell.saldo, balance);
+    } else if (/\bSaldo Übertrag\b/.test(l.text)) set(cell.saldo, balance);
+    else if (/\bSaldo per\b/.test(l.text)) {
+      balance = cell.saldo?.value ?? 0;
+      debit = credit = 0;
+    } else if (cell.debit || cell.credit) {
+      debit += cell.debit?.value ?? 0;
+      credit += cell.credit?.value ?? 0;
+      balance += (cell.credit?.value ?? 0) - (cell.debit?.value ?? 0);
+      set(cell.saldo, balance);
+    }
+  }
+  settle();
+};
+
 /** Parsers the anonymiser supports. Documents without derived figures need no rule. */
 export const RULES: Record<string, Rule> = {
   "postfinance.rep": rep,
@@ -207,4 +268,5 @@ export const RULES: Record<string, Rule> = {
   "postfinance.cre": cre,
   "postfinance.dep": dep,
   "ch.lohnausweis": lohnausweis,
+  "yuh.statement": yuh,
 };

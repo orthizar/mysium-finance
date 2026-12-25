@@ -1,0 +1,234 @@
+{
+  "kind": "account",
+  "account": "CH9300762011623852957",
+  "periodStart": "2026-03-01",
+  "periodEnd": "2026-03-31",
+  "opening": 25000,
+  "closing": 86760,
+  "txns": [
+    {
+      "date": "2026-03-02",
+      "valueDate": "2026-03-02",
+      "amount": -3240,
+      "currency": "CHF",
+      "text": "Pizzeria Roma Musterstrasse 1 8000 Zürich",
+      "details": [
+        "Zahlung mit Debitkarte"
+      ],
+      "boxes": [
+        {
+          "page": 2,
+          "x0": 31,
+          "y0": 234,
+          "x1": 559,
+          "y1": 242
+        },
+        {
+          "page": 2,
+          "x0": 78,
+          "y0": 243.5,
+          "x1": 100.8,
+          "y1": 251.5
+        }
+      ]
+    },
+    {
+      "date": "2026-03-05",
+      "valueDate": "2026-03-05",
+      "amount": 80000,
+      "currency": "CHF",
+      "text": "MUSTER ANNA Musterstrasse 1,8000,Zürich CH",
+      "details": [
+        "Transfer",
+        "MUSTER ANNA Musterstrasse 1,8000,Zürich CH CH5604835012345678009"
+      ],
+      "boxes": [
+        {
+          "page": 2,
+          "x0": 31,
+          "y0": 258.5,
+          "x1": 559,
+          "y1": 266.5
+        },
+        {
+          "page": 2,
+          "x0": 78,
+          "y0": 268,
+          "x1": 157.8,
+          "y1": 276
+        }
+      ]
+    },
+    {
+      "date": "2026-03-09",
+      "valueDate": "2026-03-09",
+      "amount": -15000,
+      "currency": "CHF",
+      "text": "Kauf - 0.7500 Muster World ETF",
+      "details": [],
+      "boxes": [
+        {
+          "page": 2,
+          "x0": 31,
+          "y0": 283,
+          "x1": 559,
+          "y1": 291
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "account is in CHF (other currencies are not supported)",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "opening balance, totals and closing balance found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "opening + bookings = closing",
+      "expected": 61760,
+      "actual": 61760,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "debits = Total Belastung",
+      "expected": 18240,
+      "actual": 18240,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "credits = Total Gutschrift",
+      "expected": 80000,
+      "actual": 80000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "both closing balances agree",
+      "expected": 86760,
+      "actual": 86760,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "rows whose balance does not follow",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "page carry-overs that do not match",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "EUR: opening balance, totals and closing balance found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: opening + bookings = closing",
+      "expected": 6310,
+      "actual": 6310,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: debits = Total Belastung",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: credits = Total Gutschrift",
+      "expected": 6310,
+      "actual": 6310,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: both closing balances agree",
+      "expected": 6310,
+      "actual": 6310,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: rows whose balance does not follow",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: page carry-overs that do not match",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "pages numbered and complete",
+      "expected": 3,
+      "actual": 3,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "one account per document",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "one period per document",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "lines that could not be read",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "bookings outside the period",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    }
+  ],
+  "reconciled": true
+}
