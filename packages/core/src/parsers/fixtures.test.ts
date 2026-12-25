@@ -35,6 +35,7 @@ for (const p of registry) {
       // Every tolerance a parser claims is documented next to it.
       const readme = readFileSync(`${dir}README.md`, "utf8");
       for (const c of results.flatMap((r) => r.checks)) if (c.tolerance) expect(readme).toContain(c.tolerance.reason);
+      for (const c of results.flatMap((r) => r.checks)) expect(["money", "count"]).toContain(c.unit);
     });
   }
 

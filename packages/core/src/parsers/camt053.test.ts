@@ -214,3 +214,10 @@ test("a date that is not a calendar date fails closed through a named check", ()
   const badPeriod = parseCamt053(doc(stmt("CH9300762011623852957", bal("OPBD", "0.00", "CRDT", "2025-01-01"), bal("CLBD", "0.00", "CRDT", "2025-01-31"), []).replace("<Id>S1</Id>", "<Id>S1</Id><FrToDt><FrDtTm>2025-01-01T00:00:00</FrDtTm><ToDtTm>nope</ToDtTm></FrToDt>")))[0]!;
   expect(badPeriod.reconciled).toBe(false);
 });
+
+test("every check says whether its figures are money or a count", () => {
+  const units = new Map(parseCamt053(doc(ok))[0]!.checks.map((c) => [c.name, c.unit]));
+  expect(units.get("opening + entries = closing")).toBe("money");
+  expect(units.get("account found")).toBe("count");
+  expect(units.get("every date readable")).toBe("count");
+});

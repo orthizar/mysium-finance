@@ -25,6 +25,12 @@ test("answers out of range, unsure or repeated are dropped", async () => {
   expect((await askCategories(inference, [t, t])).categories).toEqual(["food.bakery", undefined]);
 });
 
+test("an income category for money out is dropped", async () => {
+  const inference = fake(() => ({ answers: [{ n: 0, category: "income.salary" }, { n: 1, category: "income.salary" }] }));
+  const t = { amount: -500, text: "x", counterparty: "Muster AG", hint: null };
+  expect((await askCategories(inference, [t, { ...t, amount: 500 }])).categories).toEqual([undefined, "income.salary"]);
+});
+
 describe("measurement", () => {
   // Merchants no rule knows, each seen once: the classifier has nothing to go on.
   const word = (i: number) => String.fromCharCode(65 + (i % 26), 65 + (Math.floor(i / 26) % 26), 65 + (i % 7), 88);

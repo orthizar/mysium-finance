@@ -12,6 +12,7 @@
    "name": "statement: tax value",
    "expected": 1345680,
    "actual": 1345680,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -19,6 +20,7 @@
    "name": "statement: gross revenue A",
    "expected": 35000,
    "actual": 35000,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -26,6 +28,7 @@
    "name": "statement: gross revenue B",
    "expected": 4013,
    "actual": 4013,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -33,6 +36,7 @@
    "name": "statement: withholding tax claim",
    "expected": 12250,
    "actual": 12250,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -40,6 +44,7 @@
    "name": "statement: gross revenue A, canton",
    "expected": 35000,
    "actual": 35000,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -47,6 +52,7 @@
    "name": "statement: gross revenue B, canton",
    "expected": 4013,
    "actual": 4013,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -54,6 +60,7 @@
    "name": "bank accounts: tax value",
    "expected": 1000000,
    "actual": 1000000,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -61,6 +68,7 @@
    "name": "bank accounts: gross revenue A",
    "expected": 25000,
    "actual": 25000,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -68,6 +76,7 @@
    "name": "bank accounts: gross revenue B",
    "expected": 0,
    "actual": 0,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -75,6 +84,7 @@
    "name": "bank accounts: withholding tax claim",
    "expected": 8750,
    "actual": 8750,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -82,6 +92,7 @@
    "name": "bank account 1: tax value",
    "expected": 1000000,
    "actual": 1000000,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -89,6 +100,7 @@
    "name": "bank account 1: gross revenue A",
    "expected": 25000,
    "actual": 25000,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -96,6 +108,7 @@
    "name": "bank account 1: gross revenue B",
    "expected": 0,
    "actual": 0,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -103,6 +116,7 @@
    "name": "bank account 1: withholding tax claim",
    "expected": 8750,
    "actual": 8750,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -110,6 +124,7 @@
    "name": "securities: tax value",
    "expected": 345681,
    "actual": 345680,
+   "unit": "money",
    "ok": false,
    "kind": "total"
   },
@@ -117,6 +132,7 @@
    "name": "securities: gross revenue A",
    "expected": 10000,
    "actual": 10000,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -124,6 +140,7 @@
    "name": "securities: gross revenue B",
    "expected": 4013,
    "actual": 4013,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -131,6 +148,7 @@
    "name": "securities: withholding tax claim",
    "expected": 3500,
    "actual": 3500,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -138,6 +156,7 @@
    "name": "securities: gross revenue A, canton",
    "expected": 10000,
    "actual": 10000,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -145,6 +164,7 @@
    "name": "securities: gross revenue B, canton",
    "expected": 4013,
    "actual": 4013,
+   "unit": "money",
    "ok": true,
    "kind": "total"
   },
@@ -152,12 +172,14 @@
    "name": "the PDF prints the total tax value",
    "expected": 1,
    "actual": 1,
+   "unit": "count",
    "ok": true
   },
   {
    "name": "the PDF prints the gross income",
    "expected": 1,
    "actual": 1,
+   "unit": "count",
    "ok": true
   }
  ],

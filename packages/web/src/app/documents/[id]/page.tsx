@@ -35,7 +35,7 @@ interface Detail {
   parse: {
     status: "ok" | "review" | "failed";
     parser_version: string;
-    checks: { name: string; expected: number; actual: number; ok: boolean; kind?: "total" | "field" }[];
+    checks: { name: string; expected: number; actual: number; unit?: "money" | "count"; ok: boolean; kind?: "total" | "field" }[];
     pages: { width: number; height: number }[];
     summary: {
       kind?: string;

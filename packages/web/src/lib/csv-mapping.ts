@@ -31,7 +31,7 @@ export interface PreviewRow {
 export interface TestResult {
   problem?: string;
   reconciled: boolean;
-  checks: { name: string; ok: boolean; expected: number; actual: number }[];
+  checks: { name: string; ok: boolean; expected: number; actual: number; unit: "money" | "count" }[];
   opening?: number;
   closing?: number;
   count: number;

@@ -22,14 +22,14 @@ export function parseTax(pdf: PdfText): ParsedEvidence {
   const net = netto?.credit ?? 0;
   const date = isoDate(/(\d{2}\.\d{2}\.\d{4})/.exec(before?.label ?? "")?.[1] ?? "");
   const checks: Check[] = [
-    check("balances found", 1, before?.saldo !== undefined && after?.saldo !== undefined ? 1 : 0),
-    total("balance before + net interest = balance after", after?.saldo ?? -1, (before?.saldo ?? 0) + net),
-    total("gross credit − gross debit = interest", zins?.credit ?? 0, (brutto?.credit ?? 0) - (brutto?.debit ?? 0)),
-    total("interest − withholding tax = net interest", net, (zins?.credit ?? 0) - (vst?.debit ?? 0)),
+    check("balances found", 1, before?.saldo !== undefined && after?.saldo !== undefined ? 1 : 0, "count"),
+    total("balance before + net interest = balance after", after?.saldo ?? -1, (before?.saldo ?? 0) + net, "money"),
+    total("gross credit − gross debit = interest", zins?.credit ?? 0, (brutto?.credit ?? 0) - (brutto?.debit ?? 0), "money"),
+    total("interest − withholding tax = net interest", net, (zins?.credit ?? 0) - (vst?.debit ?? 0), "money"),
   ];
   // Only the first closing is read: a second one would be dropped unseen.
   const closings = rows.filter((r) => /Kontostand nach Zinsabschluss/.test(r.label)).length;
-  if (closings > 1) checks.push(check("one closing per file", 1, closings));
+  if (closings > 1) checks.push(check("one closing per file", 1, closings, "count"));
   const iban =/IBAN\s*(CH[\d ]+)/.exec(ls.map(text).find((t) => /^IBAN/.test(t)) ?? "")?.[1]?.replace(/\s/g, "");
   return evidence("tax_interest", checks, {
     date,

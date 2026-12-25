@@ -112,7 +112,7 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
     if (!hv) continue;
     const present = subs.filter((k) => z[k]);
     if (!present.length) z[subs[0]] = hv;
-    else headingChecks.push(check(`Ziffer ${h.split(".")[0]} subtotal = its lines`, hv.v, sum(present.map((k) => z[k]!.v))));
+    else headingChecks.push(check(`Ziffer ${h.split(".")[0]} subtotal = its lines`, hv.v, sum(present.map((k) => z[k]!.v)), "money"));
   }
   // A single-figure Ziffer with several figures is ambiguous: treat as not found.
   const found = (k: string) => (z[k] && (!SINGLE.has(k) || z[k]!.n === 1) ? 1 : 0);
@@ -121,16 +121,16 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   const gross = v("1") + benefits + v("3") + v("4") + v("5") + v("6") + v("7");
   const deductions = v("9") + v("10.1") + v("10.2");
   const checks = [
-    check("gross and net found", 1, found("8") && found("11") ? 1 : 0),
-    check("no negative components", 0, negs.size),
-    check("Ziffer headings in order", 0, certs[0]!.order),
+    check("gross and net found", 1, found("8") && found("11") ? 1 : 0, "count"),
+    check("no negative components", 0, negs.size, "count"),
+    check("Ziffer headings in order", 0, certs[0]!.order, "count"),
     // Another certificate on later pages must agree; a different one is ambiguous.
     ...certs.slice(1).flatMap((c, i) => [
-      check(`certificate ${i + 2} repeats gross (8)`, v("8"), c.z["8"]!.v),
-      check(`certificate ${i + 2} repeats net (11)`, v("11"), c.z["11"]!.v),
+      check(`certificate ${i + 2} repeats gross (8)`, v("8"), c.z["8"]!.v, "money"),
+      check(`certificate ${i + 2} repeats net (11)`, v("11"), c.z["11"]!.v, "money"),
     ]),
-    total("Ziffer 1–7 = gross (8)", v("8"), gross),
-    total("gross − deductions (9, 10) = net (11)", v("11"), v("8") - deductions),
+    total("Ziffer 1–7 = gross (8)", v("8"), gross, "money"),
+    total("gross − deductions (9, 10) = net (11)", v("11"), v("8") - deductions, "money"),
     ...headingChecks,
   ];
 
@@ -139,14 +139,14 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   // Compare the form's header area only: a remarks line further down may hold any date range.
   const headerPeriod = (c: (typeof st)) => periodOf(ls.filter((l) => c.pages.includes(l[0]!.page) && l[0]!.y1 <= 130), c.pages[0]!).join();
   const [first, ...others] = certs.map(headerPeriod);
-  if (first && others.some((d) => d && d !== first)) checks.push(check("one period per file", 1, 2));
+  if (first && others.some((d) => d && d !== first)) checks.push(check("one period per file", 1, 2, "count"));
   // Pages after the last complete certificate: a different gross or net there is another one.
   // Ziffer 1 counts only under its printed heading: attachments number their lines too.
   const cut = certs[0] !== st && ["1", "8", "11"].some((k) => (k !== "1" || st.salary) && st.z[k] && st.z[k]!.v !== v(k));
-  if (cut) checks.push(check("no incomplete second certificate", 1, 0));
+  if (cut) checks.push(check("no incomplete second certificate", 1, 0, "count"));
   const start = isoDate(dates[0] ?? "");
   const end = isoDate(dates[1] ?? "");
-  checks.push(check("period found", 1, start && end && start <= end && start.slice(0, 4) === end.slice(0, 4) ? 1 : 0));
+  checks.push(check("period found", 1, start && end && start <= end && start.slice(0, 4) === end.slice(0, 4) ? 1 : 0, "count"));
   return evidence("salary_certificate", checks, {
     date: end,
     fields: {

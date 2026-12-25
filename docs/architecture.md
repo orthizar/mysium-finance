@@ -32,12 +32,21 @@
    waits in `reparse_carry` until a later parse can place it; nothing is guessed.
 
 Documents that only confirm money already shown on a statement (single-booking
-confirmations, fund trade confirmations, interest closings) are kept as **evidence** and
-never create bookings. Counting them would count the money twice. Fund data goes to `trades`
+confirmations, fund trade confirmations, interest closings, salary certificates, e-tax
+statements) are kept as **evidence** and never create bookings. Counting them would count the money twice. Fund data goes to `trades`
 and `holdings`. These and `fees` are kept twice when both documents print a depot number and the
 numbers differ, or they are private to different members. Without a number, a trade or fee is the
 same row when its content is, a holding when date and security are. A fee with a number and one
 without are two rows.
+
+## Web app
+
+`packages/web` has four screens (Overview, Insights with Spending, Investments and Fees, Transactions,
+Documents), plus Upload, the review inbox and Settings. Server components read the backend directly;
+client components call `/api/v1/...` on web, which proxies server-side. The month facts
+(`GET /v1/insights`) are fixed sentences built from computed category totals (`core/src/insights.ts`);
+no model writes them. The same module can reject text that cites a number outside those facts, for
+a later model-written version that does not exist yet.
 
 ## CSV exports
 
@@ -322,8 +331,8 @@ All amounts are integer Rappen (`bigint`). Floats never touch money.
 
 ## Schema
 
-`packages/core/src/db/schema.ts` declares every table in Drizzle (v1) and mirrors migrations
-001-009 exactly, including constraint names, defaults, checks and indexes (the policies of 009 are not declared there). Money columns are
+`packages/core/src/db/schema.ts` declares every table in Drizzle and mirrors the result of the SQL
+migrations, including constraint names, defaults, checks and indexes (policies and functions are not declared there). Money columns are
 `bigint({ mode: "bigint" })`, so a float amount cannot be declared. `finance_app` is declared
 with `.existing()`: ops create the role, no migration does. The server's queries use the
 typed builder through `db(sql)` (RFC 0002 step 2), and the schema is also the migration generator.
@@ -362,7 +371,8 @@ The unit tests use fakes for the database. `packages/server/src/*.int.test.ts` r
 migrations and the server's SQL against a Postgres: the migration runner, `parseFile` for PDF,
 camt.053 and CSV (the reconciliation gate, the coverage check and its advisory lock), the CSV
 mapping routes, the fee ledger and `/fees`, the `/spending` and `/insights` netting, household
-scoping and private accounts, migration 008 on seeded databases, and row-level security (`rls.int.test.ts`). Each suite creates its own database on the server `DATABASE_URL` points to and drops it
+scoping and private accounts, migration 008 on seeded databases, and row-level security (`rls.int.test.ts`). Each suite creates its own database on the server `DATABASE_URL` points to, as a copy of one
+migrated and seeded template (`finance_int_template_<hash>`, kept for the next run), and drops it
 afterwards; files go to a temporary directory. All data is synthetic.
 
 `DATABASE_URL` is a superuser: it only creates the throwaway databases and the two roles
@@ -572,7 +582,8 @@ queue itself (`jobs`, ids not finances) has no RLS.
 
 - tables with `private_to` (files, accounts, statements, transactions, trades, holdings, fees, receipts):
   `household_id = app_household() and (private_to is null or private_to = app_user())`;
-- rules, budgets, goals, reimbursements, parses: `household_id = app_household()`;
+- rules, budgets, goals, reimbursements, parses, prices and their fetch status: `household_id = app_household()`;
+- suggestions (migration 025): the household's, and only where the file and booking they are about are visible;
 - `reparse_carry` (migration 018, user input set aside by a re-parse): the worker policy only, no member reads it. A member
   who labels or pairs a booking drops what is held for it through `forget_held`, which runs as `finance_owner` (own policy);
 - settings and ingest tokens: the household half and `user_id is null or user_id = app_user()` (a personal value or token is its owner's);
@@ -596,7 +607,7 @@ returns one live token's id, user and household. The tables themselves are unrea
 - *Connection reuse*: transaction-local settings only; a test alternates contexts on a pool of one connection.
 - *The worker flag*: it widens only a context with no user and still names one household; a request never sets it.
 - *Default privileges and sequences*: none are set, so a new table is closed to `finance_app` until a migration grants it and a policy covers it; a coverage test fails for any table with a household that lacks forced RLS and a policy, and for any table `finance_app` can write that is neither under RLS nor `jobs`.
-- *Views and functions that read past policies*: the one view, `receipt_parts`, reads as its caller (`security_invoker`); the only `security definer` functions are the two above, the household management functions (stage 4), those of file deletion and the scrub (migration 013) and `price_households_due` (RFC 0007).
+- *Views and functions that read past policies*: the one view, `receipt_parts`, reads as its caller (`security_invoker`); the `security definer` functions are those of sign-in (above), household management (stage 4), the inference opt-ins (020), file deletion and the scrub (013, 024), the re-parse and scan hand-overs (018, 022) and `price_households_due` (RFC 0007).
 - *COPY and TRUNCATE*: `finance_app` has neither TRUNCATE nor REFERENCES nor TRIGGER; COPY follows insert and the policies.
 - *The users table*: unreadable beyond oneself; sign-in goes through the definer function.
 - *Error messages*: a denied write reports `new row violates row-level security policy` with the table name and no data; handlers answer their existing errors.

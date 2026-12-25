@@ -352,8 +352,8 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
                         <div className="flex items-center gap-2">
                           {/* The name travels to the title of the booking's page. */}
                           <ViewTransition name={`booking-${r.id}`} share="morph" default="none">
-                            <Link href={`/transactions/${r.id}`} tabIndex={-1} className="min-w-0 truncate font-medium">
-                              <Marked text={nameOf(r)} words={words} />
+                            <Link href={`/transactions/${r.id}`} tabIndex={-1} className="relative min-w-0 font-medium after:absolute after:inset-x-0 after:-inset-y-3">
+                              <span className="block truncate"><Marked text={nameOf(r)} words={words} /></span>
                             </Link>
                           </ViewTransition>
                           {r.private && <PrivateBadge />}
