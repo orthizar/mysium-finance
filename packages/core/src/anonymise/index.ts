@@ -537,7 +537,7 @@ export function scan(words: Word[], expected: unknown, phrases: string[][], used
   const walk = (v: unknown, name = "") => {
     // Counts and yes/no results are not amounts.
     if (typeof v === "number" && v && name !== "payments" && used.has(key(Math.round(v), 2))) fail("an original amount is in the expected result");
-    else if (v && typeof v === "object") {
+    else if (v && typeof v === "object" && (v as { unit?: string }).unit !== "count") {
       for (const [k, child] of Object.entries(v)) if (k !== "boxes" && k !== "box") walk(child, k);
     }
   };

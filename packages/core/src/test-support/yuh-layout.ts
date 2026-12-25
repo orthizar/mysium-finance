@@ -27,10 +27,10 @@ function canvas(size: { width: number; height: number }) {
   const put: Put = (page, text, x0, y1, x1 = x0 + text.length * 3.8) => words.push({ page, text, x0, x1, y0: y1 - 8, y1 });
   /** Right-aligned, as figures are printed. */
   const right = (page: number, text: string, x1: number, y1: number) => put(page, text, x1 - text.length * 3.8, y1, x1);
-  const done = (pages: number): PdfText => {
+  const done = (pages: number, bankFrom = 1): PdfText => {
     for (let p = 1; p <= pages; p++) {
       const foot = size.height - 56;
-      put(p, "Die Bankdienstleistungen für Yuh werden von Swissquote Bank AG erbracht, einer Bank,", 57, foot);
+      if (p >= bankFrom) put(p, "Die Bankdienstleistungen für Yuh werden von Swissquote Bank AG erbracht, einer Bank,", 57, foot);
       right(p, `Seite ${p} / ${pages}`, size.width - 48, foot + 8);
     }
     return { pages: Array.from({ length: pages }, () => size), words };
@@ -151,4 +151,70 @@ export function overview(sections: OverviewSection[]): PdfText {
     right(p, francs(closing), 559, y + 2);
   });
   return done(sections.length + 1);
+}
+
+/**
+ * The overview with headings in mixed case: a column header in capitals, figures with their currency,
+ * debits and credits left-aligned, opening and closing rows, and the bank's name not on page 1.
+ */
+export function byCurrency(sections: OverviewSection[]): PdfText {
+  const { put, right, done } = canvas({ width: 595, height: 842 });
+  const closings = sections.map((s) => s.bookings.reduce((a, b) => a + rappen(b.amount), rappen(s.opening)));
+  put(1, "Dein Kontoauszug", 28, 122);
+  put(1, "Kontoauszug vom 01.03.2026 bis 31.03.2026", 28, 136);
+  put(1, "Endsaldo aufgeteilt auf alle Währungen", 46, 324);
+  sections.forEach((s, i) => {
+    put(1, `${francs(closings[i]!)} ${s.currency}`, 49 + 175 * i, 362);
+  });
+  put(1, "allgemeinen Bedingungen für Yuh-Konten", 85, 753);
+  let ref = 300000000;
+  sections.forEach((s, i) => {
+    const p = i + 2;
+    put(p, "Dokument erstellt am 01.04.2026", 450, 30);
+    put(p, `IBAN : ${IBAN}`, 77, 38, 208);
+    put(p, "Vom 01.03.2026 bis 31.03.2026", 457, 38);
+    put(p, `Kontoauszug in ${s.currency}`, 31, 100);
+    const amounts = s.bookings.map((b) => rappen(b.amount));
+    const figures: [string, number][] = [
+      ["Saldo per 01.03.2026", rappen(s.opening)],
+      ["Total Belastung", -amounts.filter((a) => a < 0).reduce((a, b) => a + b, 0)],
+      ["Total Gutschrift", amounts.filter((a) => a > 0).reduce((a, b) => a + b, 0)],
+      ["Saldo per 31.03.2026", closings[i]!],
+    ];
+    figures.forEach(([label, value], k) => {
+      put(p, label, 31, 121 + 15 * k, 105);
+      right(p, francs(value), 207, 121 + 15 * k);
+      put(p, s.currency, 209, 121 + 15 * k, 221);
+    });
+    for (const [text, x0, x1] of [["DATUM", 31, 59], ["INFORMATION", 78, 131], ["REFERENZ", 232, 270], ["BELASTUNG", 282, 327], ["GUTSCHRIFT", 351, 398], ["VALUTA-DATUM", 422, 482], [`SALDO (${s.currency})`, 518, 561]] as const)
+      put(p, text, x0, 193, x1);
+    let y = 209;
+    let balance = rappen(s.opening);
+    const balanceRow = (label: string) => {
+      put(p, "01.03.2026", 31, y, 69);
+      put(p, label, 78, y, 138);
+      right(p, francs(balance), 559, y);
+      y += 37;
+    };
+    balanceRow("Anfangsbestand");
+    // A section without bookings prints a zero of its own.
+    if (!s.bookings.length) {
+      right(p, "0.00", 559, y);
+      y += 37;
+    }
+    for (const b of s.bookings) {
+      const amount = rappen(b.amount);
+      balance += amount;
+      put(p, b.date, 31, y, 69);
+      b.desc.forEach((line, k) => put(p, line, 78, y + 8.5 * k, Math.min(78 + line.length * 3.8, 215)));
+      put(p, String(++ref), 228, y, 269);
+      put(p, francs(Math.abs(amount)), amount < 0 ? 282 : 351, y);
+      put(p, b.date, 432, y, 469);
+      right(p, francs(balance), 559, y);
+      y += 8.5 * (b.desc.length - 1) + 37;
+    }
+    balanceRow("Schlussbilanz");
+    put(p, "Die vorliegende Benachrichtigung sowie die Transaktionen", 85, 753);
+  });
+  return done(sections.length + 1, 2);
 }

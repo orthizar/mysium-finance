@@ -5,7 +5,8 @@ import { counterparty } from "../../../counterparty";
 import type { PdfText } from "../../../pdf";
 import type { ParsedStatement } from "../../common";
 import { parse } from "../..";
-import { monthly, overview, type Booking } from "../../../test-support/yuh-layout";
+import { byCurrency, monthly, overview, type Booking } from "../../../test-support/yuh-layout";
+import { parser } from ".";
 
 const run = (pdf: PdfText) => parse("yuh", pdf) as ParsedStatement;
 const failing = (pdf: PdfText) => run(pdf).checks.filter((c) => !c.ok).map((c) => c.name);
@@ -108,6 +109,48 @@ test("a negative dividend line never reaches the merchant rules", () => {
   expect(filed("Dividende - 2.0 Shell PLC", "1.20").category).toBe("income.interest");
 });
 
-test.each(["Zahlung Miete", "Gutschrift Muster AG", "TWINT booking id 123456789012 -"])("the counterparty of a transfer %p is not the word Transfer", (who) => {
+const perCurrency = () =>
+  byCurrency([
+    { currency: "CHF", opening: "45.50", bookings: [{ date: "02.03.2026", desc: ["Zahlung an", "BEISPIEL BEAT", "CH5604835012345678009", "PostFinance AG"], amount: "-45.50" }] },
+    { currency: "USD", opening: "3.00", bookings: [] },
+    { currency: "EUR", opening: "1.00", bookings: [] },
+  ]);
+
+test("the statement with a section per currency in mixed case is claimed and reconciles", () => {
+  expect(parser.detect({ name: "Account_Statement.pdf", mime: "application/pdf", pdf: perCurrency() })?.confidence).toBe(0.9);
+  expect(failing(perCurrency())).toEqual([]);
+  const s = run(perCurrency());
+  expect([s.opening, s.closing]).toEqual([4550, 0]);
+  expect(s.txns.map((t) => [t.text, t.amount])).toEqual([["BEISPIEL BEAT", -4550]]);
+  expect(counterparty(s.txns[0]!.text, s.txns[0]!.details)).toBe("BEISPIEL BEAT");
+  expect(s.txns[0]!.details.join(" ")).toContain("CH5604835012345678009");
+});
+
+test("its opening and closing rows, summary and page 1 figures all gate it", () => {
+  expect(run(change(perCurrency(), "3.00 USD", "4.00 USD", 1)).reconciled).toBe(false);
+  expect(run(drop(perCurrency(), (w) => !(w.page === 2 && w.text === "Schlussbilanz"))).reconciled).toBe(false);
+  const pdf = perCurrency();
+  const debit = { ...pdf, words: pdf.words.map((w) => (w.page === 2 && w.x0 === 282 && w.text === "45.50" ? { ...w, text: "45.60" } : w)) };
+  expect(run(debit).reconciled).toBe(false);
+  expect(run(change(perCurrency(), "Anfangsbestand", "Sonstiges", 2)).reconciled).toBe(false);
+});
+
+test("the anonymiser keeps the per-currency statement reconciling and drops the names", () => {
+  const out = anonymise(perCurrency(), "yuh.statement", 3);
+  expect(parse("yuh", out.fixture)?.reconciled).toBe(true);
+  expect(out.fixture.words.map((w) => w.text).join(" ")).not.toContain("BEAT");
+});
+
+test("a count among the checks is not mistaken for one of the document's amounts", () => {
+  // Four pages, and four Rappen in another currency.
+  const pdf = byCurrency([
+    { currency: "CHF", opening: "45.50", bookings: [{ date: "02.03.2026", desc: ["Zahlung an", "BEISPIEL BEAT"], amount: "-45.50" }] },
+    { currency: "USD", opening: "0.04", bookings: [] },
+    { currency: "EUR", opening: "1.00", bookings: [] },
+  ]);
+  expect(() => anonymise(pdf, "yuh.statement", 3)).not.toThrow();
+});
+
+test.each(["Zahlung Miete","Gutschrift Muster AG", "TWINT booking id 123456789012 -"])("the counterparty of a transfer %p is not the word Transfer", (who) => {
   expect(filed(`Transfer - ${who}`, "-10.00").counterparty).toBe(who);
 });

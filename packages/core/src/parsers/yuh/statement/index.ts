@@ -8,7 +8,9 @@ import type { DocInput, Parser } from "../../contract";
  * - monthly, one currency per document, landscape. Descriptions are centred on the row with the
  *   date and amounts, pages carry a "Saldo Übertrag", and "Neuer Saldo" prints both totals;
  * - overview ("Gesamtübersicht"), every currency in its own section, portrait. Descriptions start on
- *   the row with the amounts, and each section prints opening, totals and closing up front.
+ *   the row with the amounts, and each section prints opening, totals and closing up front;
+ * - the overview's other print ("Dein Kontoauszug"), with headings in mixed case, a column header in
+ *   capitals, left-aligned debits and credits, and a row each for the opening and closing balance.
  *
  * Only Swiss francs are booked: the data model has no other currency. A monthly statement in another
  * currency fails a check; the other sections of an overview are checked and left out. Anything on a
@@ -40,13 +42,16 @@ interface Columns {
   debit: number; // right edges
   credit: number;
   saldo: number;
+  /** Left edges of debit and credit, where a print aligns them that way. */
+  debitLeft: number;
+  creditLeft: number;
 }
 
 function header(line: Word[]): Columns | undefined {
   const at = (re: RegExp) => line.find((w) => re.test(w.text));
-  const [date, info, ref, debit, credit, saldo] = [/^Datum$/, /^(Art der Kontobewegung|Information)$/, /^Referenz$/, /^Belastung$/, /^Gutschrift$/, /^Saldo( in [A-Z]{3})?$/].map(at);
+  const [date, info, ref, debit, credit, saldo] = [/^Datum$/i, /^(Art der Kontobewegung|Information)$/i, /^Referenz$/i, /^Belastung$/i, /^Gutschrift$/i, /^Saldo( in [A-Z]{3}| \([A-Z]{3}\))?$/i].map(at);
   if (!date || !info || !ref || !debit || !credit || !saldo) return undefined;
-  return { overview: info.text === "Information", text: info.x0, ref: ref.x0, debit: debit.x1, credit: credit.x1, saldo: saldo.x1 };
+  return { overview: /^information$/i.test(info.text), text: info.x0, ref: ref.x0, debit: debit.x1, credit: credit.x1, saldo: saldo.x1, debitLeft: debit.x0, creditLeft: credit.x0 };
 }
 
 interface Cells {
@@ -66,7 +71,9 @@ function cells(line: Word[], c: Columns): Cells {
   const desc: Word[] = [];
   const amount = (w: Word, s: string) => {
     const v = money(s);
-    const col = (["debit", "credit", "saldo"] as const).find((k) => Math.abs(w.x1 - c[k]) <= 20);
+    const col =
+      (["debit", "credit", "saldo"] as const).find((k) => Math.abs(w.x1 - c[k]) <= 20) ??
+      (["debit", "credit"] as const).find((k) => Math.abs(w.x0 - c[`${k}Left`]) <= 6);
     if (v === undefined || !col || r[col] !== undefined) r.unknown = true;
     else r[col] = v;
   };
@@ -138,6 +145,9 @@ const IBAN = /\s+[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,}.*$/;
 /** The booking text is who or what the money was for; the kind of movement goes to the details. */
 function describe(lines: string[]): { text: string; details: string[]; categoryHint?: string } {
   const all = lines.join(" ").replace(/\s+/g, " ").trim();
+  // A bank payment: "Zahlung an", the payee, their IBAN and bank.
+  const payment = /^Zahlung an (.+)$/.exec(all);
+  if (payment) return { text: payment[1]!.replace(IBAN, "") || payment[1]!, details: ["Zahlung an", payment[1]!] };
   const card = /^Zahlung mit Debitkarte - (?:\*{4} ?\d{4} - )?(.+)$/.exec(all);
   if (card) return { text: card[1]!, details: ["Zahlung mit Debitkarte"] };
   const twint = /^Transfer - (TWINT booking id [^-]+) - (.+)$/.exec(all);
@@ -199,6 +209,8 @@ export function parseYuh(pdf: PdfText): ParsedStatement {
   let overview = false;
   let unread = 0;
   let pageNumbers = 0;
+  /** Page 1 of an overview lists every currency's closing balance. */
+  let listed: Map<string, number> | undefined;
 
   for (let page = 1; page <= pages; page++) {
     let cols: Columns | undefined;
@@ -213,7 +225,7 @@ export function parseYuh(pdf: PdfText): ParsedStatement {
       const seite = /(?:^| )Seite (\d+) \/ (\d+)(?: |$)/.exec(lt);
       if (seite && Number(seite[1]) === page && Number(seite[2]) === pages) pageNumbers++;
       // The page's footer; nothing below belongs to the table.
-      if (/^Die Bankdienstleistungen für Yuh/.test(lt)) closed = true;
+      if (/^(Die Bankdienstleistungen für Yuh|Die vorliegende Benachrichtigung)/.test(lt)) closed = true;
       if (closed) continue;
 
       const iban = /(?:^Konto Nr\.|^Konto|IBAN ?:) ?(CH\d{2}(?: ?[A-Z0-9]){17})(?: |$)/.exec(lt);
@@ -232,7 +244,11 @@ export function parseYuh(pdf: PdfText): ParsedStatement {
       const cover = /^Währung ([A-Z]{3})$/.exec(lt);
       if (cover && page === 1) currency = cover[1]!;
 
-      const sec = /^KONTOAUSZUG in ([A-Z]{3})$/.exec(lt);
+      if (page === 1 && lt === "Endsaldo aufgeteilt auf alle Währungen") listed = new Map();
+      if (page === 1 && listed && /^(-?[\d'’,]+\.\d{2} [A-Z]{3}( |$))+$/.test(lt))
+        for (const [, v, code] of lt.matchAll(/(\S+) ([A-Z]{3})/g)) listed.set(code!, money(v!) ?? NaN);
+
+      const sec = /^(?:KONTOAUSZUG|Kontoauszug) in ([A-Z]{3})$/.exec(lt);
       if (sec) {
         overview = true;
         sections.push((cur = section(sec[1]!)));
@@ -240,10 +256,10 @@ export function parseYuh(pdf: PdfText): ParsedStatement {
         continue;
       }
       // An overview prints each section's figures above its table.
-      const figure = /^(Saldo per (\d{2}\.\d{2}\.\d{4})|Total [Bb]elastung|Total [Gg]utschrift) (\S+)$/.exec(lt);
+      const figure = /^(Saldo per \d{2}\.\d{2}\.\d{4}|Total [Bb]elastung|Total [Gg]utschrift) (\S+)(?: ([A-Z]{3}))?$/.exec(lt);
       if (figure && !cols) {
-        const v = money(figure[3]!);
-        if (v === undefined || !cur || !overview) {
+        const v = money(figure[2]!);
+        if (v === undefined || !cur || !overview || (figure[3] && figure[3] !== cur.currency)) {
           // A monthly statement's opening balance is a table line, below its header.
           unread++;
         } else if (/belastung/i.test(figure[1]!)) cur.debits = v;
@@ -265,7 +281,7 @@ export function parseYuh(pdf: PdfText): ParsedStatement {
         if (/^\d{2}\.\d{2}\.\d{4} .*\d\.\d{2}$/.test(lt)) unread++;
         continue;
       }
-      if (cols.overview && lt === "datum") continue;
+      if (cols.overview && lt === "datum") continue; // the header's second line
 
       const c = cells(line, cols);
       const at = cur!;
@@ -286,6 +302,18 @@ export function parseYuh(pdf: PdfText): ParsedStatement {
           at.done = true;
         };
         closed = true;
+      } else if (cols.overview && c.date && c.desc === "Anfangsbestand" && c.saldo !== undefined && c.debit === undefined && c.credit === undefined) {
+        // The opening balance as a row of its own: it repeats the summary's.
+        if (table.length || at.pages || c.saldo !== at.opening) unread++;
+      } else if (cols.overview && c.date && c.desc === "Schlussbilanz" && c.saldo !== undefined && c.debit === undefined && c.credit === undefined) {
+        ends = () => {
+          at.closingAgain = c.saldo;
+          at.done = true;
+        };
+        closed = true;
+      } else if (cols.overview && at.debits === 0 && at.credits === 0 && c.saldo === 0 && !c.date && !c.desc && !c.unknown && c.debit === undefined && c.credit === undefined) {
+        // A section without bookings prints a zero of its own between its two balances.
+        continue;
       } else if (cols.overview && lt.startsWith(`Total ${at.currency} `)) {
         const v = money(line.at(-1)!.text);
         ends = () => {
@@ -326,6 +354,9 @@ export function parseYuh(pdf: PdfText): ParsedStatement {
     ...checksOf(main, overview),
     // The other currencies of an overview are not booked, but a gap in them means a misread document.
     ...sections.filter((s) => s !== main).flatMap((s) => checksOf(s, overview).map((k): Check => ({ ...k, kind: "field", name: `${s.currency}: ${k.name}` }))),
+    ...(listed
+      ? [check("closing balances that differ from page 1", 0, sections.filter((s) => listed.get(s.currency) !== s.closing).length + Math.abs(listed.size - sections.length), "count")]
+      : []),
     check("pages numbered and complete", pages, pageNumbers, "count"),
     check("one account per document", 1, accounts.size, "count"),
     check("one period per document", 1, periods.size === 1 && periodStart && periodEnd ? 1 : 0, "count"),
@@ -354,7 +385,8 @@ export const parser: Parser = {
   // The bank's footer and the title together are as clear as a file name; files get renamed.
   detect: ({ name, pdf }: DocInput) => {
     const page1 = wordLines(pdf?.words.filter((w) => w.page === 1) ?? []).map(text);
-    if (page1.some((l) => l.startsWith("Kontoauszug vom ")) && page1.some((l) => l.startsWith("Die Bankdienstleistungen für Yuh"))) return { confidence: 0.9, reason: "title and bank on page 1" };
+    // One print names the bank in its footer; the other only its "Yuh-Konten" there.
+    if (page1.some((l) => l.startsWith("Kontoauszug vom ")) && page1.some((l) => l.startsWith("Die Bankdienstleistungen für Yuh") || l.includes("für Yuh-Konten"))) return { confidence: 0.9, reason: "title and bank on page 1" };
     return name.replace(/^.*\//, "").startsWith("CP_REL") ? { confidence: 0.6, reason: "file name" } : null;
   },
   parse: (doc) => parseYuh(doc.pdf!),

@@ -23,6 +23,18 @@ boilerplate:
   - "^ Datum Information Referenz Belastung Gutschrift Valuta- Saldo $"
   - "^ datum $"
   - "KONTOAUSZUG in"
+  - "Kontoauszug in"
+  - "^ Dein Kontoauszug {*} $"
+  - "^ IBAN : {b} Vom {d} bis {d} $"
+  - "^ DATUM INFORMATION REFERENZ BELASTUNG GUTSCHRIFT VALUTA-DATUM SALDO (CHF) $"
+  - "^ DATUM INFORMATION REFERENZ BELASTUNG GUTSCHRIFT VALUTA-DATUM SALDO (USD) $"
+  - "^ DATUM INFORMATION REFERENZ BELASTUNG GUTSCHRIFT VALUTA-DATUM SALDO (EUR) $"
+  - "^ {d} Anfangsbestand {n} $"
+  - "^ {d} Schlussbilanz {n} $"
+  - "Endsaldo aufgeteilt auf alle Währungen"
+  - "Die vorliegende Benachrichtigung"
+  - "für Yuh-Konten"
+  - "Zahlung an"
   - "Saldo per"
   - "Neuer Saldo"
   - "Saldo Übertrag"
@@ -48,15 +60,16 @@ boilerplate:
 ---
 # yuh.statement
 
-Yuh account statement (Kontoauszug, issued by Swissquote Bank AG, `CP_REL*`), in both layouts:
-the monthly statement of one currency, and the overview ("Gesamtübersicht") with a section per
-currency.
+Yuh account statement (Kontoauszug, issued by Swissquote Bank AG, `CP_REL*`): the monthly
+statement of one currency, and the overview with a section per currency in both of its prints
+("Gesamtübersicht", and "Dein Kontoauszug" with headings in mixed case).
 
 ## Printed totals checked
 
 For every currency section: opening balance + bookings = closing balance, the debit total, the
 credit total, every row's running balance, and every "Saldo Übertrag" against the next page. An
-overview prints the closing balance twice; both must agree. The pages must be numbered and
+overview prints the closing balance twice; both must agree, also with the list on page 1 where
+there is one, and an opening row must repeat the section's opening balance. The pages must be numbered and
 complete, and a line in a table that is not understood fails the statement.
 
 ## What books

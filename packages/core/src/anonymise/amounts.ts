@@ -200,7 +200,7 @@ const lohnausweis: Rule = (lines) => {
 
 /** Balances run through the rows; a section's totals and closing balance follow from them. */
 const yuh: Rule = (lines) => {
-  let cols: { debit: number; credit: number; saldo: number } | undefined;
+  let cols: { debit: number; credit: number; saldo: number; debitLeft: number; creditLeft: number } | undefined;
   let balance = 0;
   let debit = 0;
   let credit = 0;
@@ -211,18 +211,23 @@ const yuh: Rule = (lines) => {
     set(summary[2], credit);
     set(summary[3], balance);
   };
+  /** Closing balance per currency section, for page 1's list of them. */
+  const closings = new Map<string, number>();
+  let currency = "";
   for (const l of lines) {
-    if (/^KONTOAUSZUG in [A-Z]{3}$/.test(l.text)) {
+    const section = /^(?:KONTOAUSZUG|Kontoauszug) in ([A-Z]{3})$/.exec(l.text);
+    if (section) {
       settle();
+      currency = section[1]!;
       summary = [];
       cols = undefined;
       debit = credit = 0;
       continue;
     }
-    const x1 = (label: RegExp) => l.words.find((w) => label.test(w.text))?.x1;
-    const [d, c, s] = [x1(/^Belastung$/), x1(/^Gutschrift$/), x1(/^Saldo( in [A-Z]{3})?$/)];
-    if (d !== undefined && c !== undefined && s !== undefined) {
-      cols = { debit: d, credit: c, saldo: s };
+    const at = (label: RegExp) => l.words.find((w) => label.test(w.text));
+    const [d, c, s] = [at(/^Belastung$/i), at(/^Gutschrift$/i), at(/^Saldo( in [A-Z]{3}| \([A-Z]{3}\))?$/i)];
+    if (d && c && s) {
+      cols = { debit: d.x1, credit: c.x1, saldo: s.x1, debitLeft: d.x0, creditLeft: c.x0 };
       continue;
     }
     const figures = amounts(l);
@@ -237,7 +242,11 @@ const yuh: Rule = (lines) => {
     for (const f of figures) {
       // A credit and its value date can be one word; its right edge is then the date's.
       const joined = l.words.some((w) => w.x1 === f.x1 && /\s\d{2}\.\d{2}\.\d{4}$/.test(w.text));
-      const col = joined ? "credit" : (["debit", "credit", "saldo"] as const).find((k) => Math.abs(f.x1 - cols![k]) <= 20);
+      const x0 = l.words.find((w) => w.x1 === f.x1)?.x0 ?? -100;
+      const col = joined
+        ? "credit"
+        : ((["debit", "credit", "saldo"] as const).find((k) => Math.abs(f.x1 - cols![k]) <= 20) ??
+          (["debit", "credit"] as const).find((k) => Math.abs(x0 - cols![`${k}Left`]) <= 6));
       if (col) cell[col] = f;
     }
     if (/^Total [A-Z]{3}\b/.test(l.text)) set(figures.at(-1), balance);
@@ -245,7 +254,11 @@ const yuh: Rule = (lines) => {
       set(cell.debit, debit);
       set(cell.credit, credit);
       set(cell.saldo, balance);
-    } else if (/\bSaldo Übertrag\b/.test(l.text)) set(cell.saldo, balance);
+    } else if (/\b(Saldo Übertrag|Anfangsbestand)\b/.test(l.text)) set(cell.saldo, balance);
+    else if (/\bSchlussbilanz\b/.test(l.text)) {
+      set(cell.saldo, balance);
+      closings.set(currency, balance);
+    }
     else if (/\bSaldo per\b/.test(l.text)) {
       balance = cell.saldo?.value ?? 0;
       debit = credit = 0;
@@ -257,6 +270,11 @@ const yuh: Rule = (lines) => {
     }
   }
   settle();
+  for (const l of lines) {
+    if (l.page !== 1 || !/^(-?\S+\.\d{2} [A-Z]{3}( |$))+$/.test(l.text)) continue;
+    const codes = l.text.match(/[A-Z]{3}/g)!;
+    amounts(l).forEach((cell, i) => set(cell, closings.get(codes[i]!) ?? cell.value));
+  }
 };
 
 /** Parsers the anonymiser supports. Documents without derived figures need no rule. */
