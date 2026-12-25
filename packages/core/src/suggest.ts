@@ -1,7 +1,7 @@
 // Model suggestions (issue #24, RFC 0006): a category for a booking no layer labelled, and what a PDF
 // of an unknown layout seems to hold. Both are shown for review; nothing here writes or books.
 import { CATEGORIES, UNCATEGORISED } from "./categories";
-import { Classifier, ruleLabel, type TxnIn } from "./categorise";
+import { Classifier, fitsDirection, ruleLabel, type TxnIn } from "./categorise";
 import { BadAnswer, CALL_TIMEOUT_MS, inferenceTargetFromEnv, type Inference, type JsonSchema } from "./inference";
 import { check, rappen, total, type Check, type ParsedStatement } from "./parsers/common";
 import { enforce } from "./parsers/host";
@@ -42,7 +42,7 @@ export async function askCategories(inference: Inference, bookings: Bookable[]):
   const lines = bookings.map((t, n) => JSON.stringify({ n, amount: t.amount, counterparty: t.counterparty.slice(0, 200), text: t.text.slice(0, 200), hint: t.hint?.slice(0, 200) ?? "" }));
   const res = await inference.complete({ system: CATEGORY_SYSTEM, prompt: `<bookings>\n${lines.join("\n")}\n</bookings>`, schema: CATEGORY_SCHEMA, maxTokens: 8000, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
   const categories: (string | undefined)[] = bookings.map(() => undefined);
-  for (const a of (res.json as { answers: { n: number; category: string }[] }).answers) if (a.n >= 0 && a.n < bookings.length && a.category) categories[a.n] ??= a.category;
+  for (const a of (res.json as { answers: { n: number; category: string }[] }).answers) if (a.n >= 0 && a.n < bookings.length && a.category && fitsDirection(a.category, bookings[a.n]!.amount)) categories[a.n] ??= a.category;
   return { categories, model: res.model.slice(0, 200) };
 }
 
