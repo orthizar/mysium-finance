@@ -62,7 +62,7 @@ export default async function Investments() {
                         <span className="tabular-nums">{p.value === null ? "no value" : money(p.value)}</span>
                       </p>
                       <p className="break-all text-xs text-muted-foreground">
-                        {p.instrument.replace(/^(isin|crypto):/, "")}
+                        {p.instrument.replace(/^(isin|crypto|crypto-value):/, "")}
                         {p.account && ` · depot ${p.account}`} · {p.units} units as of {day(p.statement_date)}
                       </p>
                       <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

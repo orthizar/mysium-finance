@@ -2,8 +2,8 @@ import { wordLines, type PdfText, type Word } from "../../../pdf";
 import { box, check, decimal, evidence, sum, text, total, type Check, type ParsedEvidence, type ParsedHolding } from "../../common";
 import type { Parser } from "../../contract";
 
-/** The depot the holdings are filed under: the statement prints no account number. */
-const ACCOUNT = "Revolut Crypto";
+/** The statement prints no account number: a holder's positions are a depot named after them. */
+const DEPOT = "Revolut Crypto";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const SYMBOL = /^[A-Z0-9]{1,10}$/;
 
@@ -51,6 +51,8 @@ export function parseCrypto(pdf: PdfText): ParsedEvidence {
   const start = day(period?.[1] ?? "");
   const end = day(period?.[2] ?? "");
 
+  const named = ls.find((l) => l.some((w) => w.text.startsWith("Account name")));
+  const holder = text(named?.filter((w) => w.x0 >= 340) ?? []);
   const coins = new Map<string, Coin>();
   const holdings: ParsedHolding[] = [];
   const bad = { summary: 0, portfolio: 0 };
@@ -109,10 +111,11 @@ export function parseCrypto(pdf: PdfText): ParsedEvidence {
     check("portfolio rows that differ from the summary", 0, bad.portfolio, "count"),
     check("coins still held that are in the portfolio", all.filter((c) => c.close > 0n).length, holdings.length, "count"),
     check("statement period found", 1, start && end ? 1 : 0, "count"),
+    check("account holder found", 1, holder ? 1 : 0, "count"),
   ];
   return evidence("revolut_crypto", checks, {
     date: end,
-    account: ACCOUNT,
+    account: holder ? `${DEPOT} ${holder}` : undefined,
     fields: { periodStart: start ?? "", periodEnd: end ?? "", openingValue: openTotal ?? 0, total: closeTotal ?? 0 },
     holdings,
     boxes: totals ? [{ label: "total", box: box(totals) }] : [],

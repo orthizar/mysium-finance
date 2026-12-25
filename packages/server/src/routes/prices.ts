@@ -24,8 +24,11 @@ async function store(c: Context<Env>, rows: PriceRow[], source: "manual" | "csv"
   if (coins.length) await d.insert(priceStatus).values(coins.map((instrument) => ({ householdId, instrument }))).onConflictDoNothing();
 }
 
-/** A holding's instrument. A coin has no ISIN: its parser stores `crypto:BTC` in the column. */
-const instrumentFor = (isin: string) => (isin.startsWith("crypto:") ? isin : `isin:${isin}`);
+/**
+ * A holding's instrument. A coin has no ISIN: its parser stores `crypto:BTC` in the column, or
+ * `crypto-value:BTC` when the printed units are too rounded to revalue, which no price can name.
+ */
+const instrumentFor = (isin: string) => (/^crypto(-value)?:/.test(isin) ? isin : `isin:${isin}`);
 
 /** The newest entered or fetched price per instrument; on the same day manual beats CSV beats Kraken. */
 async function latestPrices(c: Context<Env>, ctx: Ctx, instruments: string[]) {

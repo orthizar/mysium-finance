@@ -23,6 +23,8 @@ export function parseDividends(pdf: PdfText): ParsedEvidence {
   let security: { isin?: string; name?: string } = {};
   let totals: Word[] | undefined;
   let totalLines = 0;
+  // Every line with an amount in the net column must be read, as an entry or its conversion.
+  const read = new Set<number>();
   for (let i = 0; i < ls.length; i++) {
     const l = ls[i]!;
     if (/^Gesamteinträge in CHF/.test(text(l))) {
@@ -36,6 +38,7 @@ export function parseDividends(pdf: PdfText): ParsedEvidence {
     const date = isoDate(l.find((w) => w.x0 > 420 && w.x0 < 470)?.text ?? "");
     const ccy = currency(l);
     if (!date || !ccy) continue;
+    read.add(i);
     // A foreign payment is followed by the line that converts it to CHF.
     let chf = l;
     if (ccy !== "CHF") {
@@ -44,7 +47,7 @@ export function parseDividends(pdf: PdfText): ParsedEvidence {
       const rate = decimal(cell(chf, X.rate) ?? "");
       const converted = money(chf, X.gross);
       if (currency(chf) !== "CHF" || foreign === undefined || rate === undefined || converted === undefined || Math.abs(Math.round(foreign * rate) - converted) > 1) problems.conversion++;
-      i++;
+      read.add(++i);
     }
     const gross = money(chf, X.gross);
     const tax = money(chf, X.tax);
@@ -58,7 +61,9 @@ export function parseDividends(pdf: PdfText): ParsedEvidence {
     if (!security.isin) problems.isin++;
     trades.push({ kind: "distribution", date, ...security, units, price: ccy === "CHF" ? decimal(cell(l, X.payout) ?? "") : undefined, gross, commission: costs, tax, total: net, box: box(l) });
   }
-  const slack = Math.ceil(trades.length / 2);
+  const unread = ls.filter((l, i) => !read.has(i) && l !== totals && money(l, X.net) !== undefined).length;
+  // One entry is its own total. More may differ by the one Rappen seen on real statements.
+  const slack = trades.length > 1 ? 1 : 0;
   const against = (name: string, x1: number, actual: number): Check => {
     const expected = totals ? money(totals, x1) : undefined;
     return { name, expected: expected ?? 0, actual, unit: "money", ok: expected !== undefined && Math.abs(expected - actual) <= slack, kind: "total", tolerance: { rappen: slack, reason: PRINTED_ROUNDED } };
@@ -67,6 +72,7 @@ export function parseDividends(pdf: PdfText): ParsedEvidence {
     against("withholding tax of the entries = printed total", X.tax, sum(trades.map((t) => t.tax))),
     against("net of the entries = printed total", X.net, sum(trades.map((t) => t.total))),
     check("one total line", 1, totalLines, "count"),
+    check("lines with an amount that were not read", 0, unread, "count"),
     check("entries whose columns do not add up", 0, problems.columns, "count"),
     check("entries without a security", 0, problems.isin, "count"),
     check("foreign entries that do not convert", 0, problems.conversion, "count"),

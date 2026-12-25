@@ -12,8 +12,8 @@
    "isin": "crypto:SWQ",
    "name": "SWQ",
    "currency": "CHF",
-   "units": 200,
-   "price": 0.125,
+   "units": 2000,
+   "price": 0.0125,
    "value": 2500,
    "box": {
     "page": 3,
@@ -58,7 +58,7 @@
  ],
  "boxes": [],
  "date": "2025-12-31",
- "account": "CH9300762011623852957",
+ "account": "1234567",
  "checks": [
   {
    "name": "rows of a section = its total",

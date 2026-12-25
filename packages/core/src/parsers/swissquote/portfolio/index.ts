@@ -1,9 +1,25 @@
 import type { PdfText, Word } from "../../../pdf";
 import { box, check, closeEnough, decimal, evidence, isoDate, sum, text, total, type Check, type ParsedEvidence, type ParsedHolding } from "../../common";
 import type { Parser } from "../../contract";
-import { cell, detectBy, iban, lines } from "../common";
+import { cell, detectBy, lines } from "../common";
 
 const PRECISION = { rappen: 0, reason: "units, price and rate are printed rounded" };
+
+/** Digits after the point, as printed. */
+const decimals = (s: string | undefined) => s?.split(".")[1]?.length ?? 0;
+/** A coin price has six decimals; fewer printed means trailing zeros were dropped. */
+const PRICE_DECIMALS = 6;
+
+/** A security listed twice (two rows of one ISIN) is one position: holdings are kept once per ISIN and date. */
+function merged(rows: ParsedHolding[]): ParsedHolding[] {
+  const out = new Map<string, ParsedHolding>();
+  for (const h of rows) {
+    const first = out.get(h.isin);
+    if (!first) out.set(h.isin, h);
+    else out.set(h.isin, { ...first, units: Math.round((first.units + h.units) * 1e6) / 1e6, value: first.value + h.value });
+  }
+  return [...out.values()];
+}
 
 /** Right edges of the columns, A4 landscape. */
 const X = { units: 80, price: 481, own: 630, rate: 693, chf: 779 };
@@ -64,10 +80,15 @@ export function parsePortfolio(pdf: PdfText): ParsedEvidence {
       holdings.push({ date: date ?? "", isin: isin.text, name: text(l.filter((w) => w.x0 > X.units && w.x1 < isin.x0)), currency, units: units ?? 0, price: price ?? 0, value, box: box(l) });
     } else if (coin) {
       // A coin row: the value column holds the units, the rate column the CHF price.
-      const units = decimal(cell(l, X.own) ?? "");
+      const printed = cell(l, X.own);
+      const units = decimal(printed ?? "");
       const price = decimal(cell(l, X.rate) ?? "");
-      if (units === undefined || price === undefined || !closeEnough(units, price, value, 1, 6)) bad++;
-      holdings.push({ date: date ?? "", isin: `crypto:${coin}`, name: coin, currency: "CHF", units: units ?? 0, price: price ?? 0, value, box: box(l) });
+      const unitsDp = decimals(printed);
+      if (units === undefined || price === undefined || !closeEnough(units, price, value, unitsDp, Math.max(decimals(cell(l, X.rate)), PRICE_DECIMALS))) bad++;
+      // Half a step of the printed units must be worth no more than a Rappen, or a new price times
+      // these units would be guesswork: such a position keeps the printed value ("crypto-value:" takes no price).
+      const revaluable = price !== undefined && price * 0.5 * 10 ** -unitsDp <= 0.01;
+      holdings.push({ date: date ?? "", isin: `${revaluable ? "crypto" : "crypto-value"}:${coin}`, name: coin, currency: "CHF", units: units ?? 0, price: price ?? 0, value, box: box(l) });
     } else if (/\bKontokorrent\b/.test(t)) cash += value;
     else unknown++;
   }
@@ -80,9 +101,10 @@ export function parsePortfolio(pdf: PdfText): ParsedEvidence {
   );
   return evidence("sq_portfolio", checks, {
     date,
-    account: iban(lt),
+    // The account number, not the IBAN: it is what an e-tax statement calls the depot.
+    account: lt.map((t) => /^Kontonummer\s+(\d+)$/.exec(t)?.[1]).find(Boolean),
     fields: { liquidity: cash, total: assets ?? 0 },
-    holdings,
+    holdings: merged(holdings),
   });
 }
 

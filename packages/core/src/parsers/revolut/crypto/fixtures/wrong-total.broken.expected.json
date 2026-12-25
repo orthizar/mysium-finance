@@ -39,7 +39,7 @@
   }
  ],
  "date": "2025-12-31",
- "account": "Revolut Crypto",
+ "account": "Revolut Crypto MUSTER ANNA",
  "checks": [
   {
    "name": "closing values of the coins = total",
@@ -96,6 +96,13 @@
   },
   {
    "name": "statement period found",
+   "expected": 1,
+   "actual": 1,
+   "unit": "count",
+   "ok": true
+  },
+  {
+   "name": "account holder found",
    "expected": 1,
    "actual": 1,
    "unit": "count",

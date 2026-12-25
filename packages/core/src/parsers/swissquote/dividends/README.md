@@ -8,7 +8,7 @@ Printed figures checked: the withholding tax and the net amount of all entries a
 
 ## Tolerances
 
-Up to half a Rappen per entry on the two totals: each line is rounded on its own while the bank totals unrounded values.
+One Rappen on each of the two totals when there are several entries: each line is rounded on its own while the bank totals unrounded values.
 One Rappen on a currency conversion (the printed rate is rounded).
 
 The anonymiser has no rule for this layout yet: do not share a real document; write fixtures by hand with invented values.
