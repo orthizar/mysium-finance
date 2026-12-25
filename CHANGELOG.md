@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.8.0](https://github.com/orthizar/mysium-finance/compare/v0.7.0...v0.8.0) (2026-12-25)
+
+
+### Features
+
+* background jobs screen under Settings ([#180](https://github.com/orthizar/mysium-finance/issues/180)) ([e1bedb4](https://github.com/orthizar/mysium-finance/commit/e1bedb40ff19468a1f6789df56241b36eea27c27)), refs [#179](https://github.com/orthizar/mysium-finance/issues/179)
+* every source of a booking is kept, and Wallet payments become bookings ([#190](https://github.com/orthizar/mysium-finance/issues/190)) ([c61eeb9](https://github.com/orthizar/mysium-finance/commit/c61eeb9c88cf14989518779f467d75312f2c5060)), refs [#148](https://github.com/orthizar/mysium-finance/issues/148)
+
+
+### Bug Fixes
+
+* **core:** never file money going out under an income category ([#172](https://github.com/orthizar/mysium-finance/issues/172)) ([c8c12ef](https://github.com/orthizar/mysium-finance/commit/c8c12efc7cebbdef82c41bdcee93ebfc9eac2e10)), refs [#162](https://github.com/orthizar/mysium-finance/issues/162)
+* **core:** parser checks state whether a value is money or a count ([#184](https://github.com/orthizar/mysium-finance/issues/184)) ([664130a](https://github.com/orthizar/mysium-finance/commit/664130a77688c5e5bd9bbb1df73b93ab2857837f)), refs [#183](https://github.com/orthizar/mysium-finance/issues/183)
+* pass the OCR, username claim and shortcut settings through compose ([#178](https://github.com/orthizar/mysium-finance/issues/178)) ([2339cd5](https://github.com/orthizar/mysium-finance/commit/2339cd552b97029c9296eefc5ccb1629641bd23b)), refs [#177](https://github.com/orthizar/mysium-finance/issues/177)
+* **server:** check the upload token before reading the request body ([#182](https://github.com/orthizar/mysium-finance/issues/182)) ([a8ae16c](https://github.com/orthizar/mysium-finance/commit/a8ae16cc3cf69d9c558e87d362cb8c26acc39686)), refs [#181](https://github.com/orthizar/mysium-finance/issues/181)
+* **server:** make merchants, category filters and shares agree with the totals ([#192](https://github.com/orthizar/mysium-finance/issues/192)) ([c0bb8b9](https://github.com/orthizar/mysium-finance/commit/c0bb8b9ca9453ef8c4d927617599005a05580b5e)), refs [#191](https://github.com/orthizar/mysium-finance/issues/191)
+* wait for the real database server before migrating ([#188](https://github.com/orthizar/mysium-finance/issues/188)) ([cbe635b](https://github.com/orthizar/mysium-finance/commit/cbe635b88def2a662d3a49ceecbf00a97a563b76)), refs [#187](https://github.com/orthizar/mysium-finance/issues/187)
+* **web:** negative amounts, no figure flash, larger booking links ([#174](https://github.com/orthizar/mysium-finance/issues/174)) ([53bb89c](https://github.com/orthizar/mysium-finance/commit/53bb89c708eb7d1dd0f3052bcf6652f0fde68b35)), refs [#173](https://github.com/orthizar/mysium-finance/issues/173)
+
 ## [0.7.0](https://github.com/orthizar/mysium-finance/compare/v0.6.0...v0.7.0) (2026-12-24)
 
 
