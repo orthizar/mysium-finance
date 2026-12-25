@@ -311,6 +311,14 @@
     animation: draw-seg 450ms ease-out backwards;
   }
 
+  /* The server's HTML holds the final figure, but painting it and then counting up from zero would
+   * flash it: it waits here for the script, and shows by itself if that takes longer. */
+  @media (scripting: enabled) {
+    .count-hold {
+      animation: count-hold 1.5s;
+    }
+  }
+
   /* Sheets leave the way they came. `display` and `overlay` are held until the exit has run. */
   .sheet,
   .sheet::backdrop {
@@ -367,6 +375,12 @@
   }
 }
 
+@keyframes count-hold {
+  from,
+  to {
+    visibility: hidden;
+  }
+}
 @keyframes grow-x {
   from {
     scale: 0 1;

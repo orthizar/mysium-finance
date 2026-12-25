@@ -167,8 +167,8 @@ export function DocumentsTable({ files, attention }: { files: FileRow[]; attenti
               <path d={ICON[groupOf(f.kind)]} />
             </svg>
             <div className="w-28 min-w-0 sm:w-56">
-              <Link href={`/documents/${f.id}`} tabIndex={-1} className="block truncate font-medium hover:underline">
-                <Marked text={f.name} find={find} />
+              <Link href={`/documents/${f.id}`} tabIndex={-1} className="relative block font-medium hover:underline after:absolute after:inset-x-0 after:-inset-y-3">
+                <span className="block truncate"><Marked text={f.name} find={find} /></span>
               </Link>
               {!dense && (f.summary?.ocr || f.error) && <p className="truncate text-xs text-muted-foreground">{f.error ?? "Scan"}</p>}
               {f.private && <PrivateBadge />}

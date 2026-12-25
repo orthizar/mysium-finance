@@ -76,3 +76,57 @@ test("ingest hands every file name to the service (XML included), with a valid h
   expect(calls.filter((c) => c.startsWith("ingest"))).toEqual(["ingest u1 h1 camt.xml share statement", "ingest u1 h1 camt.xml share -"]);
   expect((await a.fetch(upload(good))).status).toBe(429);
 });
+
+/** A chunked upload (no content-length) that counts how much of it the server asked for. */
+function chunked(token: string | null, mib: number) {
+  let pulled = 0;
+  const chunk = new Uint8Array(1024 * 1024);
+  const body = new ReadableStream<Uint8Array>(
+    { pull: (c) => (pulled++ < mib ? c.enqueue(chunk) : c.close()) },
+    { highWaterMark: 0 },
+  );
+  const headers: Record<string, string> = { "content-type": "multipart/form-data; boundary=x" };
+  if (token) headers.authorization = `Bearer ${token}`;
+  return { request: new Request("http://x/api/ingest", { method: "POST", body, headers }), read: () => pulled };
+}
+
+test("ingest reads none of the body without a valid token", async () => {
+  const { app: a, calls } = app();
+  for (const token of [null, "mf_wrong"]) {
+    const up = chunked(token, 10);
+    expect((await a.fetch(up.request)).status).toBe(401);
+    expect(up.read()).toBe(0);
+  }
+  expect(calls).toEqual([]);
+});
+
+test("ingest reads none of the body of a rate-limited token", async () => {
+  const { app: a, good } = app(new RateLimiter(0, 60_000));
+  await a.fetch(upload(good)); // opens the window
+  const up = chunked(good, 10);
+  expect((await a.fetch(up.request)).status).toBe(429);
+  expect(up.read()).toBe(0);
+});
+
+test("a chunked upload over the limit is still cut off for a valid token", async () => {
+  const { app: a, good, calls } = app();
+  const r = await a.fetch(chunked(good, 80).request);
+  expect(r.status).toBe(413);
+  expect(await r.json()).toMatchObject({ message: "Mysium Finance: upload larger than 50 MB" });
+  expect(calls).toEqual([]);
+});
+
+// The iOS Shortcut shows `message`: a refusal sent before the upload ends must still arrive.
+test("over a real socket, a refused upload still gets its message", async () => {
+  const { app: a } = app();
+  const server = Bun.serve({ port: 0, fetch: a.fetch, maxRequestBodySize: 200 * 1024 * 1024 });
+  try {
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array(20 * 1024 * 1024)], "a.pdf"));
+    const r = await fetch(new URL("/api/ingest", server.url), { method: "POST", body: form, headers: { authorization: "Bearer mf_wrong" } });
+    expect(r.status).toBe(401);
+    expect(await r.json()).toMatchObject({ message: "Mysium Finance: token missing or revoked" });
+  } finally {
+    server.stop(true);
+  }
+});
