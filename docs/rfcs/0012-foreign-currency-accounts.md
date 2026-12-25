@@ -176,6 +176,7 @@ amounts, accounts or identifiers. Say so in the PR, the README and `docs/upgradi
 - **Only rates from statements and manual entry** (the first draft): no outbound request, but most
   dates have no rate and members would type them.
 - **Card bill rates** (PostFinance `Kurs`): the issuer's rate, not the market's.
+- **The rate of one's own currency exchange** above the synced one: it includes that exchange's spread.
 - **Frankfurter's default blend:** more sources, but not the ECB figure people can check.
 - **ECB's files directly:** no third party between, but another format and cross rates to compute;
   Frankfurter can be self-hosted.
@@ -208,8 +209,5 @@ older image would add its currency to francs, so this is a breaking upgrade: not
 
 ## Open questions
 
-1. Should the rate of one's own Yuh currency exchange (two bare `Transfer` legs on one day) apply,
-   above the synced rate? It is what was paid, spread included. This draft says no.
-2. Is an environment variable enough to turn the sync off, or does it need a switch in Settings?
-3. Does a zero-movement Yuh section deserve an account of its own, to show a zero balance?
-4. Should exchange spread and fees ever be reported as `finance.fees`?
+1. Does a zero-movement Yuh section deserve an account of its own, to show a zero balance?
+2. Should exchange spread and fees ever be reported as `finance.fees`?
