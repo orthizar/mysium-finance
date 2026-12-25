@@ -49,6 +49,19 @@ describe("totals", () => {
     const r = parseEch0196({ ...attached(zurich), words });
     expect(r.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["the PDF prints the total tax value"]);
   });
+
+  test("a letter-spaced amount is read as one number, and only as the number it spells", () => {
+    const shown = (as: string) => {
+      const words = fixture("zurich.words").words.map((w: { text: string }) => (w.text === "13'456.80" ? { ...w, text: as } : w));
+      return parseEch0196({ ...attached(zurich), words }).checks.filter((c) => !c.ok).map((c) => c.name);
+    };
+    expect(shown("1 3 ' 4 5 6 . 8 0")).toEqual([]);
+    expect(shown("1 3 4 5 6 . 8 0")).toEqual([]);
+    // Another value, and digits that are not one letter-spaced amount, still do not count.
+    expect(shown("1 3 4 5 6 . 0 0")).toEqual(["the PDF prints the total tax value"]);
+    expect(shown("1 3456 . 8 0")).toEqual(["the PDF prints the total tax value"]);
+    expect(shown("9 1 3 4 5 6 . 8 0")).toEqual(["the PDF prints the total tax value"]);
+  });
 });
 
 test("coins and bullion are in no total, so they are not holdings either", () => {

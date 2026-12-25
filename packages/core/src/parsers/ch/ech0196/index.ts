@@ -141,13 +141,16 @@ function security(n: XmlNode): Income {
 /** A number grouped in thousands by spaces. */
 const GROUPED = /(?<![\d.'’])-?\d{1,3}(?: \d{3})+(?:\.\d{1,3})?(?![\d'’])/g;
 
+/** An amount with every character spaced apart inside one text item, as some issuers typeset it. */
+const LETTER_SPACED = /^(?:- )?\d(?: [\d'’])* \. \d \d$/;
+
 /** The text layer, if there is one, must show the same totals as the XML. */
 function printed(pdf: PdfText, taxValue: number, a: number, b: number): Check[] {
   if (pdf.words.reduce((n, w) => n + w.text.length, 0) < 20) return [];
   const shown = new Set<number>();
   for (const line of wordLines(pdf.words)) {
     // One text item may hold a whole sentence, and "13 456.80" may be grouped by spaces.
-    const s = text(joinThousands(line));
+    const s = text(joinThousands(line.map((w) => (LETTER_SPACED.test(w.text) ? { ...w, text: w.text.replaceAll(" ", "") } : w))));
     for (const t of [...s.split(" "), ...(s.match(GROUPED) ?? [])]) {
       const m = /^(-?)(\d+)(?:\.(\d{1,3}))?$/.exec(t.replace(/['’\s]/g, "").replace(/\.[-–]+$/, ""));
       if (!m) continue;
