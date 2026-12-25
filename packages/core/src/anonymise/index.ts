@@ -46,6 +46,7 @@ const NAMES: Record<string, string> = {
   cre: "CRE_synthetic.pdf",
   dep: "DEP_synthetic.pdf",
   lohnausweis: "Lohnausweis_synthetic.pdf",
+  yuh: "CP_REL_synthetic.pdf",
 };
 
 /**
@@ -73,7 +74,7 @@ export function boilerplate(readme: string): string[] {
 }
 
 const TOKEN =
-  /(?<iban>(?<![A-Z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?(?![A-Z0-9]))|(?<date>(?<![\w.])\d{2}\.\s?\d{2}\.\s?(?:\d{4}|\d{2})(?!\w|\.\d))|(?<num>(?<![\w.'’-])-?(?:\d{1,3}(?:[ '’]\d{3})+|\d+)\.\d+-?(?![\w'’]|\.\d))|(?<other>\S+)/g;
+  /(?<iban>(?<![A-Z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?(?![A-Z0-9]))|(?<date>(?<![\w.])\d{2}\.\s?\d{2}\.\s?(?:\d{4}|\d{2})(?!\w|\.\d))|(?<num>(?<![\w.'’-])-?(?:\d{1,3}(?:[ '’]\d{3})+|\d{1,3}(?:,\d{3})+|\d+)\.\d+-?(?![\w'’]|\.\d))|(?<other>\S+)/g;
 
 export interface Token {
   word: number;
@@ -131,6 +132,11 @@ function match(tokens: Token[], i: number, pattern: string[], toEnd: boolean): n
   }
   const t = tokens[i];
   if (!t) return undefined;
+  // A page number is kept: a parser counts the pages by it.
+  if (head === "{p}") {
+    const found = /^\d{1,3}$/.test(t.text) ? match(tokens, i + 1, rest, toEnd) : undefined;
+    return found && [i, ...found];
+  }
   const slot = SLOTS[head];
   if (slot ? !slot(t) : t.text !== head && t.text !== `${head}:`) return undefined;
   const found = match(tokens, i + 1, rest, toEnd);
@@ -177,11 +183,11 @@ function leaks(strings: string[], s: Sensitive): boolean {
 
 function parseCell(t: string) {
   const trailing = t.endsWith("-") && !t.startsWith("-");
-  const plain = t.replace(/[ '’-]/g, "");
+  const plain = t.replace(/[ '’,-]/g, "");
   const dot = plain.indexOf(".");
   const dp = dot < 0 ? 0 : plain.length - dot - 1;
   const value = Number(plain.replace(".", "")) * (t.includes("-") ? -1 : 1);
-  return { value, dp, trailing, separator: /[ '’]/.exec(t)?.[0] ?? "'" };
+  return { value, dp, trailing, separator: /[ '’,]/.exec(t)?.[0] ?? "'" };
 }
 
 /** "value:dp", ignoring sign: what must not reappear. Whole francs count as amounts. */
@@ -272,7 +278,10 @@ function placeholders(sensitive: Sensitive) {
     let out = made.get(id);
     if (out !== undefined) return out;
     for (const c of candidates) {
-      if (taken.has(c) || leaks(c.split(" "), sensitive)) continue;
+      if (taken.has(c)) continue;
+      // Remembered either way: a long document asks for many, and each check reads all its values.
+      taken.add(c);
+      if (leaks(c.split(" "), sensitive)) continue;
       out = c;
       break;
     }
@@ -289,7 +298,8 @@ function placeholders(sensitive: Sensitive) {
   function* identifiers(original: string) {
     const account = /^[\d ]+$/.test(original) && original.replace(/ /g, "").length >= 12;
     const dotted = /^\d+([.-]\d+)+$/.test(original);
-    for (let i = 1; i < 500; i++) {
+    // A year's statement has a reference on every one of its hundreds of rows.
+    for (let i = 1; i < 10_000; i++) {
       const n = String(i).padStart(4, "0");
       yield account ? `0000 0000 ${n}` : dotted ? `000.000.${n.slice(1)}` : `ID${n}`;
     }
@@ -334,6 +344,14 @@ function joinIban(words: Word[]): Word[] {
   return [...words.slice(0, first), one, ...words.slice(last + 1)];
 }
 
+const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+
+const numericDates = (s: string) =>
+  s.replace(/(?<!\d)(\d{1,2})\. (\p{L}+) (\d{4})(?!\d)/gu, (all, d: string, month: string, y: string) => {
+    const m = MONTHS.indexOf(month) + 1;
+    return m ? `${d.padStart(2, "0")}.${String(m).padStart(2, "0")}.${y}` : all;
+  });
+
 interface Row extends Line {
   words: Word[];
   tokens: Token[];
@@ -344,6 +362,8 @@ function rows(pdf: PdfText, parserId: string, phrases: string[][]): Row[] {
   const salary = parserId === "ch.lohnausweis";
   return wordLines(pdf.words).map((raw) => {
     let words = joinIban(joinThousands(raw));
+    // Dates written out ("1. März 2023") become figures, so that they move with the rest.
+    if (parserId === "yuh.statement") words = words.map((w) => ({ ...w, text: numericDates(w.text) }));
     if (salary) {
       // The figure column may be letter-spaced ("4 0 0 0"): one figure per line, as the parser reads it.
       const right = words.filter((w) => w.x0 >= edge && /^[\d\s'’.,-]+$/.test(w.text));
@@ -517,7 +537,7 @@ export function scan(words: Word[], expected: unknown, phrases: string[][], used
   const walk = (v: unknown, name = "") => {
     // Counts and yes/no results are not amounts.
     if (typeof v === "number" && v && name !== "payments" && used.has(key(Math.round(v), 2))) fail("an original amount is in the expected result");
-    else if (v && typeof v === "object") {
+    else if (v && typeof v === "object" && (v as { unit?: string }).unit !== "count") {
       for (const [k, child] of Object.entries(v)) if (k !== "boxes" && k !== "box") walk(child, k);
     }
   };

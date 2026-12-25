@@ -1,0 +1,219 @@
+{
+  "kind": "account",
+  "account": "CH9300762011623852957",
+  "periodStart": "2026-03-01",
+  "periodEnd": "2026-03-31",
+  "opening": 25000,
+  "closing": 80875,
+  "txns": [
+    {
+      "date": "2026-03-02",
+      "valueDate": "2026-03-02",
+      "amount": -3240,
+      "currency": "CHF",
+      "text": "Pizzeria Roma Musterstrasse 1 8000 Zürich",
+      "details": [
+        "Zahlung mit Debitkarte"
+      ],
+      "boxes": [
+        {
+          "page": 2,
+          "x0": 60,
+          "y0": 203,
+          "x1": 787,
+          "y1": 211
+        },
+        {
+          "page": 2,
+          "x0": 126,
+          "y0": 198,
+          "x1": 350.2,
+          "y1": 206
+        },
+        {
+          "page": 2,
+          "x0": 126,
+          "y0": 208,
+          "x1": 148.8,
+          "y1": 216
+        }
+      ]
+    },
+    {
+      "date": "2026-03-05",
+      "valueDate": "2026-03-05",
+      "amount": 80000,
+      "currency": "CHF",
+      "text": "MUSTER ANNA Musterstrasse 1,8000,Zürich CH",
+      "details": [
+        "Transfer",
+        "MUSTER ANNA Musterstrasse 1,8000,Zürich CH CH5604835012345678009"
+      ],
+      "boxes": [
+        {
+          "page": 2,
+          "x0": 60,
+          "y0": 224,
+          "x1": 787,
+          "y1": 232
+        },
+        {
+          "page": 2,
+          "x0": 126,
+          "y0": 219,
+          "x1": 327.4,
+          "y1": 227
+        },
+        {
+          "page": 2,
+          "x0": 126,
+          "y0": 229,
+          "x1": 205.8,
+          "y1": 237
+        }
+      ]
+    },
+    {
+      "date": "2026-03-09",
+      "valueDate": "2026-03-09",
+      "amount": -15000,
+      "currency": "CHF",
+      "text": "Kauf - 0.7500 Muster World ETF",
+      "details": [],
+      "boxes": [
+        {
+          "page": 2,
+          "x0": 60,
+          "y0": 240,
+          "x1": 787,
+          "y1": 248
+        }
+      ]
+    },
+    {
+      "date": "2026-03-18",
+      "valueDate": "2026-03-18",
+      "amount": -6000,
+      "currency": "CHF",
+      "text": "Transfer",
+      "details": [],
+      "categoryHint": "Yuh Währungstausch",
+      "boxes": [
+        {
+          "page": 3,
+          "x0": 60,
+          "y0": 198,
+          "x1": 787,
+          "y1": 206
+        }
+      ]
+    },
+    {
+      "date": "2026-03-25",
+      "valueDate": "2026-03-25",
+      "amount": 115,
+      "currency": "CHF",
+      "text": "Dividende - 0.75 Muster World ETF",
+      "details": [],
+      "boxes": [
+        {
+          "page": 3,
+          "x0": 60,
+          "y0": 209,
+          "x1": 787,
+          "y1": 217
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "account is in CHF (other currencies are not supported)",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "opening balance, totals and closing balance found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "opening + bookings = closing",
+      "expected": 55875,
+      "actual": 55875,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "debits = Total Belastung",
+      "expected": 24240,
+      "actual": 24240,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "credits = Total Gutschrift",
+      "expected": 80115,
+      "actual": 80115,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "rows whose balance does not follow",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "page carry-overs that do not match",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "pages numbered and complete",
+      "expected": 3,
+      "actual": 3,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "one account per document",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "one period per document",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "lines that could not be read",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "bookings outside the period",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    }
+  ],
+  "reconciled": true
+}

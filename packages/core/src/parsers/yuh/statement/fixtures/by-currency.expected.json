@@ -1,0 +1,268 @@
+{
+  "kind": "account",
+  "account": "CH9300762011623852957",
+  "periodStart": "2026-03-01",
+  "periodEnd": "2026-03-31",
+  "opening": 12000,
+  "closing": 0,
+  "txns": [
+    {
+      "date": "2026-03-09",
+      "valueDate": "2026-03-09",
+      "amount": -12000,
+      "currency": "CHF",
+      "text": "BEISPIEL BEAT",
+      "details": [
+        "Zahlung an",
+        "BEISPIEL BEAT CH5604835012345678009 PostFinance AG"
+      ],
+      "boxes": [
+        {
+          "page": 2,
+          "x0": 31,
+          "y0": 238,
+          "x1": 559,
+          "y1": 246
+        },
+        {
+          "page": 2,
+          "x0": 78,
+          "y0": 246.5,
+          "x1": 127.4,
+          "y1": 254.5
+        },
+        {
+          "page": 2,
+          "x0": 78,
+          "y0": 255,
+          "x1": 157.8,
+          "y1": 263
+        },
+        {
+          "page": 2,
+          "x0": 78,
+          "y0": 263.5,
+          "x1": 131.2,
+          "y1": 271.5
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "account is in CHF (other currencies are not supported)",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "opening balance, totals and closing balance found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "opening + bookings = closing",
+      "expected": -12000,
+      "actual": -12000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "debits = Total Belastung",
+      "expected": 12000,
+      "actual": 12000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "credits = Total Gutschrift",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "both closing balances agree",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "rows whose balance does not follow",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "page carry-overs that do not match",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "USD: opening balance, totals and closing balance found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "USD: opening + bookings = closing",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "USD: debits = Total Belastung",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "USD: credits = Total Gutschrift",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "USD: both closing balances agree",
+      "expected": 300,
+      "actual": 300,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "USD: rows whose balance does not follow",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "USD: page carry-overs that do not match",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: opening balance, totals and closing balance found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: opening + bookings = closing",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: debits = Total Belastung",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: credits = Total Gutschrift",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: both closing balances agree",
+      "expected": 100,
+      "actual": 100,
+      "unit": "money",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: rows whose balance does not follow",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "EUR: page carry-overs that do not match",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true,
+      "kind": "field"
+    },
+    {
+      "name": "closing balances that differ from page 1",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "pages numbered and complete",
+      "expected": 4,
+      "actual": 4,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "one account per document",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "one period per document",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "lines that could not be read",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "bookings outside the period",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    }
+  ],
+  "reconciled": true
+}
