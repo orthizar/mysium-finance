@@ -41,6 +41,14 @@ test("a statement without a period line goes to review", () => {
   expect(parseKontoauszug(pdf(turnover.words.filter((w) => !w.text.startsWith("Kontoauszug")))).reconciled).toBe(false);
 });
 
+test("a letter-spaced date merged with its label into one word still books the row", () => {
+  const merged: Word = { page: 1, text: "3 1.12.25 Abschlussbetreffnis", x0: 60, y0: 422, x1: 178, y1: 430 };
+  const words = [...turnover.words.filter((w) => w.text !== "31.12.25." && w.text !== "Abschlussbetreffnis"), merged];
+  const r = parseKontoauszug(pdf(words));
+  expect(r.txns.map((t) => [t.date, t.amount, t.text])).toContainEqual(["2025-12-31", 1_000, "Abschlussbetreffnis"]);
+  expect(r.reconciled).toBe(true);
+});
+
 test("an account statement of another layout is not claimed", () => {
   const words = turnover.words.filter((w) => w.text !== "Raiffeisenbank");
   expect(parser.detect({ name: "Kontoauszug.pdf", mime: "application/pdf", pdf: pdf(words) })).toBeNull();

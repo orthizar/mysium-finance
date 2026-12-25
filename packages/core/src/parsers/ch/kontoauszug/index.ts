@@ -30,7 +30,8 @@ const despace = (s: string) => {
 /** A scan's text layer may deliver "31.12.25 Saldo der …" as one word: the date is a cell of its own. */
 function splitDate(line: Word[]): Word[] {
   const first = line[0]!;
-  const m = /^\s*(\d[\d ]?\.[\d ]{2,3}\.\s?\d[\d ]{1,6}?)\s+([A-Za-z].*)$/.exec(first.text);
+  // Letter-spacing also splits the digits of a day, month or year ("3 1.12.25").
+  const m = /^\s*(\d ?\d ?\. ?\d ?\d ?\. ?\d ?\d(?: ?\d ?\d)?)\s+([A-Za-z].*)$/.exec(first.text);
   if (!m) return line;
   return [{ ...first, text: m[1]!, x1: first.x0 + 36 }, { ...first, text: m[2]!, x0: first.x0 + 40 }, ...line.slice(1)];
 }
