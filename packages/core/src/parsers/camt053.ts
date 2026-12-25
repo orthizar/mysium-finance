@@ -106,17 +106,17 @@ function statement(st: XmlNode): ParsedStatement {
   const [frm, to, opDay, clDay] = [frTo("FrDtTm"), frTo("ToDtTm"), balDay(op), balDay(cl)];
   const dates = txns.map((t) => t.date).sort();
   const checks: Check[] = [
-    check("account found", 1, account ? 1 : 0),
-    check("opening and closing balance found", 1, opening && closing ? 1 : 0),
-    check("every booked entry readable", 0, unreadable),
-    check("every date readable", 0, badDates),
+    check("account found", 1, account ? 1 : 0, "count"),
+    check("opening and closing balance found", 1, opening && closing ? 1 : 0, "count"),
+    check("every booked entry readable", 0, unreadable, "count"),
+    check("every date readable", 0, badDates, "count"),
     // The file's own entry count must be matched, and a non-empty statement must not parse to nothing.
-    ...(declared === undefined ? [] : [check("entry count matches file", declared, all(st, "Ntry").length), check("entries parsed", declared > 0 ? 1 : 0, txns.length > 0 || declared === 0 ? 1 : 0)]),
+    ...(declared === undefined ? [] : [check("entry count matches file", declared, all(st, "Ntry").length, "count"), check("entries parsed", declared > 0 ? 1 : 0, txns.length > 0 || declared === 0 ? 1 : 0, "count")]),
     // The model holds CHF only; a foreign-currency account must not be summed as francs.
-    check("account is in CHF (other currencies are not supported)", 1, [opening?.ccy, closing?.ccy, ...ccys].every((c) => c === "CHF") ? 1 : 0),
+    check("account is in CHF (other currencies are not supported)", 1, [opening?.ccy, closing?.ccy, ...ccys].every((c) => c === "CHF") ? 1 : 0, "count"),
     ...summaryChecks(one(st, "TxsSummry"), raw),
   ];
-  if (opening && closing) checks.push(total("opening + entries = closing", closing.value, opening.value + sum(txns.map((t) => t.amount))));
+  if (opening && closing) checks.push(total("opening + entries = closing", closing.value, opening.value + sum(txns.map((t) => t.amount)), "money"));
 
   return {
     kind: "account",
@@ -137,7 +137,7 @@ function statement(st: XmlNode): ParsedStatement {
  */
 function summaryChecks(summary: XmlNode | undefined, raw: (number | undefined)[]): Check[] {
   if (!summary) return [];
-  if (raw.some((v) => v === undefined)) return [check("every entry readable for the file's totals", 1, 0)];
+  if (raw.some((v) => v === undefined)) return [check("every entry readable for the file's totals", 1, 0, "count")];
   const vals = raw as number[];
   const cr = vals.filter((v) => v > 0);
   const dr = vals.filter((v) => v < 0).map((v) => -v);
@@ -145,7 +145,7 @@ function summaryChecks(summary: XmlNode | undefined, raw: (number | undefined)[]
   const declared = (name: string, s: string | undefined, actual: number, count = false) => {
     if (s === undefined) return;
     const v = count ? (/^\d{1,9}$/.test(s) ? Number(s) : undefined) : xmlRappen(s);
-    out.push(v === undefined ? check(`${name}: readable`, 1, 0) : check(name, v, actual));
+    out.push(v === undefined ? check(`${name}: readable`, 1, 0, "count") : check(name, v, actual, count ? "count" : "money"));
   };
   const ttl = one(summary, "TtlNtries");
   declared("sum of all entries matches file", val(ttl, "Sum"), sum(cr) + sum(dr));
@@ -155,8 +155,8 @@ function summaryChecks(summary: XmlNode | undefined, raw: (number | undefined)[]
   const netInd = net ? val(net, "CdtDbtInd") : val(ttl, "CdtDbtInd");
   if (netAmt !== undefined) {
     const v = xmlRappen(netAmt);
-    if (v === undefined || (netInd !== "CRDT" && netInd !== "DBIT")) out.push(check("net of entries matches file: readable", 1, 0));
-    else out.push(check("net of entries matches file", netInd === "DBIT" ? -v : v, sum(cr) - sum(dr)));
+    if (v === undefined || (netInd !== "CRDT" && netInd !== "DBIT")) out.push(check("net of entries matches file: readable", 1, 0, "count"));
+    else out.push(check("net of entries matches file", netInd === "DBIT" ? -v : v, sum(cr) - sum(dr), "money"));
   }
   declared("credit entry count matches file", val(summary, "TtlCdtNtries", "NbOfNtries"), cr.length, true);
   declared("credit sum matches file", val(summary, "TtlCdtNtries", "Sum"), sum(cr));

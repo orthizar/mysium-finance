@@ -147,16 +147,16 @@ export function parseKk(pdf: PdfText): ParsedStatement {
   const s = prepaid ? 1 : -1;
   const checks: Check[] = [
     // Four figures at least: without the new balance it would default to 0.
-    check("summary found", 1, next !== undefined ? 1 : 0),
+    check("summary found", 1, next !== undefined ? 1 : 0, "count"),
     // The new balance is rounded to 5 Rappen (Swiss cash rounding): 329.69 prints as 329.70.
     // The sum is rounded before comparing, so no difference is accepted on top.
-    { ...total("previous + payments + transactions = new (5 Rp. rounding)", next ?? 0, round5((last ?? 0) + (pay ?? 0) + (tx ?? 0))), tolerance: { rappen: 0, reason: ROUNDING } },
-    total("payments = Total Zahlungen", s * (totalPayments ?? pay ?? 0), sum(payments.map((t) => t.amount))),
-    total("transactions = Total Transaktionen", s * (tx ?? 0), sum(charges.map((t) => t.amount))),
+    { ...total("previous + payments + transactions = new (5 Rp. rounding)", next ?? 0, round5((last ?? 0) + (pay ?? 0) + (tx ?? 0)), "money"), tolerance: { rappen: 0, reason: ROUNDING } },
+    total("payments = Total Zahlungen", s * (totalPayments ?? pay ?? 0), sum(payments.map((t) => t.amount)), "money"),
+    total("transactions = Total Transaktionen", s * (tx ?? 0), sum(charges.map((t) => t.amount)), "money"),
   ];
   // Only the first summary is read: another bill's lines would be booked under it.
   const bills = Math.max(periods.size, accounts.size);
-  if (bills > 1) checks.push(check("one bill per document", 1, bills));
+  if (bills > 1) checks.push(check("one bill per document", 1, bills, "count"));
   // A credit card balance is debt (stored negative); a prepaid balance is money held.
   return {
     kind: "card",

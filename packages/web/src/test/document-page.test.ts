@@ -25,7 +25,14 @@ test("the note never calls a receipt or evidence a booking", () => {
   expect(countingNote({ kind: "lohnausweis", archived: false, evidence: true, booked: 0 })).toContain("Evidence only");
 });
 
-test("a check's figure is money by its kind, not by a word in its name", () => {
+test("a check's figure follows its unit, not its name or kind", () => {
+  const of = (unit: "money" | "count", v: number, kind?: "total" | "field") => checkFigure({ name: "x", expected: v, actual: v, unit, kind }, v);
+  expect(of("money", 123400)).toBe(money(123400));
+  expect(of("money", 1)).toBe(money(1));
+  expect(of("count", 12, "total")).toBe("12");
+});
+
+test("a check stored before units existed is still read from its kind and name", () => {
   const of = (name: string, v: number, kind?: "total" | "field") => checkFigure({ name, expected: v, actual: v, kind }, v);
   expect(of("credit sum on the account", 123400, "total")).toBe(money(123400));
   expect(of("account found", 0, "field")).toBe("0");
