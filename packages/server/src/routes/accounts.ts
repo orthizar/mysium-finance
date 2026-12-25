@@ -5,9 +5,10 @@ import { ctxOf, dbOf, lockPrivacy, txOf, visible, type Ctx } from "../scope";
 import { fail } from "./errors";
 import { lockReparse } from "../keep-user-data";
 import { settleInRequest } from "../settle";
+import { namesAccount } from "../statements";
 
 const { and, asc, eq, inArray, isNotNull, isNull, sql: q } = orm;
-const { accounts, files, fees, holdings, receipts, statements, trades, transactions } = schema;
+const { accounts, files, fees, holdings, parses, receipts, statements, trades, transactions } = schema;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Whether the caller is an admin of the request's household (the policy shows a member only their own membership). */
@@ -99,20 +100,30 @@ export function accountRoutes() {
         await d.update(receipts).set({ privateTo: to }).where(and(inArray(receipts.id, split.map((r) => r.id)), visible(receipts, ctx)));
         await d.update(files).set({ privateTo: to }).where(and(inArray(files.id, split.map((r) => r.file)), visible(files, ctx)));
       }
-      if (candidates.length) {
+      // Evidence (holdings, dividends) feeds no booking; it follows the account it names.
+      const named = await d
+        .select({ file: files.id, owner: files.privateTo, account: q<string>`${parses.summary}->>'readAccount'` })
+        .from(parses)
+        .innerJoin(files, and(eq(files.id, parses.fileId), visible(files, ctx)))
+        .where(and(visible(parses, ctx), eq(parses.current, true), q`${parses.summary}->>'kind' = 'evidence'`, q`${parses.summary}->>'readAccount' is not null`));
+      // Sharing again: not what another private account of the caller's still holds private.
+      const still = want ? [] : await d.select({ number: accounts.number }).from(accounts).where(and(eq(accounts.privateTo, ctx.userId), visible(accounts, ctx)));
+      const evidence = named
+        .filter((e) => namesAccount(a.number, e.account) && e.owner === (want ? null : ctx.userId) && !still.some((o) => namesAccount(o.number, e.account)))
+        .map((e) => e.file);
       // Making private: the files whose accounts are ALL private to the caller. Making shared: the files
       // that feed no private account any more (the owner null asks for "every account shared").
       const ask = async (owner: string | null) =>
         new Set(((await txOf(c)`select files_private_to_only as id from files_private_to_only(${candidates}::uuid[], ${owner})`) as unknown as { id: string }[]).map((x) => x.id));
-      const ok = await ask(want ? ctx.userId : null);
-      const toPrivate = want ? candidates.filter((f) => ok.has(f)) : [];
-      const toShared = want ? [] : candidates.filter((f) => ok.has(f));
+      const ok = candidates.length ? await ask(want ? ctx.userId : null) : new Set<string>();
+      const moved = [...candidates.filter((f) => ok.has(f)), ...evidence];
+      const toPrivate = want ? moved : [];
+      const toShared = want ? [] : moved;
       if (toPrivate.length) await d.update(files).set({ privateTo: ctx.userId }).where(and(inArray(files.id, toPrivate), isNull(files.privateTo), visible(files, ctx)));
       if (toShared.length) await d.update(files).set({ privateTo: null }).where(and(inArray(files.id, toShared), eq(files.privateTo, ctx.userId)));
       for (const [ids, value] of [[toPrivate, ctx.userId], [toShared, null]] as const) {
         if (!ids.length) continue;
         for (const t of [trades, holdings, fees]) await d.update(t).set({ privateTo: value }).where(and(inArray(t.fileId, [...ids]), visible(t, ctx)));
-      }
       }
     }
     await settleInRequest(txOf(c), ctx.householdId, ctx.userId);

@@ -10,7 +10,7 @@ import { feeRows, tradeKey } from "./fee-key";
 import { keepingUserData } from "./keep-user-data";
 import { detectAll, docTypeFor, route, type Route } from "./route";
 import { readConfirmation, replaceScans, SCAN_BLOCKED, SCAN_CHANGED, SCAN_CONFIRM, SCAN_REPLACE, SCAN_REPLACED, scanGate, scanHash, scanLines, scansUnder } from "./scan";
-import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
+import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, privateOwners, storeStatement } from "./statements";
 import { visibleTo, type Run } from "./scope";
 import { settle } from "./settle";
 import { blobs } from "./store";
@@ -212,17 +212,24 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     }
     const status = r.reconciled ? "ok" : "review";
     if (r.kind === "evidence") {
-      await mark(r.reconciled ? "parsed" : "review");
+      // It is as private as the account it names, as a statement is: a housemate's stores nothing.
+      const owners = r.account ? await privateOwners(tx, hid, r.account) : [];
+      const taken = owners.some((o) => o !== file.uploadedBy && o !== file.privateTo);
+      if (!taken && owners.length && !file.privateTo) {
+        file.privateTo = owners[0]!;
+        await tx.update(files).set({ privateTo: file.privateTo }).where(and(eq(files.id, fileId), eq(files.householdId, hid), isNull(files.privateTo)));
+      }
+      await mark(r.reconciled && !taken ? "parsed" : "review");
       // Its cash movement is already a statement booking: store the detail, never a booking.
       await tx.insert(parses).values({
         ...base,
-        status,
-        checks: r.checks,
+        status: taken ? "review" : status,
+        checks: taken ? [...r.checks, accountRegistered()] : r.checks,
         pages: pdf.pages,
         summary: { kind: "evidence", doc: r.doc, account: r.account ?? null, date: r.date ?? null, periodEnd: r.date ?? null, fields: r.fields, boxes: r.boxes, count: 0, ...readAccount(r) },
       });
       // A document that does not reconcile may be misread, or read by the wrong parser: no rows from it.
-      if (!r.reconciled) return;
+      if (!r.reconciled || taken) return;
       await storeEvidence(tx, file, r);
       return;
     }
