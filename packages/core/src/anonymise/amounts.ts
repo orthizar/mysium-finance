@@ -6,6 +6,8 @@
  */
 import { closeEnough, sum } from "../parsers/common";
 import { isStatementHeader } from "../parsers/postfinance/rep";
+import { COST_SHARE } from "../parsers/swica/leistungsabrechnung";
+import { columnEdges, isColumnHeading } from "../parsers/visana/leistungsabrechnung";
 
 /** A printed number: `value` is scaled by 10^dp (Rappen when dp is 2). */
 export interface Cell {
@@ -199,6 +201,99 @@ const lohnausweis: Rule = (lines) => {
 };
 
 /** Parsers the anonymiser supports. Documents without derived figures need no rule. */
+/** Cost share and insurer are free; every other figure of a claim, and the summary, follows from them. */
+const visana: Rule = (lines) => {
+  let edges: number[] | undefined;
+  let invoice: Line | undefined;
+  let items = false;
+  let totals = [0, 0, 0, 0, 0, 0];
+  let paid: { ihr: number; unsere: number }[] = [];
+  let summary = false;
+  let listed = 0;
+  let sumIhr = 0;
+  let sumUnsere = 0;
+  let net = 0;
+  const column = (c: Cell) => edges!.reduce((best, x, i) => (Math.abs(x - c.x1) < Math.abs(edges![best]! - c.x1) ? i : best), 0);
+  for (const l of lines) {
+    if (isColumnHeading(l.text)) {
+      edges = columnEdges(l.words);
+    } else if (/^Zu Ihren Gunsten Zu unseren Gunsten$/.test(l.text)) {
+      summary = true;
+    } else if (summary) {
+      const [a, b] = amounts(l);
+      if (/^Den Betrag von CHF/.test(l.text)) set(a, net);
+      else if (/^Zu (Ihren|unseren) Gunsten/.test(l.text)) set(a, (net = Math.abs(sumIhr - sumUnsere)));
+      else if (/^Total CHF/.test(l.text)) {
+        set(a, sumIhr);
+        set(b, sumUnsere);
+      } else if (a && b) {
+        const claim = paid[listed++];
+        set(a, claim?.ihr ?? 0);
+        set(b, claim?.unsere ?? 0);
+        sumIhr += claim?.ihr ?? 0;
+        sumUnsere += claim?.unsere ?? 0;
+      }
+    } else if (/^Total Rechnung/.test(l.text)) {
+      items = true;
+      totals = [0, 0, 0, 0, 0, 0];
+      invoice = l;
+    } else if (edges && items && /^Total CHF/.test(l.text)) {
+      set(last(invoice), totals[0]!);
+      for (const c of amounts(l)) c.value = totals[column(c)]!;
+    } else if (/^Zu (Ihren|unseren) Gunsten/.test(l.text)) {
+      const ihr = l.text.startsWith("Zu Ihren");
+      const amount = ihr ? totals[4]! : totals[5]!;
+      set(last(l), amount);
+      paid.push({ ihr: ihr ? amount : 0, unsere: ihr ? 0 : amount });
+    } else if (edges && items) {
+      const cells = amounts(l);
+      if (!cells.length) continue;
+      const row = [0, 0, 0, 0, 0, 0];
+      for (const c of cells) row[column(c)] = c.value;
+      row[5] = row[1]! + row[2]! + row[3]!;
+      row[0] = row[5] + row[4]!;
+      for (const c of cells) c.value = row[column(c)]!;
+      totals = totals.map((t, i) => t + row[i]!);
+    }
+  }
+  // The year's cost share: what is used stays within its maximum.
+  for (const l of lines) {
+    if (!/^(Franchise|Selbstbehalt) /.test(l.text)) continue;
+    const [max, used] = amounts(l);
+    if (max && used && used.value > max.value) [max.value, used.value] = [used.value, max.value];
+  }
+};
+
+/** Each invoice follows from its breakdown lines; the totals follow from the invoices. */
+const swica: Rule = (lines) => {
+  const claims: { line: Line; yours: number; insurer: number }[] = [];
+  let open = false;
+  let person = 0;
+  const four = (l: Line, rows: { yours: number; insurer: number }[]) => {
+    const yours = sum(rows.map((r) => r.yours));
+    const insurer = sum(rows.map((r) => r.insurer));
+    amounts(l).forEach((c, i) => (c.value = [yours + insurer, yours, insurer, insurer][i]!));
+  };
+  const totalLines: { line: Line; from: number; to: number }[] = [];
+  let balance: Line | undefined;
+  for (const l of lines) {
+    const n = amounts(l).length;
+    if (/^Total zu (Ihren|unseren) Gunsten/.test(l.text) && n === 4) totalLines.push({ line: l, from: 0, to: claims.length });
+    else if (/^Saldo zu/.test(l.text)) balance = l;
+    else if (/^Total\b/.test(l.text) && n === 4) {
+      totalLines.push({ line: l, from: person, to: claims.length });
+      person = claims.length;
+      open = false;
+    } else if (n === 4) {
+      claims.push({ line: l, yours: 0, insurer: 0 });
+      open = true;
+    } else if (open && n === 1 && /\bCHF\b/.test(l.text)) claims.at(-1)![COST_SHARE.test(l.text) ? "yours" : "insurer"] += value(l);
+  }
+  for (const c of claims) four(c.line, [c]);
+  for (const t of totalLines) four(t.line, claims.slice(t.from, t.to));
+  set(last(balance), sum(claims.map((c) => c.insurer)));
+};
+
 export const RULES: Record<string, Rule> = {
   "postfinance.rep": rep,
   "postfinance.kk": kk,
@@ -207,4 +302,6 @@ export const RULES: Record<string, Rule> = {
   "postfinance.cre": cre,
   "postfinance.dep": dep,
   "ch.lohnausweis": lohnausweis,
+  "visana.leistungsabrechnung": visana,
+  "swica.leistungsabrechnung": swica,
 };

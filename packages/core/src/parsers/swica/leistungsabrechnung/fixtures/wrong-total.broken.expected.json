@@ -1,0 +1,193 @@
+{
+  "kind": "evidence",
+  "doc": "benefit_statement",
+  "fields": {
+    "tiers": "garant",
+    "claims": 2,
+    "treatmentFrom": "2025-06-01",
+    "treatmentTo": "2025-06-08",
+    "billed": 33000,
+    "insurerShare": 27200,
+    "patientShare": 5800,
+    "franchise": 0,
+    "coPay": 800,
+    "notCovered": 5000,
+    "paidToYou": 27200,
+    "youOwe": 0
+  },
+  "trades": [],
+  "holdings": [],
+  "boxes": [
+    {
+      "label": "billed",
+      "box": {
+        "page": 1,
+        "x0": 50,
+        "y0": 590,
+        "x1": 546,
+        "y1": 599
+      }
+    }
+  ],
+  "date": "2025-06-08",
+  "checks": [
+    {
+      "name": "column headings found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claims and totals found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "reimbursement to you",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 1: invoice = your share + insurer",
+      "expected": 25000,
+      "actual": 25000,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 1: balance = insurer share",
+      "expected": 20000,
+      "actual": 20000,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 1: cost share lines = your share",
+      "expected": 5000,
+      "actual": 5000,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 1: product lines = insurer share",
+      "expected": 20000,
+      "actual": 20000,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 2: invoice = your share + insurer",
+      "expected": 8000,
+      "actual": 8000,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 2: balance = insurer share",
+      "expected": 7200,
+      "actual": 7200,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 2: cost share lines = your share",
+      "expected": 800,
+      "actual": 800,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 2: product lines = insurer share",
+      "expected": 7200,
+      "actual": 7200,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "person 1: claims = Total (billed)",
+      "expected": 33000,
+      "actual": 33000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "person 1: claims = Total (yours)",
+      "expected": 5800,
+      "actual": 5800,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "person 1: claims = Total (insurer)",
+      "expected": 27200,
+      "actual": 27200,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "person 1: claims = Total (balance)",
+      "expected": 27200,
+      "actual": 27200,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "every claim is in a person's total",
+      "expected": 2,
+      "actual": 2,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claims = Total zu Ihren Gunsten (billed)",
+      "expected": 34000,
+      "actual": 33000,
+      "unit": "money",
+      "ok": false,
+      "kind": "total"
+    },
+    {
+      "name": "claims = Total zu Ihren Gunsten (yours)",
+      "expected": 5800,
+      "actual": 5800,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claims = Total zu Ihren Gunsten (insurer)",
+      "expected": 28200,
+      "actual": 27200,
+      "unit": "money",
+      "ok": false,
+      "kind": "total"
+    },
+    {
+      "name": "claims = Total zu Ihren Gunsten (balance)",
+      "expected": 28200,
+      "actual": 27200,
+      "unit": "money",
+      "ok": false,
+      "kind": "total"
+    },
+    {
+      "name": "balance = insurer total",
+      "expected": 27200,
+      "actual": 28200,
+      "unit": "money",
+      "ok": false,
+      "kind": "total"
+    }
+  ],
+  "reconciled": false,
+  "txns": []
+}

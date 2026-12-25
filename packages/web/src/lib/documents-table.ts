@@ -1,12 +1,12 @@
 /** The documents table's pure parts: search, filters, sorting and CSV. */
 import { KIND, statusLabel, type FileRow } from "../components/doc-meta";
 
-export const GROUPS = ["Bank", "Receipt", "Income", "Tax", "Other"] as const;
+export const GROUPS = ["Bank", "Receipt", "Income", "Tax", "Insurance", "Other"] as const;
 export type Group = (typeof GROUPS)[number];
 
 /** Only kinds that have a parser get a group of their own. */
 export const groupOf = (kind: string): Group =>
-  kind === "receipt" ? "Receipt" : kind === "lohnausweis" ? "Income" : kind === "ech0196" ? "Tax" : ["rep", "kk", "dep", "tax", "kk_interest", "cre", "camt053", "csv"].includes(kind) ? "Bank" : "Other";
+  kind === "receipt" ? "Receipt" : kind === "lohnausweis" ? "Income" : kind === "ech0196" ? "Tax" : kind === "visana" || kind === "swica" ? "Insurance" : ["rep", "kk", "dep", "tax", "kk_interest", "cre", "camt053", "csv"].includes(kind) ? "Bank" : "Other";
 
 export const kindLabel = (kind: string) => KIND[kind] ?? kind;
 

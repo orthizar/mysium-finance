@@ -262,6 +262,9 @@ function salaryDates(dates: string[], years: number, oldest: number, r: Random):
 /** A line about a birth: its dates are dropped, not moved. */
 const BIRTH = /(?<!\p{L})(geb(?!\p{L})|geboren|Geburt|né(e|\(e\))?(?!\p{L})|nat[oa](?!\p{L})|naissance|nascita)/iu;
 
+/** "Versicherte Person …", or an insured person's dotted number. */
+const INSURED = /^Versicherte Person\b|(?<!\d)\d\.\d{3}\.\d{3}\.\d{2}(?!\d)/;
+
 const letters = (i: number): string => (i < 26 ? String.fromCharCode(65 + i) : letters(Math.floor(i / 26) - 1) + letters(i % 26));
 
 /** Consistent, collision-free placeholders for one document. */
@@ -389,6 +392,8 @@ function mergeReplaced(words: Word[], tokens: Token[]): Word[] {
 
 /** One attempt with one set of random values. */
 function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random, weeks: number, years: number) {
+  // On a health statement the line naming the insured person carries their date of birth.
+  const insured = registry.find((p) => p.id === parserId)?.docType === "insurance";
   const lines = rows(pdf, parserId, phrases);
   const all = lines.flatMap((l) => l.tokens);
   // The statement's own year: the latest date that is not in the future.
@@ -446,7 +451,7 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
         let end = t.end;
         let value = t.text;
         if (t.keep) kept++;
-        else if (t.type === "date") value = BIRTH.test(l.text) ? t.text.replace(/^.*?(\d+)$/, (_, y: string) => `01.01.${y.length === 2 ? "70" : "1970"}`) : moved(t.text);
+        else if (t.type === "date") value = BIRTH.test(l.text) || (insured && INSURED.test(l.text)) ? t.text.replace(/^.*?(\d+)$/, (_, y: string) => `01.01.${y.length === 2 ? "70" : "1970"}`) : moved(t.text);
         else {
           replaced++;
           const f = figures.get(t);
@@ -454,7 +459,7 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
           if (f) value = f.whole ? format(Math.round(f.value / 100), 0, f.trailing, f.separator) : format(f.value, f.dp, f.trailing, f.separator);
           else if (t.type === "iban") value = make.iban(t.text);
           // A title's year ("Zinsabschluss 2025"); an older one could be a year of birth.
-          else if (/^20\d\d$/.test(t.text) && Number(t.text) >= maxYear - 1 && /^(Zinsabschluss|E-Steuerauszug)$/.test(l.tokens[l.tokens.indexOf(t) - 1]?.text ?? "")) value = String(Number(t.text) - Math.max(years, 1));
+          else if (/^20\d\d$/.test(t.text) && Number(t.text) >= maxYear - 1 && /^(Zinsabschluss|E-Steuerauszug|Kostenbeteiligung)$/.test(l.tokens[l.tokens.indexOf(t) - 1]?.text ?? "")) value = String(Number(t.text) - Math.max(years, 1));
           else if (/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(t.text)) value = make.isin(t.text);
           else if (/^\d+(,\d+)?%$/.test(t.text)) value = `${r.int(1, 9)},${r.int(1, 9)}%`;
           else {

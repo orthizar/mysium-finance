@@ -523,6 +523,18 @@ shared bookings only. Privacy hides contents, not existence, from housemates: up
 already exist in the household answers `{ name, duplicate: true }` whether the existing file is
 shared or private to someone else, and never names it.
 
+Health insurer statements and salary certificates (parsers of document type `insurance` or
+`salary`, `packages/server/src/sharing.ts`) are private to their uploader by default (migration
+027). A PDF or photo is held private from the upload until it has been read, since what it holds is
+unknown before that; then it is shared, or stays private when a personal parser claims it (in doubt,
+also by file name or upload hint). A document nothing could be read of (OCR off, failed, timed
+out or over its limits, over the parsers' page limit, an encrypted PDF) stays private, photos
+included, until a later reading or the uploader's switch. `files.sharing` records who decided: the uploader's switch
+(`PATCH /v1/files/:id/privacy`) is never overridden by a later parse, and files stored before 027
+(`sharing` null) keep the visibility they had. A parse follows its file: a restrictive policy shows a
+`parses` row only to who can see the `files` row. A statement of an insurer without a parser is not
+recognised and is shared like any other document.
+
 Rows of an account take `private_to` from that account on every parse; only evidence rows with no
 account (trades, holdings, fees) take it from the file. A parse that is refused for an account
 private to somebody else leaves that file's existing statements and bookings there untouched. A

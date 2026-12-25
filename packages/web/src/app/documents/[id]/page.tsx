@@ -18,6 +18,7 @@ import { Extraction, type ExtractionData } from "./extraction";
 import { Receipt } from "./receipt";
 import { Reread } from "./reread";
 import { Reading, Replace, Scan, type ScanInfo } from "./scan";
+import { Sharing } from "./sharing";
 import { DocumentView, type Box, type Item } from "./view";
 
 interface Txn {
@@ -59,6 +60,7 @@ interface Detail {
   transactions: Txn[];
   parserVersion: string;
   actions?: DocActions;
+  privacy?: "make-shared" | "make-private" | null;
 }
 
 export const metadata = { title: "Document" };
@@ -184,6 +186,11 @@ export default async function Document({ params }: { params: Promise<{ id: strin
         }
         after={
           <>
+            {d.privacy && (
+              <Section title="Who sees it" className="text-sm">
+                <Sharing fileId={d.file.id} action={d.privacy} />
+              </Section>
+            )}
             <Section title="How it counts" className="text-sm">
               <p className="text-muted-foreground">{countingNote({ kind: d.file.kind, archived, evidence: !!fields, booked: d.transactions.length })}</p>
               {s?.replacedBy && (

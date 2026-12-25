@@ -20,6 +20,17 @@ test("fields: a count, a rate and a year are never written as money", () => {
   ]);
 });
 
+test("fields: a benefit statement names the billing and keeps an unused franchise", () => {
+  const items = fieldItems({ tiers: "garant", claims: 2, franchiseUsed: 0, franchiseMax: 500_00, costShareYear: 2025, youOwe: 0 }, []);
+  expect(items.map((i) => [i.title, i.sub ?? i.value])).toEqual([
+    ["Billing", "Tiers garant: reimbursed to you"],
+    ["Claims", "2"],
+    ["Franchise used so far", money(0)],
+    ["Franchise per year", money(500_00)],
+    ["Cost share year", "2025"],
+  ]);
+});
+
 test("the note never calls a receipt or evidence a booking", () => {
   expect(countingNote({ kind: "receipt", archived: false, evidence: false, booked: 0 })).toContain("never a new booking");
   expect(countingNote({ kind: "lohnausweis", archived: false, evidence: true, booked: 0 })).toContain("Evidence only");
