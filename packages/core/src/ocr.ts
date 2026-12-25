@@ -421,6 +421,8 @@ export interface Extracted {
   ocr: boolean;
   /** Set when the document needed OCR and could not get it. */
   note?: string;
+  /** Nothing, or next to nothing, of its content was read: no engine, a failure or a limit. */
+  unread?: boolean;
 }
 
 /**
@@ -465,27 +467,27 @@ export async function extractDocument(
     }
     if (text) return { pdf, ocr: false, ...(note && { note }) };
     const max = maxOcrPages();
-    if (pdf.pages.length > max) return { pdf: { pages: pdf.pages, words: [] }, ocr: false, note: `scanned PDF has ${pdf.pages.length} pages; OCR is limited to ${max} (FINANCE_OCR_MAX_PAGES)` };
+    if (pdf.pages.length > max) return { pdf: { pages: pdf.pages, words: [] }, ocr: false, unread: true, note: `scanned PDF has ${pdf.pages.length} pages; OCR is limited to ${max} (FINANCE_OCR_MAX_PAGES)` };
     try {
-      if (!(await engine.available())) return { pdf, ocr: false, note: "scanned PDF without text; OCR engine not available" };
+      if (!(await engine.available())) return { pdf, ocr: false, unread: true, note: "scanned PDF without text; OCR engine not available" };
       const ocr: OcrPage[] = [];
       for (let n = 1; n <= pdf.pages.length; n++) {
         if (Date.now() >= deadline)
-          return { pdf: { pages: pdf.pages, words: [] }, ocr: false, note: `OCR stopped at page ${n} of ${pdf.pages.length}: over the time limit per document` };
+          return { pdf: { pages: pdf.pages, words: [] }, ocr: false, unread: true, note: `OCR stopped at page ${n} of ${pdf.pages.length}: over the time limit per document` };
         const img = await engine.rasterisePage(bytes, n, pdf.pages[n - 1]!, deadline); // one page at a time
         ocr.push({ ...(await engine.recognise(img.bytes, img.ext, deadline)), dpi: img.dpi });
       }
       return { pdf: toPdfText(ocr), ocr: true };
     } catch (e) {
-      return { pdf: { pages: pdf.pages, words: [] }, ocr: false, note: `OCR failed: ${(e as Error).message}`.slice(0, 300) };
+      return { pdf: { pages: pdf.pages, words: [] }, ocr: false, unread: true, note: `OCR failed: ${(e as Error).message}`.slice(0, 300) };
     }
   }
   const refused = refuseImage(bytes, mime);
-  if (refused) return { pdf: empty, ocr: false, note: refused };
+  if (refused) return { pdf: empty, ocr: false, unread: true, note: refused };
   try {
-    if (!(await engine.available())) return { pdf: empty, ocr: false, note: "image; OCR engine not available" };
+    if (!(await engine.available())) return { pdf: empty, ocr: false, unread: true, note: "image; OCR engine not available" };
     return { pdf: toPdfText([await engine.recognise(bytes, IMAGE_TYPES[mime.toLowerCase()]!.ext, deadline)]), ocr: true };
   } catch (e) {
-    return { pdf: empty, ocr: false, note: `OCR failed: ${(e as Error).message}`.slice(0, 300) };
+    return { pdf: empty, ocr: false, unread: true, note: `OCR failed: ${(e as Error).message}`.slice(0, 300) };
   }
 }

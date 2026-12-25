@@ -32,15 +32,17 @@ export function heldInDoubt(name: string, hint: string | null, detected: Candida
  * Settle who sees the file, inside the parse's writing transaction with the file row locked. A
  * personal document becomes private to its uploader and is never released by a parse; a new one that
  * is not personal is released, and so is one held in doubt once the user says what it is (`release`).
+ * A new one that could not be read at all (`unread`) stays held, with the switch, until it can be.
  * A choice made with the switch, and files from before, stay as they are. A receipt of the file follows
  * it; its split is taken back when the privacy moves or the file is no receipt any more, so that it
  * neither keeps counting nor gets out of reach. Returns the file's privacy from now on.
  */
-export async function applySharing(tx: ReturnType<typeof db>, file: { id: string; householdId: string }, kind: string, personal: boolean, release = false): Promise<string | null> {
+export async function applySharing(tx: ReturnType<typeof db>, file: { id: string; householdId: string }, kind: string, personal: boolean, { release = false, unread = false } = {}): Promise<string | null> {
   const mine = and(eq(files.id, file.id), eq(files.householdId, file.householdId));
   const [now] = await tx.select({ privateTo: files.privateTo, sharing: files.sharing, uploadedBy: files.uploadedBy }).from(files).where(mine);
   if (!now) return null;
-  const decides = !!now.sharing && now.sharing !== "chosen";
+  // A new upload nothing could be read of may be anything: it waits, private, for a reading or the uploader.
+  const decides = !!now.sharing && now.sharing !== "chosen" && !(unread && !personal && now.sharing === "pending");
   const privateTo = !decides ? now.privateTo : personal ? now.uploadedBy : now.sharing === "pending" || release ? null : now.privateTo;
   if (decides) await tx.update(files).set({ privateTo, sharing: "auto" }).where(mine);
   const moved = privateTo !== now.privateTo;

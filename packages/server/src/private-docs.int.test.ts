@@ -148,6 +148,46 @@ integration("health statements and salary certificates are private to the upload
     expect(await seen(sql, call, b, ben, id)).toMatchObject({ list: true, detail: 200 });
   });
 
+  const nothing: PdfText = { pages: [{ width: 595, height: 842 }], words: [] };
+  const png = () => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode(`synthetic ${++n}`)]);
+  const encrypted = async (): Promise<Extracted> => {
+    throw Object.assign(new Error("needs a password"), { name: "PasswordException" });
+  };
+  const UNREAD: [string, "photo" | "pdf", () => Promise<Extracted>][] = [
+    ["a photo with OCR off", "photo", async () => ({ pdf: { pages: [], words: [] }, ocr: false, unread: true, note: "image; OCR engine not available" })],
+    ["a photo in which OCR finds no word", "photo", async () => ({ pdf: nothing, ocr: true })],
+    ["a scan whose OCR failed, with a few characters of text", "pdf", async () => ({ pdf: OTHER, ocr: false, unread: true, note: "OCR failed: timed out" })],
+    ["a scan over the OCR page limit", "pdf", async () => ({ pdf: { pages: nothing.pages, words: [] }, ocr: false, unread: true, note: "scanned PDF has 99 pages" })],
+    ["a document over the page limit of the parsers", "pdf", async () => ({ pdf: { pages: Array(201).fill(nothing.pages[0]), words: OTHER.words }, ocr: false })],
+    ["an encrypted PDF", "pdf", encrypted],
+  ];
+  for (const [what, type, reading] of UNREAD) {
+    test(`${what} could not be read: it stays private, with the switch to share it`, async () => {
+      const { sql } = db();
+      const call = api(sql);
+      const { a, b, anna, ben } = await pair(sql);
+      const id = type === "photo" ? (await ingest(sql, anna, "foto.png", png()))[0]!.id! : await upload(sql, anna, "scan.pdf");
+      await parseFile(sql, id, reading);
+      expect((await row(sql, id)).private_to).toBe(anna.userId);
+      expect(await seen(sql, call, b, ben, id)).toEqual(HIDDEN);
+      expect((await call(a, "GET", `/files/${id}`)).json.privacy).toBe("make-shared");
+      // Read after all (OCR installed, a better engine), and it is nothing personal: shared as usual.
+      await parseFile(sql, id, extract(OTHER));
+      expect((await row(sql, id)).private_to).toBeNull();
+    });
+  }
+
+  test("an unread upload the uploader shared stays shared", async () => {
+    const { sql } = db();
+    const call = api(sql);
+    const { a, anna } = await pair(sql);
+    const id = await upload(sql, anna);
+    await parseFile(sql, id, encrypted);
+    expect((await call(a, "PATCH", `/files/${id}/privacy`, { private: false })).status).toBe(200);
+    await parseFile(sql, id, encrypted);
+    expect((await row(sql, id)).private_to).toBeNull();
+  });
+
   test("a receipt photo later read as a health statement: the receipt follows the file and its split is taken back", async () => {
     const { sql } = db();
     const { anna } = await pair(sql);

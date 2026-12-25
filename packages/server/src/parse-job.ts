@@ -40,7 +40,7 @@ async function readOrFlag(file: { sha256: string; mime: string }, extract: typeo
     return await extract(file);
   } catch (e) {
     if ((e as Error).name !== "PasswordException") throw e;
-    return { pdf: { pages: [], words: [] }, ocr: false, note: "encrypted PDF: upload a copy without a password" };
+    return { pdf: { pages: [], words: [] }, ocr: false, unread: true, note: "encrypted PDF: upload a copy without a password" };
   }
 }
 
@@ -150,7 +150,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     if (!(await stillWanted(tx, file))) return;
     // Before anything is stored: rows made from the file are as private as it is from the start.
     const release = !!forced && !isPersonal(forced.kind) && heldInDoubt(file.name, file.hint, detected);
-    file.privateTo = await applySharing(tx, file, kind, maybePersonal(kind, routed, file.hint), release);
+    file.privateTo = await applySharing(tx, file, kind, maybePersonal(kind, routed, file.hint), { release, unread: ex.unread || !readable });
     const [f] = await tx.select({ confirmed: files.ocrConfirmed }).from(files).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
     confirmedAs = f?.confirmed ?? null;
     const [booked] = await tx.select({ id: statements.id }).from(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), eq(statements.viaOcr, true))).limit(1);
