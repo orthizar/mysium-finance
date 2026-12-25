@@ -13,7 +13,7 @@ import { readConfirmation, replaceScans, SCAN_BLOCKED, SCAN_CHANGED, SCAN_CONFIR
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
 import { visibleTo, type Run } from "./scope";
 import { settle } from "./settle";
-import { applySharing, maybePersonal } from "./sharing";
+import { applySharing, followAccount, heldInDoubt, isPersonal, maybePersonal } from "./sharing";
 import { blobs } from "./store";
 
 const { accounts, files, fees, holdings, parses, statements, trades, transactions } = schema;
@@ -149,7 +149,8 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     await tx.execute(q`select pg_advisory_xact_lock(hashtextextended(${`evidence|${hid}`}, 0))`);
     if (!(await stillWanted(tx, file))) return;
     // Before anything is stored: rows made from the file are as private as it is from the start.
-    file.privateTo = await applySharing(tx, file, maybePersonal(kind, routed, file.hint));
+    const release = !!forced && !isPersonal(forced.kind) && heldInDoubt(file.name, file.hint, detected);
+    file.privateTo = await applySharing(tx, file, kind, maybePersonal(kind, routed, file.hint), release);
     const [f] = await tx.select({ confirmed: files.ocrConfirmed }).from(files).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
     confirmedAs = f?.confirmed ?? null;
     const [booked] = await tx.select({ id: statements.id }).from(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), eq(statements.viaOcr, true))).limit(1);
@@ -200,7 +201,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       if (books) await storeStatement(tx, file, r, { viaOcr: true });
       // A reading of the uploader's own private account is private from the start.
       const [own] = gate.taken ? [] : await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, hid), eq(accounts.number, normaliseAccount(r.account))));
-      if (own?.privateTo) await tx.update(files).set({ privateTo: own.privateTo }).where(and(eq(files.id, fileId), eq(files.householdId, hid), isNull(files.privateTo)));
+      if (own?.privateTo) await followAccount(tx, file, own.privateTo);
       const replaced = !books && replacedBy ? replacedBy : undefined;
       const summary = gate.taken || replaced
         // The number is kept aside (never shown as booked): its owner is asked before this goes to a model.
@@ -251,7 +252,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       const allowed = !!replace && scans.covered.every((id) => replace.scans.includes(id)) && (!own?.privateTo || own.privateTo === replace.userId);
       if (!allowed) {
         held = scans.covered;
-        if (own?.privateTo) await tx.update(files).set({ privateTo: own.privateTo }).where(and(eq(files.id, fileId), eq(files.householdId, hid), isNull(files.privateTo)));
+        if (own?.privateTo) await followAccount(tx, file, own.privateTo);
       }
     }
     const checks = [...r.checks, ...(cover ? [cover] : []), ...(scans && !scans.check.ok ? [scans.check] : []), ...(held.length ? [check("replacing the bookings from a scan is confirmed", 1, 0, "count")] : [])];

@@ -2,10 +2,10 @@
  * Which documents are private to their uploader by default (health insurer statements and salary
  * certificates), and what a parse does about it (files.sharing, migration 027).
  */
-import { db, orm, registry, schema } from "@finance/core";
-import type { Route } from "./route";
-const { and, eq } = orm;
-const { files } = schema;
+import { db, kindFromName, orm, registry, schema } from "@finance/core";
+import { route, type Candidate, type Route } from "./route";
+const { and, eq, isNull, ne, or } = orm;
+const { files, receipts } = schema;
 
 const PERSONAL = ["insurance", "salary"];
 /** By a parser's `kind` or id. */
@@ -19,16 +19,47 @@ export const maybePersonal = (kind: string, routed: Route, hint: string | null) 
   routed.kind ? isPersonal(routed.kind) : isPersonal(kind) || PERSONAL.includes(hint ?? "") || routed.candidates.some((c) => isPersonal(c.parser));
 
 /**
+ * Whether a file was private only because nobody could tell: no parser clearly read its content, and
+ * something (its name, the hint, a weak claim) spoke for a personal one. The user's own pick of
+ * another parser then settles it.
+ */
+export function heldInDoubt(name: string, hint: string | null, detected: Candidate[]) {
+  const content = route(detected, hint);
+  return !content.kind && maybePersonal(kindFromName(name), content, hint);
+}
+
+/**
  * Settle who sees the file, inside the parse's writing transaction with the file row locked. A
  * personal document becomes private to its uploader and is never released by a parse; a new one that
- * is not personal is released. A choice made with the switch, and files from before, stay as they are.
- * Returns the file's privacy from now on.
+ * is not personal is released, and so is one held in doubt once the user says what it is (`release`).
+ * A choice made with the switch, and files from before, stay as they are. A receipt of the file follows
+ * it; its split is taken back when the privacy moves or the file is no receipt any more, so that it
+ * neither keeps counting nor gets out of reach. Returns the file's privacy from now on.
  */
-export async function applySharing(tx: ReturnType<typeof db>, file: { id: string; householdId: string }, personal: boolean): Promise<string | null> {
+export async function applySharing(tx: ReturnType<typeof db>, file: { id: string; householdId: string }, kind: string, personal: boolean, release = false): Promise<string | null> {
   const mine = and(eq(files.id, file.id), eq(files.householdId, file.householdId));
   const [now] = await tx.select({ privateTo: files.privateTo, sharing: files.sharing, uploadedBy: files.uploadedBy }).from(files).where(mine);
-  if (!now || !now.sharing || now.sharing === "chosen") return now?.privateTo ?? null;
-  const privateTo = personal ? now.uploadedBy : now.sharing === "pending" ? null : now.privateTo;
-  await tx.update(files).set({ privateTo, sharing: "auto" }).where(mine);
+  if (!now) return null;
+  const decides = !!now.sharing && now.sharing !== "chosen";
+  const privateTo = !decides ? now.privateTo : personal ? now.uploadedBy : now.sharing === "pending" || release ? null : now.privateTo;
+  if (decides) await tx.update(files).set({ privateTo, sharing: "auto" }).where(mine);
+  const moved = privateTo !== now.privateTo;
+  if (moved || isPersonal(kind)) {
+    await tx
+      .update(receipts)
+      .set({ privateTo, status: "review", transactionId: null, accountId: null })
+      .where(and(eq(receipts.fileId, file.id), eq(receipts.householdId, file.householdId)));
+  }
   return privateTo;
+}
+
+/**
+ * Make a file private because an account it concerns is. The privacy is then the account's, not this
+ * default's (`sharing` null: no switch, no release). A choice made with the switch stays.
+ */
+export async function followAccount(tx: ReturnType<typeof db>, file: { id: string; householdId: string }, privateTo: string) {
+  await tx
+    .update(files)
+    .set({ privateTo, sharing: null })
+    .where(and(eq(files.id, file.id), eq(files.householdId, file.householdId), isNull(files.privateTo), or(isNull(files.sharing), ne(files.sharing, "chosen"))));
 }

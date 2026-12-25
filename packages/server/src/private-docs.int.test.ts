@@ -2,7 +2,7 @@
  * Health insurer statements and salary certificates are private to their uploader by default, with a
  * switch to share them and back (migration 027). Two members of one household; synthetic data only.
  */
-import { withCtx, type Extracted, type PdfText, type Sql } from "@finance/core";
+import { withCtx, type Extracted, type ParsedDoc, type PdfText, type Sql } from "@finance/core";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Hono } from "hono";
@@ -10,6 +10,7 @@ import type { Env } from "./identity";
 import { addFile, appOf, asOwner, ingest, integration, ownerMiddleware, parseFile } from "./int-support";
 import { fileRoutes } from "./routes/files";
 import { jobRoutes } from "./routes/jobs";
+import { receiptRoutes } from "./routes/receipts";
 
 const fixture = (path: string): PdfText => {
   const f = JSON.parse(readFileSync(new URL(`../../core/src/parsers/${path}.words.json`, import.meta.url), "utf8"));
@@ -42,6 +43,7 @@ function api(sql: Sql) {
   const app = new Hono<Env>();
   app.use("*", ownerMiddleware(sql));
   app.route("/v1", fileRoutes());
+  app.route("/v1", receiptRoutes(null));
   app.route("/v1", jobRoutes({ name: "p", destination: "d", model: "m", visionModel: null }));
   return async (who: string, method: string, path: string, body?: unknown) => {
     const res = await app.request(`/v1${path}`, { method, headers: { "x-owner": who, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -133,13 +135,109 @@ integration("health statements and salary certificates are private to the upload
     expect((await sql`select count(*)::int as n from parses where file_id = ${id}`)[0]!.n).toBe(0);
   });
 
-  test("a queued document kept as a document before it was read is released unless its name says what it is", async () => {
+  test("a document kept as a document before it was ever read stays private, with the switch to share it", async () => {
+    const { sql } = db();
+    const call = api(sql);
+    const { a, b, anna, ben } = await pair(sql);
+    const id = await upload(sql, anna);
+    expect((await call(a, "POST", `/files/${id}/archive`)).status).toBe(200);
+    expect((await row(sql, id)).private_to).toBe(anna.userId);
+    expect(await seen(sql, call, b, ben, id)).toEqual(HIDDEN);
+    expect((await call(a, "GET", `/files/${id}`)).json.privacy).toBe("make-shared");
+    expect((await call(a, "PATCH", `/files/${id}/privacy`, { private: false })).status).toBe(200);
+    expect(await seen(sql, call, b, ben, id)).toMatchObject({ list: true, detail: 200 });
+  });
+
+  test("a receipt photo later read as a health statement: the receipt follows the file and its split is taken back", async () => {
+    const { sql } = db();
+    const { anna } = await pair(sql);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode(`synthetic ${++n}`)]);
+    const id = (await ingest(sql, anna, "foto.png", png))[0]!.id!;
+    await parseFile(sql, id, extract(OTHER));
+    const h = anna.householdId;
+    const [acct] = await sql`insert into accounts (household_id, kind, number) values (${h}, 'account', ${"CH-R" + n}) returning id`;
+    const [t] = await sql`insert into transactions (household_id, account_id, booking_date, amount, text, dedupe_key) values (${h}, ${acct!.id}, '2025-01-05', -100, 'Pizzeria Roma', ${"r" + n}) returning id`;
+    await sql`insert into receipts (household_id, file_id, transaction_id, account_id, status, total, items, provider, model, prompt_version)
+      values (${h}, ${id}, ${t!.id}, ${acct!.id}, 'applied', 100, ${sql.json([{ name: "x", amount: 100, categoryId: null }])}, 'p', 'm', 'v')`;
+    const parts = async () => (await sql`select count(*)::int as n from receipt_parts where transaction_id = ${t!.id}`)[0]!.n;
+    expect(await parts()).toBe(1);
+    await parseFile(sql, id, extract(HEALTH));
+    expect({ ...(await sql`select private_to, status, transaction_id, account_id from receipts where file_id = ${id}`)[0]! }).toEqual({ private_to: anna.userId, status: "review", transaction_id: null, account_id: null });
+    expect(await parts()).toBe(0);
+  });
+
+  test("a receipt that followed a private account's booking stays private for that reason: no switch", async () => {
     const { sql } = db();
     const call = api(sql);
     const { a, anna } = await pair(sql);
-    const [plain, salary] = [await upload(sql, anna), await upload(sql, anna, "Lohnausweis.pdf")];
-    for (const id of [plain, salary]) expect((await call(a, "POST", `/files/${id}/archive`)).status).toBe(200);
-    expect((await row(sql, plain)).private_to).toBeNull();
-    expect((await row(sql, salary)).private_to).toBe(anna.userId);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode(`synthetic ${++n}`)]);
+    const id = (await ingest(sql, anna, "foto.png", png))[0]!.id!;
+    await parseFile(sql, id, extract(OTHER));
+    const h = anna.householdId;
+    const [acct] = await sql`insert into accounts (household_id, kind, number, private_to) values (${h}, 'account', ${"CH-F" + n}, ${anna.userId}) returning id`;
+    const [t] = await sql`insert into transactions (household_id, private_to, account_id, booking_date, amount, text, dedupe_key) values (${h}, ${anna.userId}, ${acct!.id}, '2025-01-05', -100, 'Pizzeria Roma', ${"f" + n}) returning id`;
+    await sql`insert into receipts (household_id, file_id, status, total, items, provider, model, prompt_version) values (${h}, ${id}, 'review', 100, '[]', 'p', 'm', 'v')`;
+    expect((await call(a, "PUT", `/files/${id}/receipt/split`, { transactionId: t!.id, total: 100, items: [{ name: "x", amount: 100, categoryId: null }] })).status).toBe(200);
+    expect((await call(a, "DELETE", `/files/${id}/receipt/split`)).status).toBe(200);
+    expect((await row(sql, id)).private_to).toBe(anna.userId);
+    expect((await call(a, "GET", `/files/${id}`)).json.privacy).toBeNull();
+  });
+
+  /** A reading of an account statement, standing in for a bank parser. */
+  const statement = (account: string) => () =>
+    ({ kind: "account", account, periodStart: "2025-01-01", periodEnd: "2025-01-31", opening: 0, closing: 0, txns: [], checks: [{ name: "balances", expected: 0, actual: 0, unit: "money", ok: true, kind: "total" }], reconciled: true }) as ParsedDoc;
+  const privateAccount = async (sql: Sql, who: { householdId: string; userId: string }) => {
+    const number = `CH00PRIVATE${++n}`;
+    await sql`insert into accounts (household_id, kind, number, private_to) values (${who.householdId}, 'account', ${number}, ${who.userId})`;
+    return number;
+  };
+
+  test("a scan of a private account is private because of the account: no switch here", async () => {
+    const { sql } = db();
+    const call = api(sql);
+    const { a, anna } = await pair(sql);
+    const id = await upload(sql, anna);
+    await parseFile(sql, id, async () => ({ pdf: OTHER, ocr: true }), statement(await privateAccount(sql, anna)));
+    expect((await row(sql, id)).private_to).toBe(anna.userId);
+    expect((await call(a, "GET", `/files/${id}`)).json.privacy).toBeNull();
+    expect((await call(a, "PATCH", `/files/${id}/privacy`, { private: false })).status).toBe(409);
+  });
+
+  for (const ocr of [true, false]) {
+    test(`a re-reading (${ocr ? "scan" : "text"}) does not override the choice to share`, async () => {
+      const { sql } = db();
+      const call = api(sql);
+      const { a, anna } = await pair(sql);
+      const id = await upload(sql, anna);
+      expect((await call(a, "PATCH", `/files/${id}/privacy`, { private: false })).status).toBe(200);
+      await parseFile(sql, id, async () => ({ pdf: OTHER, ocr }), statement(await privateAccount(sql, anna)));
+      expect({ ...(await row(sql, id)) }).toEqual({ private_to: null, sharing: "chosen" });
+    });
+  }
+
+  test("picking a bank parser for a file held private only in doubt releases it before the account is created", async () => {
+    const { sql } = db();
+    const call = api(sql);
+    const { a, anna } = await pair(sql);
+    const id = await upload(sql, anna, "Lohnausweis_oder_nicht.pdf");
+    await parseFile(sql, id, extract(OTHER));
+    expect((await row(sql, id)).private_to).toBe(anna.userId);
+    expect((await call(a, "POST", `/files/${id}/classify`, { parser: "postfinance.rep" })).status).toBe(200);
+    const account = `CH00DOUBT${++n}`;
+    await parseFile(sql, id, extract(OTHER), statement(account));
+    expect((await row(sql, id)).private_to).toBeNull();
+    expect((await sql`select private_to from accounts where number = ${account}`)[0]!.private_to).toBeNull();
+  });
+
+  test("picking a bank parser does not release a file that reads as a health statement", async () => {
+    const { sql } = db();
+    const call = api(sql);
+    const { a, anna } = await pair(sql);
+    const id = await upload(sql, anna);
+    const broken = fixture("visana/leistungsabrechnung/fixtures/wrong-net.broken");
+    await parseFile(sql, id, extract(broken));
+    expect((await call(a, "POST", `/files/${id}/classify`, { parser: "postfinance.rep" })).status).toBe(200);
+    await parseFile(sql, id, extract(broken), statement(`CH00SURE${++n}`));
+    expect((await row(sql, id)).private_to).toBe(anna.userId);
   });
 });

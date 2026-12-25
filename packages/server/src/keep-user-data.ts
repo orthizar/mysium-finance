@@ -196,7 +196,7 @@ async function apply(tx: Tx, householdId: string, c: Carried, resolve: (m: Mark)
     if (!t || taken) return false;
     // The booking's account may have changed its privacy meanwhile: the receipt and its photo follow.
     await tx.update(receipts).set({ transactionId: t.id, privateTo: t.privateTo, accountId: sql`(select ${transactions.accountId} from ${transactions} where ${transactions.id} = ${t.id})` }).where(and(eq(receipts.id, c.receipt), eq(receipts.householdId, householdId)));
-    if (t.privateTo !== r.privateTo) await tx.update(files).set({ privateTo: t.privateTo }).where(and(eq(files.id, r.file), eq(files.householdId, householdId)));
+    if (t.privateTo !== r.privateTo) await tx.update(files).set({ privateTo: t.privateTo, sharing: null }).where(and(eq(files.id, r.file), eq(files.householdId, householdId)));
     return true;
   }
   if (!("expense" in c)) return false;

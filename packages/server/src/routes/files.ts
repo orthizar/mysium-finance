@@ -66,7 +66,7 @@ async function dropUnreconciled(c: Context<Env>, fileId: string) {
 /** The file of a review inbox action, its row locked against a parse job writing at the same time; or the refusal. */
 async function actionable(c: Context<Env>) {
   const [file] = await dbOf(c)
-    .select({ id: files.id, mime: files.mime, state: files.state, kind: files.kind, hint: files.hint, sharing: files.sharing })
+    .select({ id: files.id, mime: files.mime, state: files.state })
     .from(files)
     .where(and(eq(files.id, c.req.param("id")!), visible(files, ctxOf(c))))
     .for("update");
@@ -255,12 +255,7 @@ export function fileRoutes() {
     const { file, refused } = await actionable(c);
     if (refused) return refused;
     await dropUnreconciled(c, file.id);
-    // Never read, so nothing released it: share it unless its name or hint says it is a personal one.
-    const release = file.sharing === "pending" && !isPersonal(file.kind) && !["insurance", "salary"].includes(file.hint ?? "");
-    await dbOf(c)
-      .update(files)
-      .set({ state: "archived", ...(release ? { privateTo: null, sharing: "auto" } : {}) })
-      .where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
+    await dbOf(c).update(files).set({ state: "archived" }).where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
     return c.json({ state: "archived" });
   });
 

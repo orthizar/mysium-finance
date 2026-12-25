@@ -1,5 +1,6 @@
 import { visibleTo } from "./scope";
 import { check, counterparty, normaliseAccount, orm, schema, type Check, type ParsedStatement, type Tx } from "@finance/core";
+import { followAccount } from "./sharing";
 const { and, eq, isNull, isNotNull, ne, notInArray, sql } = orm;
 
 const { accounts, files, statements, transactions } = schema;
@@ -124,7 +125,7 @@ export async function storeStatement(tx: Tx, file: { id: string; householdId: st
   // file's, which can change between a first parse and a reparse. A file that feeds its uploader's private
   // account becomes private to them. (Evidence rows without an account take the file's privacy, see parse-job.)
   const privateTo = acct!.privateTo;
-  if (acct!.privateTo && !file.privateTo) await tx.update(files).set({ privateTo: acct!.privateTo }).where(and(eq(files.id, fileId), eq(files.householdId, householdId), isNull(files.privateTo)));
+  if (acct!.privateTo && !file.privateTo) await followAccount(tx, file, acct!.privateTo);
   await tx.insert(statements).values({
     householdId,
     privateTo,

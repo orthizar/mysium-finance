@@ -188,7 +188,7 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
       .from(receipts)
       .where(and(visible(receipts, ctx), eq(receipts.transactionId, split.transactionId), eq(receipts.status, "applied"), ne(receipts.id, receipt.id)));
     if (taken) return refuse(c, 409, "taken");
-    if (t.privateTo !== receipt.privateTo) await d.update(files).set({ privateTo: t.privateTo }).where(and(eq(files.id, file.id), visible(files, ctx)));
+    if (t.privateTo !== receipt.privateTo) await d.update(files).set({ privateTo: t.privateTo, sharing: null }).where(and(eq(files.id, file.id), visible(files, ctx)));
     await d
       .update(receipts)
       .set({ status: "applied", transactionId: split.transactionId, accountId: t.account, total: BigInt(split.total), items: split.items, privateTo: t.privateTo, receiptDate: split.date, updatedAt: q`clock_timestamp()` })
