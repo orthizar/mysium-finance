@@ -69,3 +69,9 @@ describe("refunds larger than spending", () => {
     expect(monthSummary(back, cats, "2026-12", "2027-01-05", have, counts).movers).toEqual([]);
   });
 });
+
+test("the largest share is taken of the spending before refunds, so it stays within 100 %", () => {
+  const s = monthSummary([row("2026-12", "food.groceries", -10000), row("2026-12", "finance.taxes", 6000)], [...cats, { id: "finance", name: "Fees & taxes", kind: "expense" }, { id: "finance.taxes", name: "Taxes", kind: "expense", parent: "finance" }], "2026-12", "2027-01-05", ["2026-12"], counts);
+  expect(s.spent).toBe(4000);
+  expect(s.largest!.share).toBe(100);
+});

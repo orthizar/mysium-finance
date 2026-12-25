@@ -338,3 +338,9 @@ test("number formats and symbols outside the evidence's own form are refused", (
   expect(ok("Spending was CHF 2100 (12.5%).")).toBe(false);
   expect(ok("Spending was 2100.")).toBe(false); // a bare integer has no unit
 });
+
+test("a share of spending is never above 100%, however much came back in another category", () => {
+  // Food 100.00, and 60.00 more tax refund than tax paid: 40.00 spent in all.
+  const agg = computeAggregates([{ month: "2026-03", category: "food.groceries", amount: -10000 }, { month: "2026-03", category: "finance.taxes", amount: 6000 }], "2026-03");
+  expect(agg.facts.find((f) => f.id === "category.top.1")!.statement).toBe("Food was CHF 100.00, 100% of spending.");
+});

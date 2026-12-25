@@ -226,7 +226,7 @@ function Insights({ s, month, today }: { s: ReturnType<typeof monthSummary>; mon
     });
   }
   if (s.largest && s.spent > 0) {
-    list.push({ text: `${s.largest.name} was the largest share of spending: ${Math.round((s.largest.spent * 100) / s.spent)} %.`, proof: basedOn(s.largest.n, s.largest.name), query: `category=${s.largest.id}` });
+    list.push({ text: `${s.largest.name} was the largest share of spending: ${s.largest.share} %.`, proof: basedOn(s.largest.n, s.largest.name), query: `category=${s.largest.id}` });
   }
   const second = s.movers[1];
   if (second && second.id !== s.largest?.id) {

@@ -233,7 +233,7 @@ integration("spending and insights netting", (db) => {
       { month: "2025-03", category: "food.groceries", amount: "-6000", n: 1 },
       { month: "2025-03", category: "income.refunds", amount: "2500", n: 1 },
     ]);
-    expect(spending.json.merchants).toMatchObject([{ merchant: null, category: "food.groceries", spent: "10000", n: 1 }]);
+    expect(spending.json.merchants).toMatchObject([{ merchant: null, category: "food.groceries", spent: "6000", n: 1 }]);
 
     const insights = await call(owner, "GET", "/insights?month=2025-03");
     expect(insights.status).toBe(200);
