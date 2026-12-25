@@ -33,12 +33,14 @@
       "name": "position found",
       "expected": 1,
       "actual": 1,
+      "unit": "count",
       "ok": true
     },
     {
       "name": "units × price = Kurswert (rounding)",
       "expected": 1,
       "actual": 1,
+      "unit": "count",
       "ok": true,
       "tolerance": {
         "rappen": 0,
@@ -49,6 +51,7 @@
       "name": "Kurswert + Kommission = Total",
       "expected": 100110,
       "actual": 100110,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     }

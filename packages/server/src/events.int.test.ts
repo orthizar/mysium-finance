@@ -131,6 +131,8 @@ integration("events: the endpoint and its token", (database) => {
     for (const bad of [{ ...good, amount: "0.00" }, { ...good, amount: 12.5 }, { ...good, amount: "1,234" }, { ...good, occurredAt: "yesterday" }]) expect((await w.send(t, bad)).status).toBe(400);
     expect((await w.send(t, { ...good, source: "banking" })).status).toBe(400);
     expect((await w.send(t, "x".repeat(5000))).status).toBe(413);
+    // Without a live token nothing of the body is read, however large.
+    expect((await w.send("mf_unknown", "x".repeat(5000))).status).toBe(401);
     expect(await w.rows("t-bad")).toEqual([]);
     expect((await w.ok("t-bad", "GET", "/events/cards")).discarded).toEqual({ wallet: 4 });
   });
@@ -271,6 +273,8 @@ integration("events: matching, in every order", (database) => {
     await w.upload(o, statement([], 4, 9), "late.pdf");
     expect((await w.rows(o)).map((r) => r.held)).toEqual(["uncovered", "uncovered"]);
     expect(await w.spent(o)).toBe(0);
+    // Nor are they money that went to a merchant.
+    expect((await w.ok(o, "GET", "/spending?from=2000-01&to=2100-01")).merchants).toEqual([]);
     // Listed, but a spreadsheet summing the export does not get them.
     expect((await w.ok(o, "GET", "/bookings")).total).toBe(2);
     expect((await (await w.api.request("/v1/bookings/export", { headers: { "x-owner": o } })).text()).trim().split("\r\n")).toHaveLength(1);

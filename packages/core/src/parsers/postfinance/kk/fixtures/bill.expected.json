@@ -82,12 +82,14 @@
       "name": "summary found",
       "expected": 1,
       "actual": 1,
+      "unit": "count",
       "ok": true
     },
     {
       "name": "previous + payments + transactions = new (5 Rp. rounding)",
       "expected": 4570,
       "actual": 4570,
+      "unit": "money",
       "ok": true,
       "kind": "total",
       "tolerance": {
@@ -99,6 +101,7 @@
       "name": "payments = Total Zahlungen",
       "expected": 10000,
       "actual": 10000,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     },
@@ -106,6 +109,7 @@
       "name": "transactions = Total Transaktionen",
       "expected": -4568,
       "actual": -4568,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     }

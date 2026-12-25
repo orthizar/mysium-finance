@@ -36,6 +36,12 @@ export const dbOf = (c: Context<Env>): Db => db(c.get("tx"));
 /** Serialises, per household, changes of who may see a row and deletions that must know it. */
 export const lockPrivacy = (sql: Scoped, householdId: string) => sql`select pg_advisory_xact_lock(hashtextextended(${`privacy|${householdId}`}, 0))`;
 
+/**
+ * Serialises, per household, "is such a job already waiting?" with queueing one, so a retry and a
+ * fresh request cannot both queue it. Held until the request's transaction commits.
+ */
+export const lockJobs = (sql: Scoped, householdId: string) => sql`select pg_advisory_xact_lock(hashtextextended(${`jobs|${householdId}`}, 0))`;
+
 /** A table that belongs to one household. */
 type InHousehold = { householdId: AnyPgColumn };
 /** ...and whose rows can be private to one member (null = shared with the household). */

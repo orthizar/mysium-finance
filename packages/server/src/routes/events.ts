@@ -3,6 +3,7 @@
 import { db, orm, schema, withCtx, type Scoped, type Sql, type Tx } from "@finance/core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { createMiddleware } from "hono/factory";
 import { enqueueCategorise } from "../categorise-job";
 import { contentKey, PARSERS, type PhoneEvent } from "../events";
 import type { Env } from "../identity";
@@ -70,12 +71,18 @@ export function eventDeps(pool: Sql): EventDeps {
 const say = (message: string, extra: object = {}) => ({ ...extra, message: `Mysium Finance: ${message}` });
 
 export function eventRoute(deps: EventDeps, limiter = new RateLimiter(60, 10 * 60_000)) {
-  const app = new Hono();
-  app.post("/api/events", bodyLimit({ maxSize: MAX_EVENT, onError: (c) => c.json(say("event too large", { error: "too large" }), 413) }), async (c) => {
+  const app = new Hono<{ Variables: { tok: Found } }>();
+  // Before anything reads the body, as `/api/ingest` does.
+  const authorise = createMiddleware<{ Variables: { tok: Found } }>(async (c, next) => {
     const m = /^Bearer\s+(\S+)$/.exec(c.req.header("authorization") ?? "");
     const tok = m ? await deps.find(hashToken(m[1]!)) : undefined;
     if (!tok) return c.json(say("token missing or revoked", { error: "unauthorized" }), 401);
     if (!limiter.allow(tok.tokenId)) return c.json(say("too many events, try again later", { error: "rate limited" }), 429);
+    c.set("tok", tok);
+    await next();
+  });
+  app.post("/api/events", authorise, bodyLimit({ maxSize: MAX_EVENT, onError: (c) => c.json(say("event too large", { error: "too large" }), 413) }), async (c) => {
+    const tok = c.get("tok");
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     const source = body?.source;
     if (typeof source !== "string" || !Object.hasOwn(PARSERS, source)) return c.json(say("unknown source", { error: "unknown source" }), 400);

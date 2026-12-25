@@ -283,8 +283,8 @@ integration("household scoping", (db) => {
     const sp = "/spending?from=2025-03&to=2025-03";
     expect(rowsOf((await anna("GET", sp)).json)).toEqual({ "food.restaurants": "-4000", "food.groceries": "-11000", "income.received": "900", "other.uncategorised": "-750" });
     expect(rowsOf((await bea("GET", sp)).json)).toEqual({ "food.restaurants": "-4000", "food.groceries": "-9000", "income.received": "400", "other.uncategorised": "-300" });
-    expect((await bea("GET", sp)).json.merchants.map((m: any) => m.merchant)).toEqual(["velo shop", "pizzeria roma"]);
-    expect((await anna("GET", sp)).json.merchants.map((m: any) => m.merchant)).toEqual(["velo shop", "geheim ag", "pizzeria roma"]);
+    expect((await bea("GET", sp)).json.merchants.map((m: any) => m.merchant)).toEqual(["velo shop", "pizzeria roma", "kiosk"]);
+    expect((await anna("GET", sp)).json.merchants.map((m: any) => m.merchant)).toEqual(["velo shop", "geheim ag", "pizzeria roma", "privat kiosk", "kiosk", "privat im gemeinsamen file"]);
     // summary/monthly: spending 4000 + 9000 + 300 (bea) against 4000 + 6000 + 5000 + 300 + 400 + 50 (anna: all paybacks netted); income is S5, plus P6 for anna.
     expect((await bea("GET", "/summary/monthly")).json.months).toEqual([{ month: "2025-03", income: "400", spending: "13300", saved: null }]);
     expect((await anna("GET", "/summary/monthly")).json.months).toEqual([{ month: "2025-03", income: "900", spending: "15750", saved: null }]);

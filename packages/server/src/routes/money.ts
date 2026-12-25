@@ -44,6 +44,7 @@ function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
         merchant: t.merchant,
         // RFC 0010: on no statement yet.
         unconfirmed: q<boolean>`${t.fileId} is null`.as("unconfirmed"),
+        booked: q<string>`${t.amount}`.as("booked"),
         amount: q<string>`case when ${p.total} is null then ${net} else ${share(p.upto)} - ${share(p.before)} end`.as("amount"),
       })
       .from(t)
@@ -151,18 +152,25 @@ export function money() {
       .from(net)
       .groupBy(q`1`, q`2`)
       .orderBy(q`1`, q`2`);
+    // The same netted rows as the categories. A merchant can still exceed its category: another
+    // merchant's refund lowers the category, and is no merchant money went to.
+    const merchantCategory = q<string>`coalesce(${net.category_id}, 'other.uncategorised')`;
     const merchants = await d
+      .with(net)
       .select({
-        merchant: transactions.merchant,
-        category: transactions.categoryId,
-        spent: q<string>`-sum(${transactions.amount})::bigint`,
-        n: q<number>`count(*)::int`,
+        merchant: net.merchant,
+        category: merchantCategory,
+        spent: q<string>`-sum(${net.amount})::bigint`,
+        // Bookings that paid: a refund is not a visit.
+        n: q<number>`count(distinct ${net.id}) filter (where ${net.booked} < 0)::int`,
       })
-      .from(transactions)
-      .innerJoin(categories, and(eq(categories.id, transactions.categoryId), categoriesOf(ctx.householdId)))
-      .where(and(visible(transactions, ctx), counted(transactions), eq(categories.kind, "expense"), lt(transactions.amount, 0n), q`to_char(${transactions.bookingDate}, 'YYYY-MM') between ${from} and ${to}`))
-      .groupBy(transactions.merchant, transactions.categoryId)
-      .orderBy(q`3 desc`)
+      .from(net)
+      .innerJoin(categories, and(eq(categories.id, merchantCategory), categoriesOf(ctx.householdId)))
+      .where(eq(categories.kind, "expense"))
+      .groupBy(net.merchant, merchantCategory)
+      // What came back in full is not a merchant money went to.
+      .having(q`sum(${net.amount}) < 0`)
+      .orderBy(q`3 desc`, net.merchant, merchantCategory)
       .limit(25);
     // `unconfirmed` is only there when some of the amount is on no statement yet.
     return c.json({ from, to, rows: bigintsToStrings(rows.map(({ unconfirmed, ...r }) => (BigInt(unconfirmed) ? { ...r, unconfirmed } : r))), merchants: bigintsToStrings(merchants) });

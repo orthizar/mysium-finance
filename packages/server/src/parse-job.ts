@@ -249,7 +249,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
         if (own?.privateTo) await tx.update(files).set({ privateTo: own.privateTo }).where(and(eq(files.id, fileId), eq(files.householdId, hid), isNull(files.privateTo)));
       }
     }
-    const checks = [...r.checks, ...(cover ? [cover] : []), ...(scans && !scans.check.ok ? [scans.check] : []), ...(held.length ? [check("replacing the bookings from a scan is confirmed", 1, 0)] : [])];
+    const checks = [...r.checks, ...(cover ? [cover] : []), ...(scans && !scans.check.ok ? [scans.check] : []), ...(held.length ? [check("replacing the bookings from a scan is confirmed", 1, 0, "count")] : [])];
     const stores = books && !taken && (cover?.ok ?? true) && (scans?.check.ok ?? true) && !held.length;
     const unmoved = stores ? await replaceScans(tx, hid, scans?.covered ?? [], fileId, () => storeStatement(tx, file, r)) : [];
     const listed = [...((last?.summary as { unmoved?: unknown[] } | undefined)?.unmoved ?? []), ...unmoved];

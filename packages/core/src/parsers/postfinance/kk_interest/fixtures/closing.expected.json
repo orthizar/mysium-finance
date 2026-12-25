@@ -27,12 +27,14 @@
       "name": "balance found",
       "expected": 1,
       "actual": 1,
+      "unit": "count",
       "ok": true
     },
     {
       "name": "interest line found",
       "expected": 1,
       "actual": 1,
+      "unit": "count",
       "ok": true
     }
   ],

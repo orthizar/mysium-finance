@@ -7,7 +7,7 @@ import { forgetHeld } from "../keep-user-data";
 import { categoriesOf, counted, ctxOf, dbOf, visible } from "../scope";
 
 const { and, asc, desc, eq, gt, inArray, isNotNull, lt, or, sql: q } = orm;
-const { accounts, bookingSources, categories, statements, transactions } = schema;
+const { accounts, bookingSources, categories, receiptParts, statements, transactions } = schema;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -45,9 +45,13 @@ function filters(p: Query) {
   const dir = one(p, "dir");
   if (dir === "in") conds.push(gt(transactions.amount, 0n));
   if (dir === "out") conds.push(lt(transactions.amount, 0n));
-  // A group id ("food") takes all its categories.
+  // A group id ("food") takes all its categories. A booking split by its receipt is found under its
+  // parts' categories only, where the figures that link here counted it.
   const cats = (p.category ?? []).filter((c) => VALID.has(c));
-  if (cats.length) conds.push(or(inArray(categoryId, cats), inArray(q`split_part(${categoryId}, '.', 1)`, cats)));
+  const among = (id: orm.SQLWrapper) => or(inArray(id, cats), inArray(q`split_part(${id}, '.', 1)`, cats));
+  const part = receiptParts;
+  const parts = q`select 1 from ${part} where ${part.transactionId} = ${transactions.id}`;
+  if (cats.length) conds.push(or(and(q`not exists (${parts})`, among(categoryId)), q`exists (${parts} and ${among(q`${part.categoryId}`)})`));
   const accts = (p.acct ?? []).filter((a) => UUID.test(a));
   if (accts.length) conds.push(inArray(transactions.accountId, accts));
   const min = wholeRappen(one(p, "min"));

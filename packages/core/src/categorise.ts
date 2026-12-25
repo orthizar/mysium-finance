@@ -1,6 +1,13 @@
 import { CATEGORIES, HINTS, SEEDS, UNCATEGORISED } from "./categories";
 
 const EXPENSE = new Set(CATEGORIES.filter((c) => c.kind === "expense").map((c) => c.id));
+const INCOME = new Set(CATEGORIES.filter((c) => c.kind === "income").map((c) => c.id));
+
+/**
+ * No automatic layer files money out as income. A salary correction or clawback is money out that may
+ * belong there, but only a person can tell: it stays open for review, and their choice or rule decides.
+ */
+export const fitsDirection = (category: string, amount: number) => !(amount < 0 && INCOME.has(category));
 
 export interface TxnIn {
   id: string;
@@ -61,7 +68,7 @@ export function ruleLabel(t: TxnIn, rules: Rule[], ownNames: string[], ownAccoun
   }
   const pay: Label | undefined = t.amount > 0 && salary.has(m) ? { category: "income.salary", source: "seed", confidence: 0.9 } : undefined;
   for (const [re, cat] of SEEDS) {
-    if (!re.test(t.counterparty) && !re.test(m)) continue;
+    if ((!re.test(t.counterparty) && !re.test(m)) || !fitsDirection(cat, t.amount)) continue;
     // A seed names what money is spent on: salary-sized pay from a salary source (a school, a hospital) is not
     // that. Smaller credits stay refunds, and cash paid in is not pay.
     // Insurers, tax offices and shops also pay back large sums regularly: there the booking itself must say it is pay.
@@ -139,6 +146,7 @@ export class Classifier {
     const max = Math.max(...scores.map((x) => x[1]));
     const z = scores.reduce((a, [, s]) => a + Math.exp(s - max), 0);
     const [best, bs] = scores.reduce((a, b) => (b[1] > a[1] ? b : a));
+    if (!fitsDirection(best, t.amount)) return undefined;
     // Money in under an expense category is netted against spending as a refund. Words alone do not
     // show that: an unknown salary lands on whichever category has the fewest words. A refund comes
     // from a merchant already booked in that category.

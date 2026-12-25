@@ -18,6 +18,11 @@ x-server-env: &server-env
   FINANCE_S3_SECRET_ACCESS_KEY: ${FINANCE_S3_SECRET_ACCESS_KEY:-}
   FINANCE_S3_SECRET_ACCESS_KEY_FILE: ${FINANCE_S3_SECRET_ACCESS_KEY_FILE:-}
   FINANCE_OWN_NAMES: ${FINANCE_OWN_NAMES:-}
+  # Reading scans (.env.example). Empty values keep the built-in defaults.
+  FINANCE_OCR: ${FINANCE_OCR:-auto}
+  FINANCE_OCR_LANGS: ${FINANCE_OCR_LANGS:-}
+  FINANCE_OCR_MAX_PAGES: ${FINANCE_OCR_MAX_PAGES:-}
+  FINANCE_OCR_DECODER_MEM_MB: ${FINANCE_OCR_DECODER_MEM_MB:-}
   # Crypto prices from Kraken's public ticker: off (default) or kraken (.env.example).
   FINANCE_PRICES_CRYPTO: ${FINANCE_PRICES_CRYPTO:-off}
   # Model inference, off unless a provider is named (.env.example). Each household also has to opt in.
@@ -38,6 +43,8 @@ services:
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
       OIDC_NAME: ${OIDC_NAME:-}
+      OIDC_USERNAME_CLAIM: ${OIDC_USERNAME_CLAIM:-preferred_username}
+      FINANCE_SHORTCUT_PATH: ${FINANCE_SHORTCUT_PATH:-/data/shortcut/mysium-finance.shortcut}
       FINANCE_ALLOWED_USERS: ${FINANCE_ALLOWED_USERS}
       FINANCE_BACKEND_URL: http://backend:8080
       FINANCE_INTERNAL_TOKEN: ${FINANCE_INTERNAL_TOKEN}
@@ -100,7 +107,8 @@ services:
       - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
     secrets: [finance_owner_password, finance_app_password]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U finance -d finance"]
+      # Over TCP: the temporary server of the first start listens on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U finance -d finance"]
       interval: 3s
       timeout: 5s
       retries: 20

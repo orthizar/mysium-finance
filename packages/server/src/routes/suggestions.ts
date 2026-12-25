@@ -5,7 +5,7 @@ import { Hono, type Context } from "hono";
 import type { Env } from "../identity";
 import { mayProcess, type ProviderInfo } from "../llm";
 import { parseState } from "../receipts";
-import { ctxOf, dbOf, txOf, visible } from "../scope";
+import { ctxOf, dbOf, txOf, visible, lockJobs } from "../scope";
 import { uncategorised, unknownLayout, unsuggested } from "../suggest";
 
 const { and, desc, eq, sql: q, isNotNull } = orm;
@@ -57,6 +57,7 @@ export function suggestionRoutes(provider: ProviderInfo | null = null, categorie
       .from(transactions)
       // Suggestions are made per document: a phone event's booking (no file) has none.
       .where(and(visible(transactions, ctx), isNotNull(transactions.fileId), uncategorised(), unsuggested()));
+    await lockJobs(txOf(c), ctx.householdId);
     let queued = 0;
     let refused = 0;
     for (const fileId of rows.map((r) => r.fileId!)) {
@@ -109,6 +110,7 @@ export function suggestionRoutes(provider: ProviderInfo | null = null, categorie
     if (!file) return refuse(c, 404, "not_found");
     const why = await state(c, file.id);
     if (why !== "yes") return refuse(c, 409, why);
+    await lockJobs(txOf(c), ctxOf(c).householdId);
     const [busy] = await dbOf(c).select({ id: jobsTable.id }).from(jobsTable).where(and(jobsOf(c, "extract", file.id), active)).limit(1);
     if (!busy) await jobs.enqueue(txOf(c), "extract", { fileId: file.id }, "llm", ctxOf(c).householdId);
     return c.json({ queued: true });

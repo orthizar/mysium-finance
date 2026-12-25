@@ -48,24 +48,28 @@
       "name": "gross and net found",
       "expected": 1,
       "actual": 1,
+      "unit": "count",
       "ok": true
     },
     {
       "name": "no negative components",
       "expected": 0,
       "actual": 0,
+      "unit": "count",
       "ok": true
     },
     {
       "name": "Ziffer headings in order",
       "expected": 0,
       "actual": 0,
+      "unit": "count",
       "ok": true
     },
     {
       "name": "Ziffer 1–7 = gross (8)",
       "expected": 8600000,
       "actual": 8600000,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     },
@@ -73,6 +77,7 @@
       "name": "gross − deductions (9, 10) = net (11)",
       "expected": 7090000,
       "actual": 7090000,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     },
@@ -80,6 +85,7 @@
       "name": "period found",
       "expected": 1,
       "actual": 1,
+      "unit": "count",
       "ok": true
     }
   ],

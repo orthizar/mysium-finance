@@ -26,7 +26,8 @@ Run the commands in `packages/core`.
       cannot book anything.
 - [ ] `bun scripts/dump.ts statement.pdf` shows the layout as positioned words.
 - [ ] `index.ts`: checks come from the document's own totals (opening + bookings = closing, section
-      totals) and use `total()`; other checks use `check()`. The host (`host.ts`), not your parser,
+      totals) and use `total()`; other checks use `check()`. Both take the unit of the two figures,
+      `"money"` (Rappen) or `"count"` (counts and 0/1 flags). The host (`host.ts`), not your parser,
       decides whether it reconciles. A tolerance is only the issuer's documented rounding: set
       `tolerance: { rappen, reason }` and repeat the reason in the README.
 - [ ] The parser is imported in `parsers/registry.ts`, with a unique `kind`. `detect` claims files
@@ -91,8 +92,8 @@ export function parseStatement(pdf: PdfText): ParsedStatement {
     }
   }
   const checks = [
-    check("both balances found", 1, opening !== undefined && closing !== undefined ? 1 : 0),
-    total("old balance + bookings = new balance", closing ?? 0, (opening ?? 0) + sum(txns.map((t) => t.amount))),
+    check("both balances found", 1, opening !== undefined && closing !== undefined ? 1 : 0, "count"),
+    total("old balance + bookings = new balance", closing ?? 0, (opening ?? 0) + sum(txns.map((t) => t.amount)), "money"),
   ];
   return { kind: "account", account, opening: opening ?? 0, closing: closing ?? 0, txns, checks, reconciled: checks.every((c) => c.ok) };
 }
@@ -213,6 +214,9 @@ files. For a new layout, add a generator to `src/synth/index.ts`.
 
 - `bun run test`, `bun run typecheck` and the web build must pass. Changes to server SQL or migrations
   should also run the Postgres integration tests (see [docs/architecture.md](docs/architecture.md#integration-tests-real-postgres)).
+- `e2e/run.sh` runs the browser smoke test (Playwright) against the whole app in throwaway containers;
+  it needs only Docker. Playwright is a dependency of `e2e/` alone: bump it in `e2e/package.json` and
+  `e2e/Dockerfile` together.
 - Conventional Commits; the body explains why.
 - Amounts are integer Rappen. Migrations are append-only.
 

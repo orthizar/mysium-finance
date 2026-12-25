@@ -1,6 +1,7 @@
 import { db, orm, schema, withCtx, type Sql } from "@finance/core";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { createMiddleware } from "hono/factory";
 import { ingest, prestore, zipBudget, type Ingested, type IngestInput, type ZipBudget } from "../ingest";
 import { asHint } from "../route";
 import type { Env } from "../identity";
@@ -90,14 +91,20 @@ const fail = (error: string, message: string) => ({ error, message: `Mysium Fina
  * authenticated by an ingest token instead of the web session.
  */
 export function ingestRoute(deps: TokenDeps, limiter = new RateLimiter(60, 10 * 60_000)) {
-  const app = new Hono();
-  // A body without a content-length is cut off while it is read, not after.
-  const tooLarge = (c: Context) => c.json(fail("too large", "upload larger than 50 MB"), 413);
-  app.post("/api/ingest", bodyLimit({ maxSize: MAX_INGEST + 1024 * 1024, onError: tooLarge }), async (c) => {
+  const app = new Hono<{ Variables: { tok: Found } }>();
+  // Before anything reads the body: a caller without a live token costs no buffering.
+  const authorise = createMiddleware<{ Variables: { tok: Found } }>(async (c, next) => {
     const m = /^Bearer\s+(\S+)$/.exec(c.req.header("authorization") ?? "");
     const tok = m ? await deps.find(hashToken(m[1]!)) : undefined;
     if (!tok) return c.json(fail("unauthorized", "token missing or revoked"), 401);
     if (!limiter.allow(tok.tokenId)) return c.json(fail("rate limited", "too many uploads, try again later"), 429);
+    c.set("tok", tok);
+    await next();
+  });
+  // A body without a content-length is cut off while it is read, not after.
+  const tooLarge = (c: Context) => c.json(fail("too large", "upload larger than 50 MB"), 413);
+  app.post("/api/ingest", authorise, bodyLimit({ maxSize: MAX_INGEST + 1024 * 1024, onError: tooLarge }), async (c) => {
+    const tok = c.get("tok");
     const body = await c.req.parseBody({ all: true });
     const files = ([] as unknown[]).concat(body.file ?? []).filter((f): f is File => f instanceof File);
     if (!files.length) return c.json(fail("no file", "nothing to upload"), 400);

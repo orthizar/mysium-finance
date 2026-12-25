@@ -4,7 +4,7 @@ import type { Env } from "../identity";
 import { mayProcess, type ProviderInfo } from "../llm";
 import { lockReparse } from "../keep-user-data";
 import { MAX_ITEMS, parseState, plausibleDate, READABLE_MIMES } from "../receipts";
-import { categoriesOf, ctxOf, dbOf, txOf, visible } from "../scope";
+import { categoriesOf, ctxOf, dbOf, txOf, visible, lockJobs } from "../scope";
 
 const { and, desc, eq, isNull, ne, or, sql: q } = orm;
 const { categories, files, jobs: jobsTable, receipts, transactions } = schema;
@@ -145,6 +145,7 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
     // The worker asks again before it claims and before it sends; this only avoids queueing in vain.
     if (!(await mayProcess(txOf(c), householdId, file.id))) return refuse(c, 409, "not_allowed");
     if ((await locked(c, file.id))?.status === "applied") return refuse(c, 409, "applied");
+    await lockJobs(txOf(c), householdId);
     const [busy] = await dbOf(c)
       .select({ id: jobsTable.id })
       .from(jobsTable)

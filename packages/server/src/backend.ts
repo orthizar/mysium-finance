@@ -9,6 +9,7 @@ import { csvRoutes } from "./routes/csv";
 import { eventDeps, eventRoute, sourceRoutes } from "./routes/events";
 import { fileRoutes, MAX_UPLOAD } from "./routes/files";
 import { householdRoutes } from "./routes/household";
+import { jobRoutes } from "./routes/jobs";
 import { money } from "./routes/money";
 import { priceRoutes } from "./routes/prices";
 import { receiptRoutes } from "./routes/receipts";
@@ -50,6 +51,7 @@ app.route("/v1", receiptRoutes(llm));
 app.route("/v1", suggestionRoutes(llm, categorySuggestionsOn()));
 app.route("/v1", csvRoutes());
 app.route("/v1", householdRoutes(llm));
+app.route("/v1", jobRoutes(llm));
 app.route("/v1", accountRoutes());
 app.route("/v1", priceRoutes());
 
