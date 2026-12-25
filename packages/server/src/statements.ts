@@ -50,7 +50,9 @@ const reworded = (kind: string) => kind === "camt053" || kind === "csv" || kind 
  * is a camt.053 or a CSV, in either order. PDF against PDF is left to the dedupe key, as before.
  */
 export function coverage(s: Period & { kind: string }, existing: Stored[]): Check {
-  const relevant = existing.filter((e) => (reworded(s.kind) || reworded(e.kind)) && overlaps(s, e) && !chained(e, s) && !chained(s, e));
+  // Yuh prints periods that include both end days, so a day two statements share is in both.
+  const chains = (e: Stored) => s.kind !== "yuh" && e.kind !== "yuh" && (chained(e, s) || chained(s, e));
+  const relevant = existing.filter((e) => (reworded(s.kind) || reworded(e.kind)) && overlaps(s, e) && !chains(e));
   return check("period not already booked from another statement", 0, relevant.length, "count");
 }
 

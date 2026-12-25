@@ -94,3 +94,11 @@ test("a Yuh overview and a monthly statement of the same days never both book", 
   expect(coverage(year, [month]).ok).toBe(false);
   expect(coverage({ start: "2025-04-01", end: "2025-04-30", kind: "yuh" }, [month]).ok).toBe(true);
 });
+
+test("Yuh periods include both end days, so a shared day is an overlap even when the balances chain", () => {
+  const first = { start: "2025-01-01", end: "2025-01-31", opening: 100000, closing: 80525, kind: "yuh" };
+  const next = { start: "2025-01-31", end: "2025-02-28", opening: 80525, closing: 90000, kind: "yuh" };
+  expect(coverage(next, [first]).ok).toBe(false);
+  expect(coverage(first, [next]).ok).toBe(false);
+  expect(coverage({ ...next, kind: "camt053" }, [first]).ok).toBe(false);
+});

@@ -74,8 +74,10 @@ export const HINTS: [RegExp, string][] = [
 /** Seed merchant rules (case-insensitive substring of the merchant/counterparty). */
 export const SEEDS: [RegExp, string][] = [
   // Yuh securities and interest lines. First: an instrument's name must not reach a merchant rule.
-  [/^(Kauf|Verkauf) - [\d'.]+ /, "savings.funds"],
+  [/^(Kauf|Verkauf) - [\d'’.,]+ /, "savings.funds"],
   [/^(Dividende - |Habenzinsen$)/, "income.interest"],
+  // Money out is never income: a dividend taken back stays with the securities, away from the merchant rules.
+  [/^Dividende - /, "savings.funds"],
   [/^(COOP|MIGROS|MIGROLINO|LIDL|ALDI|DENNER|VOLG|SPAR|LANDI)\b|^MG /i, "food.groceries"],
   [/COOP PRONTO|AVEC|MIGROLINO/i, "food.groceries"],
   [/MCDONALD|BURGER KING|JUSTEAT|JUST EAT|UBER ?EATS|SMOOD|KEBAB|SNACK|IMBISS|SUBWAY/i, "food.takeaway"],

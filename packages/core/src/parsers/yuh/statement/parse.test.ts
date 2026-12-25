@@ -90,3 +90,24 @@ test.each([["monthly", month()], ["overview", overview(SECTIONS)]] as const)("th
   expect(parse("yuh", out.fixture)?.reconciled).toBe(true);
   expect(out.fixture.words.map((w) => w.text).join(" ")).not.toContain("World ETF");
 });
+
+/** How a booking of this description and amount is filed, as the parser describes it. */
+const filed = (desc: string, amount: string) => {
+  const t = run(monthly({ opening: "5000.00", pages: [[{ date: "02.03.2026", desc: [desc], amount }]] })).txns[0]!;
+  const cp = counterparty(t.text, t.details);
+  return { counterparty: cp, category: ruleLabel({ id: "1", amount: t.amount, text: t.text, details: t.details, counterparty: cp, hint: t.categoryHint ?? null }, [], [], [])?.category };
+};
+
+test("a comma-grouped quantity is still a securities line", () => {
+  expect(filed("Kauf - 1,000 Muster Shell ETF", "-100.00").category).toBe("savings.funds");
+  expect(filed("Verkauf - 1,250.5 Muster Shell ETF", "100.00").category).toBe("savings.funds");
+});
+
+test("a negative dividend line never reaches the merchant rules", () => {
+  expect(filed("Dividende - 2.0 Shell PLC", "-1.20").category).toBe("savings.funds");
+  expect(filed("Dividende - 2.0 Shell PLC", "1.20").category).toBe("income.interest");
+});
+
+test.each(["Zahlung Miete", "Gutschrift Muster AG", "TWINT booking id 123456789012 -"])("the counterparty of a transfer %p is not the word Transfer", (who) => {
+  expect(filed(`Transfer - ${who}`, "-10.00").counterparty).toBe(who);
+});
