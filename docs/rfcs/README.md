@@ -51,3 +51,4 @@ Files in this directory, in numeric order. Numbers are never reused.
 | 0009 | [Safe de-duplication so OCR-read documents can book](0009-ocr-safe-deduplication.md) | Accepted | 0.7 Inference, any provider |
 | 0010 | [Phone notification payments and booking sources](0010-payment-events.md) | Accepted (2026-12-24) | 0.4 Any bank |
 | 0011 | [Model-written insights from computed aggregates](0011-model-written-insights.md) | Rejected (2026-12-25) | 0.8 Insights |
+| 0012 | [Foreign-currency accounts](0012-foreign-currency-accounts.md) | Draft | 0.4 Any bank |
