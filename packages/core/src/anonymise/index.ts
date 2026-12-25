@@ -46,6 +46,7 @@ const NAMES: Record<string, string> = {
   cre: "CRE_synthetic.pdf",
   dep: "DEP_synthetic.pdf",
   lohnausweis: "Lohnausweis_synthetic.pdf",
+  kontoauszug: "Kontoauszug_synthetic.pdf",
 };
 
 /**

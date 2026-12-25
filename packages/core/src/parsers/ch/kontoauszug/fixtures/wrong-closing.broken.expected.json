@@ -1,0 +1,119 @@
+{
+  "kind": "account",
+  "account": "CH9300762011623852957",
+  "periodStart": "2025-01-01",
+  "periodEnd": "2025-12-31",
+  "opening": 100000,
+  "closing": 345000,
+  "txns": [
+    {
+      "date": "2025-03-15",
+      "valueDate": "2025-03-15",
+      "amount": -15000,
+      "currency": "CHF",
+      "text": "Zahlung Pizzeria Roma",
+      "details": [],
+      "boxes": [
+        {
+          "page": 1,
+          "x0": 72,
+          "y0": 217,
+          "x1": 551,
+          "y1": 225
+        }
+      ]
+    },
+    {
+      "date": "2025-06-20",
+      "valueDate": "2025-06-20",
+      "amount": 250000,
+      "currency": "CHF",
+      "text": "Gutschrift",
+      "details": [
+        "Muster Markt"
+      ],
+      "boxes": [
+        {
+          "page": 1,
+          "x0": 72,
+          "y0": 232,
+          "x1": 551,
+          "y1": 240
+        },
+        {
+          "page": 1,
+          "x0": 112,
+          "y0": 244,
+          "x1": 160,
+          "y1": 252
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "opening + bookings = closing",
+      "expected": 245000,
+      "actual": 235000,
+      "unit": "money",
+      "ok": false,
+      "kind": "total"
+    },
+    {
+      "name": "credits = turnover",
+      "expected": 250000,
+      "actual": 250000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "debits = turnover",
+      "expected": 15000,
+      "actual": 15000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "credits = summary",
+      "expected": 250000,
+      "actual": 250000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "debits = summary",
+      "expected": 15000,
+      "actual": 15000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "summary opening = balance carried forward",
+      "expected": 100000,
+      "actual": 100000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "summary closing = closing balance",
+      "expected": 335000,
+      "actual": 345000,
+      "unit": "money",
+      "ok": false,
+      "kind": "total"
+    },
+    {
+      "name": "closing balances that disagree",
+      "expected": 0,
+      "actual": 1,
+      "unit": "count",
+      "ok": false
+    }
+  ],
+  "reconciled": false
+}

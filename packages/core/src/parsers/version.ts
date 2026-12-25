@@ -23,7 +23,7 @@ const allSources = () =>
   (readdirSync(parsersDir, { recursive: true }) as string[])
     .filter((f) => f.endsWith(".ts") && !/\.(test|spec)\.ts$/.test(f))
     .map((f) => parsersDir + f)
-    .concat(resolve(parsersDir, "../pdf.ts"));
+    .concat(resolve(parsersDir, "../pdf.ts"), resolve(parsersDir, "../iban.ts"));
 
 /**
  * Sources whose behaviour decides what a parse by `id` contains. A plug-in: its module, what it
