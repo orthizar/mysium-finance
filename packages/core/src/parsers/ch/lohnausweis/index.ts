@@ -72,8 +72,10 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
       const n = lead ? Number(lead[1]!.replace(/\s/g, "")) : 0;
       // A heading that goes backwards means an earlier line was mistaken for one
       // (a stray "2 Hauptstrasse" before Ziffer 1): ambiguous, so the gate fails.
-      // Past Ziffer 12 no figure is read, so a numbered footer there changes nothing.
-      if (n >= 1 && n < st.head && st.head <= 12) st.order++;
+      // Past Ziffer 12 only a numbered footer is harmless: heading 12, or a line with a
+      // figure, would be skipped silently there, so it still counts.
+      const right = l.filter((w) => w.x0 >= width * 0.8 && /^[\d\s'’.,-]+$/.test(w.text));
+      if (n >= 1 && n <= 12 && n < st.head && (st.head <= 12 || n === 12 || right.length)) st.order++;
       if (n >= 1 && n <= 15 && n >= st.head && (st.head > 0 || n <= 2)) {
         st.head = n;
         st.key = String(n);
@@ -84,7 +86,6 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
       }
       if (!st.key || st.head > 12) continue;
       if (st.key === "1" && SALARY.test(text(left).replace(/\s/g, ""))) st.salary = true;
-      const right = l.filter((w) => w.x0 >= width * 0.8 && /^[\d\s'’.,-]+$/.test(w.text));
       let val = right.length ? amount(text(right)) : undefined;
       if (val === undefined) continue;
       if (isDeduction(st.key)) val = Math.abs(val);
