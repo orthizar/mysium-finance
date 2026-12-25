@@ -1,0 +1,16 @@
+# swissquote.dividends
+
+Coupon, dividend and withholding-tax statement of Swissquote (and Yuh). Evidence only: each entry is a
+distribution in CHF; the money is booked by the account statement.
+
+Printed figures checked: the withholding tax and the net amount of all entries against
+"Gesamteinträge in CHF"; per entry gross − tax − costs = net; a foreign gross × rate = CHF gross.
+
+## Tolerances
+
+Up to half a Rappen per entry on the two totals: each line is rounded on its own while the bank totals unrounded values.
+One Rappen on a currency conversion (the printed rate is rounded).
+
+The anonymiser has no rule for this layout yet: do not share a real document; write fixtures by hand with invented values.
+
+Fixtures in `fixtures/` are synthetic and dedicated to the public domain under CC0-1.0.

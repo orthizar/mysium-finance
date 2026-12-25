@@ -55,6 +55,11 @@ const LABEL: Record<string, string> = {
   grossInterest: "Gross interest",
   debitInterest: "Debit interest",
   netInterest: "Net interest",
+  taxWithheld: "Withholding tax",
+  grossRevenue: "Gross dividends",
+  netRevenue: "Net dividends",
+  liquidity: "Cash",
+  openingValue: "Value at the start",
 };
 
 /** Numbers that are not money, and how they are written. */

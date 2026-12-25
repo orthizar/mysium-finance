@@ -1,0 +1,139 @@
+{
+ "kind": "evidence",
+ "doc": "sq_portfolio",
+ "fields": {
+  "liquidity": 100000,
+  "total": 122000
+ },
+ "trades": [],
+ "holdings": [
+  {
+   "date": "2025-12-31",
+   "isin": "crypto:SWQ",
+   "name": "SWQ",
+   "currency": "CHF",
+   "units": 200,
+   "price": 0.125,
+   "value": 2500,
+   "box": {
+    "page": 3,
+    "x0": 61,
+    "y0": 215,
+    "x1": 779,
+    "y1": 223
+   }
+  },
+  {
+   "date": "2025-12-31",
+   "isin": "CH0000000001",
+   "name": "Muster Aktien Fonds",
+   "currency": "CHF",
+   "units": 2,
+   "price": 50,
+   "value": 10000,
+   "box": {
+    "page": 3,
+    "x0": 56,
+    "y0": 297,
+    "x1": 779,
+    "y1": 305
+   }
+  },
+  {
+   "date": "2025-12-31",
+   "isin": "IE0000000002",
+   "name": "Muster Welt Fonds",
+   "currency": "EUR",
+   "units": 4,
+   "price": 25,
+   "value": 9500,
+   "box": {
+    "page": 3,
+    "x0": 56,
+    "y0": 373,
+    "x1": 779,
+    "y1": 381
+   }
+  }
+ ],
+ "boxes": [],
+ "date": "2025-12-31",
+ "account": "CH9300762011623852957",
+ "checks": [
+  {
+   "name": "rows of a section = its total",
+   "expected": 100000,
+   "actual": 100000,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "rows of a section = its total",
+   "expected": 2500,
+   "actual": 2500,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "rows of a section = its total",
+   "expected": 10000,
+   "actual": 10000,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "rows of a section = its total",
+   "expected": 9500,
+   "actual": 9500,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "all rows = total assets",
+   "expected": 122000,
+   "actual": 122000,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "cash + positions = total assets",
+   "expected": 122000,
+   "actual": 122000,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "valuation date found",
+   "expected": 1,
+   "actual": 1,
+   "unit": "count",
+   "ok": true
+  },
+  {
+   "name": "rows that are neither cash nor a position",
+   "expected": 0,
+   "actual": 0,
+   "unit": "count",
+   "ok": true
+  },
+  {
+   "name": "positions whose units × price differ from the value",
+   "expected": 0,
+   "actual": 0,
+   "unit": "count",
+   "ok": true,
+   "tolerance": {
+    "rappen": 0,
+    "reason": "units, price and rate are printed rounded"
+   }
+  }
+ ],
+ "reconciled": true,
+ "txns": []
+}

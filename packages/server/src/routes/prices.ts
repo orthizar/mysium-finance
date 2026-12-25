@@ -24,6 +24,9 @@ async function store(c: Context<Env>, rows: PriceRow[], source: "manual" | "csv"
   if (coins.length) await d.insert(priceStatus).values(coins.map((instrument) => ({ householdId, instrument }))).onConflictDoNothing();
 }
 
+/** A holding's instrument. A coin has no ISIN: its parser stores `crypto:BTC` in the column. */
+const instrumentFor = (isin: string) => (isin.startsWith("crypto:") ? isin : `isin:${isin}`);
+
 /** The newest entered or fetched price per instrument; on the same day manual beats CSV beats Kraken. */
 async function latestPrices(c: Context<Env>, ctx: Ctx, instruments: string[]) {
   if (!instruments.length) return new Map<string, { price: string; date: string; source: string; fetchedAt: Date }>();
@@ -65,7 +68,7 @@ async function positions(c: Context<Env>, ctx: Ctx) {
     .select({ account: q<string | null>`${parses.summary}->>'account'`, asOf: q<string>`${parses.summary}->>'date'` })
     .from(parses)
     .innerJoin(files, and(eq(files.id, parses.fileId), visible(files, ctx)))
-    .where(and(visible(parses, ctx), eq(parses.current, true), eq(parses.status, "ok"), q`${parses.summary}->>'doc' = 'dep_holdings'`, q`jsonb_exists(${parses.summary}, 'account')`));
+    .where(and(visible(parses, ctx), eq(parses.current, true), eq(parses.status, "ok"), q`${parses.summary}->>'doc' in ('dep_holdings', 'sq_portfolio', 'revolut_crypto')`, q`jsonb_exists(${parses.summary}, 'account')`));
   const newest = new Map<string, string>(); // depot -> date of its latest statement
   const depot = (account: string | null) => depotId(account ?? "");
   for (const r of [...rows.filter((r) => counted.has(r.id)), ...statements]) if (r.asOf && r.asOf > (newest.get(depot(r.account)) ?? "")) newest.set(depot(r.account), r.asOf);
@@ -95,13 +98,13 @@ export function priceRoutes() {
       .from(priceStatus)
       .where(and(visible(priceStatus, ctx), like(priceStatus.instrument, "crypto:%")))
       .orderBy(priceStatus.instrument);
-    const latest = await latestPrices(c, ctx, [...new Set([...held.map((h) => `isin:${h.isin}`), ...status.map((s) => s.instrument)])]);
+    const latest = await latestPrices(c, ctx, [...new Set([...held.map((h) => instrumentFor(h.isin)), ...status.map((s) => s.instrument)])]);
 
     let total = 0n;
     let incomplete = false;
     const valued = [];
     for (const h of held) {
-      const instrument = `isin:${h.isin}`;
+      const instrument = instrumentFor(h.isin);
       const entered = latest.get(instrument);
       // An entered price replaces the statement's from the statement's day on.
       const use = entered && entered.date >= h.asOf ? entered : undefined;
