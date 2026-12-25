@@ -5,7 +5,10 @@ import { createMiddleware } from "hono/factory";
 import { ingest, prestore, zipBudget, type Ingested, type IngestInput, type ZipBudget } from "../ingest";
 import { asHint } from "../route";
 import type { Env } from "../identity";
-import { dbOf, type Ctx } from "../scope";
+import { dbOf, txOf, type Ctx } from "../scope";
+import { lockReparse } from "../keep-user-data";
+import { asWorker } from "../settle";
+import { removeTokenEvents } from "./events";
 
 /** Ingest tokens: `mf_` + 32 random bytes, base64url. Only the SHA-256 is stored. */
 export function newToken(): string {
@@ -124,29 +127,37 @@ export function tokenRoutes() {
   const app = new Hono<Env>();
   app.get("/tokens", async (c) => {
     const rows = await dbOf(c)
-      .select({ id: ingestTokens.id, name: ingestTokens.name, created_at: ingestTokens.createdAt, last_used_at: ingestTokens.lastUsedAt })
+      .select({ id: ingestTokens.id, name: ingestTokens.name, scope: ingestTokens.scope, created_at: ingestTokens.createdAt, last_used_at: ingestTokens.lastUsedAt })
       .from(ingestTokens)
       .where(and(eq(ingestTokens.householdId, c.get("householdId")), eq(ingestTokens.userId, c.get("userId")), isNull(ingestTokens.revokedAt)))
       .orderBy(desc(ingestTokens.createdAt));
     return c.json({ tokens: rows });
   });
   app.post("/tokens", async (c) => {
-    const body = await c.req.json<{ name?: string }>().catch(() => ({}) as { name?: string });
+    const body = await c.req.json<{ name?: string; scope?: string }>().catch(() => ({}) as { name?: string; scope?: string });
+    const scope = body.scope ?? "upload";
+    if (scope !== "upload" && scope !== "events") return c.json({ error: "scope must be upload or events", code: "invalid" }, 400);
     const label = (body.name ?? "").trim().slice(0, 60) || "iPhone";
     const token = newToken();
     const [row] = await dbOf(c)
       .insert(ingestTokens)
-      .values({ userId: c.get("userId"), householdId: c.get("householdId"), name: label, tokenHash: hashToken(token) })
-      .returning({ id: ingestTokens.id, name: ingestTokens.name, created_at: ingestTokens.createdAt });
+      .values({ userId: c.get("userId"), householdId: c.get("householdId"), name: label, scope, tokenHash: hashToken(token) })
+      .returning({ id: ingestTokens.id, name: ingestTokens.name, scope: ingestTokens.scope, created_at: ingestTokens.createdAt });
     return c.json({ ...row, token }, 201);
   });
+  /** Revoke; `?remove=1` also deletes everything an events token created. */
   app.delete("/tokens/:id", async (c) => {
+    // Before the token row, as recording an event does: it holds this lock while it touches the token.
+    const remove = c.req.query("remove") === "1";
+    if (remove) await lockReparse(dbOf(c), c.get("householdId"));
     const r = await dbOf(c)
       .update(ingestTokens)
       .set({ revokedAt: q`now()` })
       .where(and(eq(ingestTokens.id, c.req.param("id")), eq(ingestTokens.householdId, c.get("householdId")), eq(ingestTokens.userId, c.get("userId")), isNull(ingestTokens.revokedAt)))
       .returning({ id: ingestTokens.id });
-    return r.length ? c.json({ revoked: true }) : c.json({ error: "not found" }, 404);
+    if (!r.length) return c.json({ error: "not found" }, 404);
+    if (remove) await asWorker(txOf(c), c.get("householdId"), c.get("userId"), (tx) => removeTokenEvents(tx, c.get("householdId"), c.get("userId"), r[0]!.id));
+    return c.json({ revoked: true });
   });
   return app;
 }

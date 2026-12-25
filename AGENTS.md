@@ -31,6 +31,8 @@ without checking them, so a passing run proves nothing about types.
   reconcile must not create bookings. Do not loosen a check to make a file pass; find out why
   it fails. The only tolerances allowed are the bank's own documented rounding (for example,
   card bills rounded to 5 Rappen).
+- **One exception (RFC 0010):** a phone event creates an unconfirmed booking. It never enters a
+  balance or a reconciliation; the rule above stays for documents.
 - **Never double count.** A document that confirms a booking already on a statement is
   evidence, not a new booking.
 - **Parser versions are derived, never edited by hand.** Each parser's version is a hash of its

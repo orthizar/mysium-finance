@@ -27,5 +27,6 @@ export function monthSummary(rows: SpendRow[], cats: Cat[], month: string, today
     largest: largest && largest.spent > 0 ? { ...largest, share: Math.round((largest.spent * 100) / gross) } : null,
     uncategorised: -l.expenses(month).filter((r) => r.category === "other.uncategorised").reduce((a, r) => a + Number(r.amount), 0),
     bookings: counts.all,
+    unconfirmed: l.unconfirmed(month),
   };
 }

@@ -19,6 +19,8 @@ const TABLES: Record<string, Kind> = {
   receipts: "private",
   suggestions: "household",
   reparse_carry: "worker", // no member reads or writes it
+  booking_sources: "private",
+  event_cards: "personal",
 };
 const NAMES = Object.keys(TABLES);
 
@@ -67,6 +69,8 @@ async function seedHousehold(sql: Sql, key: string, members: string[], presets: 
   await sql`insert into budgets (household_id, category_id, monthly_limit) values (${h}, ${presets[0]}, 500)`;
   await sql`insert into goals (household_id, name, target) values (${h}, 'Ferien', 1000)`;
   await sql`insert into reparse_carry (household_id, file_id, data) values (${h}, ${f1}, '{}'::jsonb)`;
+  // The bookings above brought their statement sources (a trigger); this member also assigned a card.
+  await sql`insert into event_cards (household_id, user_id, source, card, account_id) values (${h}, ${U}, 'wallet', 'Muster Card', ${a1})`;
   await sql`insert into settings (household_id, user_id, key, value) values (${h}, ${null}, 'own_names', '[]'::jsonb)`;
   await sql`insert into settings (household_id, user_id, key, value) values (${h}, ${U}, 'theme', '"dark"'::jsonb)`;
   await sql`insert into ingest_tokens (household_id, user_id, name, token_hash) values (${h}, ${U}, 'iPhone', ${hashToken("tok-" + key)})`;
@@ -91,6 +95,8 @@ function insertInto(q: Scoped, t: string, h: string, p: string | null, ids: Hous
     case "budgets": return q`insert into budgets (household_id, category_id, monthly_limit) values (${h}, ${ids.cat2}, 1)`;
     case "receipts": return q`insert into receipts (household_id, private_to, file_id, total, provider, model, prompt_version) values (${h}, ${p}, ${ids.file}, 1, 'p', 'm', 'v')`;
     case "suggestions": return q`insert into suggestions (household_id, file_id, kind, data, provider, model, prompt_version) values (${h}, ${ids.file}, 'extraction', '{}'::jsonb, 'p', 'm', 'v')`;
+    case "booking_sources": return q`insert into booking_sources (household_id, private_to, kind, amount, date) values (${h}, ${p}, 'wallet', -1, '2025-01-01')`;
+    case "event_cards": return q`insert into event_cards (household_id, user_id, source, card, account_id) values (${h}, ${p}, 'wallet', ${k}, ${ids.account})`;
     case "reparse_carry": return q`insert into reparse_carry (household_id, file_id, data) values (${h}, ${ids.file}, '{}'::jsonb)`;
     case "goals": return q`insert into goals (household_id, name, target) values (${h}, 'x', 1)`;
     case "reimbursements": return q`insert into reimbursements (household_id, expense_id, income_id) values (${h}, ${ids.expense}, ${ids.incomeFree})`;
@@ -259,10 +265,10 @@ async function violations(db: Db, A: Household, B: Household): Promise<string[]>
   const fns = await sql`
     select p.proname, has_function_privilege('finance_app', p.oid, 'execute') app, has_function_privilege('public', p.oid, 'execute') pub
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'`;
-  const callable = new Set(["resolve_identity", "find_ingest_token", "app_household", "app_user", "forget_held", "price_households_due", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS, ...INFERENCE_FUNCTIONS]);
+  const callable = new Set(["resolve_identity", "find_ingest_token", "find_event_token", "app_household", "app_user", "forget_held", "price_households_due", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS, ...INFERENCE_FUNCTIONS]);
   for (const f of fns) if ((f.app || f.pub) && !callable.has(f.proname as string)) out.push(`function ${f.proname} is executable by ${f.pub ? "PUBLIC" : "finance_app"}`);
   for (const n of callable) if (!fns.some((f) => f.proname === n && f.app)) out.push(`function ${n} is not executable by finance_app`);
-  for (const n of ["resolve_identity", "find_ingest_token", "forget_held", "price_households_due", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS, ...INFERENCE_FUNCTIONS]) if (fns.some((f) => f.proname === n && f.pub)) out.push(`function ${n} is executable by PUBLIC`);
+  for (const n of ["resolve_identity", "find_ingest_token", "find_event_token", "forget_held", "price_households_due", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS, ...INFERENCE_FUNCTIONS]) if (fns.some((f) => f.proname === n && f.pub)) out.push(`function ${n} is executable by PUBLIC`);
   return out;
 }
 
@@ -508,12 +514,12 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     const fns = await db().sql`
       select p.proname, pg_get_userbyid(p.proowner) owner, p.proconfig, has_function_privilege('public', p.oid, 'execute') public_exec, has_function_privilege('finance_app', p.oid, 'execute') app_exec
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prosecdef order by 1`;
-    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "blob_hashes", "blob_referenced", "file_has_foreign_private_rows", "files_private_to_only", "files_supporting", "find_ingest_token", "forget_held", "list_household_members", "llm_file_allowed", "price_households_due", "remove_household_member", "requeue_held", "resolve_identity", "set_household_llm", "set_household_member_role", "set_member_llm"]);
+    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "blob_hashes", "blob_referenced", "booking_source_gone", "booking_source_of_line", "booking_source_of_receipt", "booking_source_privacy", "file_has_foreign_private_rows", "files_private_to_only", "files_supporting", "find_event_token", "find_ingest_token", "forget_held", "list_household_members", "llm_file_allowed", "price_households_due", "remove_household_member", "requeue_held", "resolve_identity", "set_household_llm", "set_household_member_role", "set_member_llm"]);
     for (const f of fns) {
       expect(f.owner).toBe("finance_owner");
       expect(f.proconfig).toEqual(["search_path=pg_catalog, public, pg_temp"]);
       expect(f.public_exec).toBe(false);
-      expect(f.app_exec).toBe(f.proname !== "requeue_held"); // a trigger function: nobody calls it
+      expect(f.app_exec).toBe(f.proname !== "requeue_held" && !f.proname.startsWith("booking_source_")); // trigger functions: nobody calls them
     }
     // The helpers they call are not callable by the app, and every view reads as its caller (security_invoker).
     expect((await db().sql`select count(*)::int n from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -559,7 +565,7 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     const file18 = await Bun.file(new URL("../../core/src/db/migrations/018_reparse_keeps_user_data.sql", import.meta.url)).text();
     await db().owner.begin(async (tx) => { await tx.unsafe(file18); });
     // 009 revokes every grant and gives back only its own tables': later migrations that grant run again after it.
-    for (const later of ["023_prices.sql", "024_receipts.sql", "025_suggestions.sql"]) {
+    for (const later of ["023_prices.sql", "024_receipts.sql", "025_suggestions.sql", "026_booking_sources.sql"]) {
       const again = await Bun.file(new URL(`../../core/src/db/migrations/${later}`, import.meta.url)).text();
       await db().owner.begin(async (tx) => { await tx.unsafe(again); });
     }

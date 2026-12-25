@@ -1,4 +1,4 @@
-// The database schema as Drizzle declares it. Migrations 001-022 (db/migrations/*.sql) are the
+// The database schema as Drizzle declares it. Migrations 001-026 (db/migrations/*.sql) are the
 // applied history and stay the source of truth for what runs; this file mirrors their result
 // exactly, and `bun run db:generate <name>` turns a change here into the next migration.
 // Constraint names below are the ones Postgres gave the hand-written SQL, so a generated
@@ -212,7 +212,7 @@ export const transactions = pgTable(
     id: uuid().primaryKey().defaultRandom(),
     owner: text(), // unused since 008, dropped in a later release
     accountId: uuid("account_id").notNull(),
-    fileId: uuid("file_id").notNull(),
+    fileId: uuid("file_id"), // 026: null = unconfirmed, created by a phone event
     bookingDate: date("booking_date", { mode: "string" }).notNull(),
     valueDate: date("value_date", { mode: "string" }),
     purchaseDate: date("purchase_date", { mode: "string" }),
@@ -232,6 +232,8 @@ export const transactions = pgTable(
     categoryConfidence: real("category_confidence"),
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
+    /** 026: why the row is listed but not counted; null = counted. */
+    held: text().$type<"duplicate" | "uncovered" | "foreign">(),
   },
   (t) => [
     foreignKey({ name: "transactions_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
@@ -243,6 +245,7 @@ export const transactions = pgTable(
       "transactions_category_source_check",
       sql`${t.categorySource} in ('transfer', 'user', 'rule', 'seed', 'model', 'llm')`,
     ),
+    check("transactions_held_check", sql`${t.held} in ('duplicate', 'uncovered', 'foreign')`),
     unique("transactions_household_id_dedupe_key_key").on(t.householdId, t.dedupeKey),
     index("transactions_date").on(t.householdId, t.bookingDate.desc().nullsFirst()),
     index("transactions_category").on(t.householdId, t.categoryId),
@@ -540,8 +543,11 @@ export const ingestTokens = pgTable(
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     householdId: uuid("household_id").notNull(),
     userId: uuid("user_id"),
+    /** 026: what the token may do. */
+    scope: text().$type<"upload" | "events">().notNull().default("upload"),
   },
   (t) => [
+    check("ingest_tokens_scope_check", sql`${t.scope} in ('upload', 'events')`),
     foreignKey({ name: "ingest_tokens_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "ingest_tokens_user_id_fkey", columns: [t.userId], foreignColumns: [users.id] }),unique("ingest_tokens_token_hash_key").on(t.tokenHash), index("ingest_tokens_household").on(t.householdId)],
 );
@@ -605,5 +611,76 @@ export const priceStatus = pgTable(
   (t) => [
     primaryKey({ name: "price_status_pkey", columns: [t.householdId, t.instrument] }),
     foreignKey({ name: "price_status_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }).onDelete("cascade"),
+  ],
+);
+
+// 026_booking_sources (RFC 0010): every sighting of a payment
+export type SourceKind = "statement" | "camt053" | "csv" | "receipt" | "confirmation" | "wallet" | "notification";
+
+export const bookingSources = pgTable(
+  "booking_sources",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    householdId: uuid("household_id").notNull(),
+    privateTo: uuid("private_to"),
+    transactionId: uuid("transaction_id"), // null while an event waits
+    fileId: uuid("file_id"),
+    kind: text().$type<SourceKind>().notNull(),
+    amount: rappen("amount").notNull(),
+    currency: text().notNull().default("CHF"),
+    date: date({ mode: "string" }).notNull(),
+    purchaseDate: date("purchase_date", { mode: "string" }),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }),
+    merchant: text().notNull().default(""),
+    userId: uuid("user_id"),
+    tokenId: uuid("token_id"),
+    card: text(),
+    accountId: uuid("account_id"),
+    idempotencyKey: text("idempotency_key"),
+    chosenKey: text("chosen_key"),
+    separate: boolean().notNull().default(false),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+    kept: jsonb().$type<KeptInput>(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({ name: "booking_sources_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "booking_sources_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
+    foreignKey({ name: "booking_sources_transaction_id_fkey", columns: [t.transactionId], foreignColumns: [transactions.id] }).onDelete("set null"),
+    foreignKey({ name: "booking_sources_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
+    foreignKey({ name: "booking_sources_user_id_fkey", columns: [t.userId], foreignColumns: [users.id] }),
+    foreignKey({ name: "booking_sources_token_id_fkey", columns: [t.tokenId], foreignColumns: [ingestTokens.id] }).onDelete("set null"),
+    foreignKey({ name: "booking_sources_account_id_fkey", columns: [t.accountId], foreignColumns: [accounts.id] }).onDelete("set null"),
+    check("booking_sources_kind_check", sql`${t.kind} in ('statement', 'camt053', 'csv', 'receipt', 'confirmation', 'wallet', 'notification')`),
+    unique("booking_sources_idempotency_key").on(t.householdId, t.userId, t.idempotencyKey),
+    index("booking_sources_household").on(t.householdId),
+    index("booking_sources_transaction").on(t.transactionId),
+    index("booking_sources_file").on(t.fileId),
+    uniqueIndex("booking_sources_event_key").on(t.transactionId).where(sql`${t.kind} in ('wallet', 'notification')`),
+  ],
+);
+
+/** What a person had entered on a booking that went away. */
+export interface KeptInput {
+  category?: string;
+  incomes?: string[];
+  expense?: string;
+  receipt?: string;
+}
+
+export const eventCards = pgTable(
+  "event_cards",
+  {
+    householdId: uuid("household_id").notNull(),
+    userId: uuid("user_id").notNull(),
+    source: text().notNull(),
+    card: text().notNull(),
+    accountId: uuid("account_id").notNull(),
+  },
+  (t) => [
+    foreignKey({ name: "event_cards_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "event_cards_user_id_fkey", columns: [t.userId], foreignColumns: [users.id] }),
+    foreignKey({ name: "event_cards_account_id_fkey", columns: [t.accountId], foreignColumns: [accounts.id] }).onDelete("cascade"),
+    primaryKey({ name: "event_cards_pkey", columns: [t.householdId, t.userId, t.source, t.card] }),
   ],
 );

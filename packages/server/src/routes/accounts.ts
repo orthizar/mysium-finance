@@ -3,8 +3,10 @@ import { Hono } from "hono";
 import type { Env } from "../identity";
 import { ctxOf, dbOf, lockPrivacy, txOf, visible, type Ctx } from "../scope";
 import { fail } from "./errors";
+import { lockReparse } from "../keep-user-data";
+import { settleInRequest } from "../settle";
 
-const { and, asc, eq, inArray, isNull, sql: q } = orm;
+const { and, asc, eq, inArray, isNotNull, isNull, sql: q } = orm;
 const { accounts, files, fees, holdings, receipts, statements, trades, transactions } = schema;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -67,6 +69,7 @@ export function accountRoutes() {
     }
     if (typeof want !== "boolean") return fail(c, "invalid");
     if (!UUID.test(id)) return fail(c, "not_found");
+    await lockReparse(dbOf(c), ctx.householdId); // before the privacy lock, as deleting a file does
     await lockPrivacy(txOf(c), ctx.householdId);
     const d = dbOf(c);
     const [a] = await d.select({ id: accounts.id, number: accounts.number, kind: accounts.kind, privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.id, id), visible(accounts, ctx))).for("update");
@@ -80,16 +83,18 @@ export function accountRoutes() {
       await d.update(accounts).set({ privateTo: to }).where(and(eq(accounts.id, id), visible(accounts, ctx)));
       // Candidate files: those whose statements or bookings are in this account (rows the caller can see).
       const fed = await d.select({ f: statements.fileId }).from(statements).where(and(eq(statements.accountId, id), visible(statements, ctx)));
-      const fedT = await d.select({ f: transactions.fileId }).from(transactions).where(and(eq(transactions.accountId, id), visible(transactions, ctx)));
-      const candidates = [...new Set([...fed, ...fedT].map((x) => x.f))];
+      const fedT = await d.select({ f: transactions.fileId }).from(transactions).where(and(eq(transactions.accountId, id), isNotNull(transactions.fileId), visible(transactions, ctx)));
+      const candidates = [...new Set([...fed, ...fedT].map((x) => x.f!))];
       await d.update(statements).set({ privateTo: to }).where(and(eq(statements.accountId, id), visible(statements, ctx)));
-      await d.update(transactions).set({ privateTo: to }).where(and(eq(transactions.accountId, id), visible(transactions, ctx)));
+      // A phone event's booking stays its sender's, whatever the account is (RFC 0010).
+      await d.update(transactions).set({ privateTo: to }).where(and(eq(transactions.accountId, id), isNotNull(transactions.fileId), visible(transactions, ctx)));
       // Receipts applied to this account say what was bought, so they are as private as it, also while
       // their booking is gone (a re-parse that could not place them, a deleted statement).
       const split = await d
         .select({ id: receipts.id, file: receipts.fileId })
         .from(receipts)
-        .where(and(eq(receipts.accountId, id), eq(receipts.status, "applied"), visible(receipts, ctx)));
+        // The receipt on a phone event's booking stays as private as that booking (RFC 0010).
+        .where(and(eq(receipts.accountId, id), eq(receipts.status, "applied"), visible(receipts, ctx), q`not exists (select 1 from ${transactions} where ${transactions.id} = ${receipts.transactionId} and ${transactions.fileId} is null)`));
       if (split.length) {
         await d.update(receipts).set({ privateTo: to }).where(and(inArray(receipts.id, split.map((r) => r.id)), visible(receipts, ctx)));
         await d.update(files).set({ privateTo: to }).where(and(inArray(files.id, split.map((r) => r.file)), visible(files, ctx)));
@@ -110,6 +115,7 @@ export function accountRoutes() {
       }
       }
     }
+    await settleInRequest(txOf(c), ctx.householdId, ctx.userId);
     const [n] = await d.select({ n: q<number>`count(*)::int` }).from(transactions).where(and(eq(transactions.accountId, id), visible(transactions, ctx)));
     return c.json({ account: present({ ...a, privateTo: to }, ctx, admin, n?.n ?? 0) });
   });

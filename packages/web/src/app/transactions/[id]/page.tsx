@@ -13,6 +13,8 @@ import { monthHref, todayZurich } from "@/lib/period";
 import { PrivateBadge } from "@/components/private-badge";
 import { CategoryRow } from "./category";
 import { Reimburse } from "./reimburse";
+import { Sources } from "./sources";
+import type { SourceRow } from "@/lib/sources";
 
 export const metadata = { title: "Transaction" };
 
@@ -30,10 +32,12 @@ interface Mini { id: string; booking_date: string; amount: string; counterparty:
 export default async function Transaction({ params }: { params: Promise<{ id: string }> }) {
   const r = await backend(`/v1/transactions/${encodeURIComponent((await params).id)}`);
   if (r.status === 404) notFound();
-  const { transaction: t, linked, candidates, receipt } = (await r.json()) as {
+  const { transaction: t, linked, candidates, receipt, sources, merge } = (await r.json()) as {
     transaction: Record<string, any>;
     linked: Mini[];
     candidates: Mini[];
+    sources: SourceRow[];
+    merge: (Mini & { text: string })[];
     receipt?: { fileId: string; items: { name: string; amount: number; categoryId: string | null }[] };
   };
   const { categories: cats, label } = await categories();
@@ -77,7 +81,9 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
         </div>
       </Section>
 
-      {amount < 0 && <Reimburse id={t.id} linked={linked} candidates={candidates} />}
+      {(t.unconfirmed || sources.length > 1) && <Sources booking={{ id: t.id, amount: t.amount, date: t.booking_date }} sources={sources} merge={merge} held={t.held} unconfirmed={t.unconfirmed} />}
+
+      {amount < 0 && !t.held && <Reimburse id={t.id} linked={linked} candidates={candidates} />}
 
       {receipt && (
         <Section title="Split by receipt" inset="list">
@@ -94,12 +100,14 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
         </Section>
       )}
 
+      {!t.unconfirmed && (
       <Section title="From the statement">
         <p className="break-words">{t.text}</p>
         {(t.details as string[]).map((d, i) => <p key={i} className="text-sm break-words text-muted-foreground">{d}</p>)}
         {t.category_hint && <p className="mt-2 text-sm text-muted-foreground">Card category: {t.category_hint}</p>}
         <Link href={`/documents/${t.file_id}`} className="inline-flex min-h-11 items-center text-sm text-brand-ink">Show in the document</Link>
       </Section>
+      )}
     </Page>
   );
 }

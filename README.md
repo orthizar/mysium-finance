@@ -34,6 +34,8 @@ and investment records on your own hardware.
   after you have compared them with the image and confirmed.
 - **See what was parsed.** For PDFs with a text layer, a box is drawn around every parsed booking
   on the rendered page.
+- **Payments from the phone** (optional): an iPhone automation sends each Wallet card payment. It
+   counts at once as unconfirmed, and once a statement lists it, it is still counted once.
 
 **Everyday use**
 
@@ -84,6 +86,8 @@ Keycloak, Authelia, Zitadel, …).
    `FINANCE_ALLOWED_USERS` empty, nobody can sign in.
 4. `docker compose up -d`. A one-shot `migrate` service sets up the database, then the app starts.
 5. Point your proxy at `web` (published on `127.0.0.1:8080`), sign in and upload a statement.
+6. Only for uploads from a phone's share sheet or its card payments: route `POST /api/ingest` or
+   `POST /api/events` from your proxy to `backend:8080`.
 
 Backing up and restoring: [docs/backup.md](docs/backup.md).
 Upgrading an existing install: [docs/upgrading.md](docs/upgrading.md). **Upgrading from 0.4.0 or
@@ -130,7 +134,7 @@ All on [Bun](https://bun.sh), with Postgres:
 | Service | What it does |
 |---|---|
 | `web` | Next.js app with OpenID Connect sign-in |
-| `backend` | Hono API on the internal network, plus `POST /api/ingest` |
+| `backend` | Hono API on the internal network, plus `POST /api/ingest` and `POST /api/events` |
 | `worker` | Parsing, OCR, categorising and other jobs from a Postgres-backed queue |
 | `migrate` | Runs the database migrations once at each start, then exits |
 | `db` | Postgres: data and the job queue |

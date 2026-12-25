@@ -7,7 +7,8 @@ import { storageReport } from "../scrub";
 import { confirmation, type ScanSummary } from "../scan";
 import { rawHeaders } from "../raw";
 import { asHint } from "../route";
-import { categoriesOf, ctxOf, dbOf, lockPrivacy, netsSpending, txOf, visible, visibleIncomeIds } from "../scope";
+import { categoriesOf, counted, ctxOf, dbOf, lockPrivacy, netsSpending, txOf, visible, visibleIncomeIds } from "../scope";
+import { settleInRequest } from "../settle";
 import { MAX_UPLOAD, uploadsOf } from "../request";
 import { fail } from "./errors";
 import { blobs } from "../store";
@@ -190,6 +191,8 @@ export function fileRoutes() {
     // What another document also shows was stored once: read those again when this one is gone.
     for (const f of await sql`select files_supporting(${id}) as id`) await jobs.enqueue(sql, "parse", { fileId: f.id }, "cpu", ctx.householdId);
     await dbOf(c).delete(files).where(and(eq(files.id, id), visible(files, ctx)));
+    // Phone events the file's lines confirmed are unconfirmed again, at once.
+    await settleInRequest(sql, ctx.householdId, ctx.userId);
     await jobs.enqueue(sql, "blob-delete", { sha256: file.sha256 }, "cpu", ctx.householdId);
     return c.json({ deleted: true });
   });
@@ -357,7 +360,7 @@ export function fileRoutes() {
       })
       .from(transactions)
       .leftJoin(categories, and(eq(categories.id, q`coalesce(${transactions.categoryId}, 'other.uncategorised')`), categoriesOf(ctx.householdId)))
-      .where(and(visible(transactions, ctx), notInArray(transactions.id, visibleIncomeIds(d, ctx))))
+      .where(and(visible(transactions, ctx), counted(transactions), notInArray(transactions.id, visibleIncomeIds(d, ctx))))
       .groupBy(q`1`)
       .orderBy(q`1`);
     // Reimbursement income is subtracted from the month of the expense it pays back.
@@ -370,7 +373,7 @@ export function fileRoutes() {
       .innerJoin(i, eq(i.id, reimbursements.incomeId))
       // Only what is spending can be netted: a payback of a transfer or a saving lowers neither.
       .innerJoin(categories, and(eq(categories.id, q`coalesce(${e.categoryId}, ${UNCATEGORISED})`), categoriesOf(ctx.householdId), eq(categories.kind, "expense")))
-      .where(and(visible(reimbursements, ctx), visible(e, ctx), visible(i, ctx)))
+      .where(and(visible(reimbursements, ctx), visible(e, ctx), visible(i, ctx), isNull(e.held), isNull(i.held)))
       .groupBy(q`1`);
     const m = new Map(back.map((b) => [b.month, Number(b.amount)]));
     return c.json({ months: rows.map((r) => ({ ...r, spending: String(Number(r.spending ?? 0) - (m.get(r.month) ?? 0)) })) });

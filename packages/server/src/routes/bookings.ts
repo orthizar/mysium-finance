@@ -4,10 +4,10 @@ import { alias, bigintsToStrings, orm, schema, UNCATEGORISED, VALID } from "@fin
 import { Hono, type Context } from "hono";
 import type { Env } from "../identity";
 import { forgetHeld } from "../keep-user-data";
-import { categoriesOf, ctxOf, dbOf, visible } from "../scope";
+import { categoriesOf, counted, ctxOf, dbOf, visible } from "../scope";
 
-const { and, asc, desc, eq, gt, inArray, lt, or, sql: q } = orm;
-const { accounts, categories, receiptParts, statements, transactions } = schema;
+const { and, asc, desc, eq, gt, inArray, isNotNull, lt, or, sql: q } = orm;
+const { accounts, bookingSources, categories, receiptParts, statements, transactions } = schema;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -103,6 +103,8 @@ const columns = {
   account: accounts.number,
   account_name: accounts.name,
   private: q<boolean>`${transactions.privateTo} is not null`,
+  held: transactions.held,
+  unconfirmed: q<boolean>`${transactions.fileId} is null`,
 };
 
 const decimal = (rappen: bigint) => {
@@ -124,7 +126,8 @@ async function csv(c: Context<Env>, params: Query, ids?: string[]) {
     .from(transactions)
     .innerJoin(accounts, accountOn)
     .leftJoin(categories, categoryOn)
-    .where(and(seen, ids ? inArray(transactions.id, ids) : filters(params)))
+    // A spreadsheet sums the column: what is not counted is left out (RFC 0010).
+    .where(and(seen, counted(transactions), ids ? inArray(transactions.id, ids) : filters(params)))
     .orderBy(...order(params));
   const lines = rows.map((r) =>
     // The amount is a number of ours, so it keeps its minus sign.
@@ -148,8 +151,9 @@ export function bookingRoutes() {
     const [sum] = await d
       .select({
         total: q<number>`count(*)::int`,
-        in: q<string>`coalesce(sum(${transactions.amount}) filter (where ${transactions.amount} > 0), 0)::text`,
-        out: q<string>`coalesce(-sum(${transactions.amount}) filter (where ${transactions.amount} < 0), 0)::text`,
+        in: q<string>`coalesce(sum(${transactions.amount}) filter (where ${transactions.amount} > 0 and ${transactions.held} is null), 0)::text`,
+        out: q<string>`coalesce(-sum(${transactions.amount}) filter (where ${transactions.amount} < 0 and ${transactions.held} is null), 0)::text`,
+        unconfirmed: q<string>`coalesce(-sum(${transactions.amount}) filter (where ${transactions.amount} < 0 and ${transactions.held} is null and ${transactions.fileId} is null), 0)::text`,
       })
       .from(transactions)
       .innerJoin(accounts, accountOn)
@@ -175,15 +179,23 @@ export function bookingRoutes() {
           .from(transactions)
           .innerJoin(accounts, accountOn)
           .leftJoin(categories, categoryOn)
-          .where(and(where, inArray(transactions.bookingDate, days)))
+          .where(and(where, counted(transactions), inArray(transactions.bookingDate, days)))
           .groupBy(q`1`)
       : [];
+    const badges = rows.length
+      ? await d
+          .select({ id: bookingSources.transactionId, kinds: q<string[]>`array_agg(distinct ${bookingSources.kind})` })
+          .from(bookingSources)
+          .where(and(visible(bookingSources, ctx), inArray(bookingSources.transactionId, rows.map((r) => r.id))))
+          .groupBy(bookingSources.transactionId)
+      : [];
+    const sourcesById = new Map(badges.map((b) => [b.id, b.kinds]));
     const accts = await d
       .select({ id: accounts.id, kind: accounts.kind, number: accounts.number, name: accounts.name })
       .from(accounts)
       .where(visible(accounts, ctx))
       .orderBy(accounts.kind, accounts.number);
-    return c.json({ rows: bigintsToStrings(rows), ...sum!, page, size: perPage, days: Object.fromEntries(nets.map((n) => [n.day, n.net])), accounts: accts });
+    return c.json({ rows: bigintsToStrings(rows.map((r) => ({ ...r, sources: sourcesById.get(r.id) ?? [] }))), ...sum!, page, size: perPage, days: Object.fromEntries(nets.map((n) => [n.day, n.net])), accounts: accts });
   });
 
   /** Every id that matches, for "select all N". */
@@ -266,7 +278,8 @@ export function bookingRoutes() {
     const rows = await d
       .select({ account: transactions.accountId, file: transactions.fileId, day: q<string>`${transactions.bookingDate}::text`, amount: q<string>`sum(${transactions.amount})::text` })
       .from(transactions)
-      .where(and(visible(transactions, ctx), inArray(transactions.accountId, ids), q`${transactions.bookingDate} between ${from}::date and ${last}::date`))
+      // Balances come from statements alone.
+      .where(and(visible(transactions, ctx), isNotNull(transactions.fileId), inArray(transactions.accountId, ids), q`${transactions.bookingDate} between ${from}::date and ${last}::date`))
       .groupBy(transactions.accountId, transactions.fileId, q`3`);
     // A statement may start on the day the previous one closed (camt.053), with bookings of both on
     // it. Its own are those that take its opening to its closing: all in its period, or else, on the

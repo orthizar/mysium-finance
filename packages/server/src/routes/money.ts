@@ -4,7 +4,8 @@ import { DEPOT_NUMBER, depotId, depotLabels, depotLists, resolveFees, totalFees 
 import { forgetHeld } from "../keep-user-data";
 import { bookingCounts } from "./booking-counts";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
-import { categoriesOf, ctxOf, dbOf, netsSpending, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
+import { categoriesOf, counted, ctxOf, dbOf, netsSpending, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
+import { sourcesOf } from "./events";
 
 const { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql: q } = orm;
 const { budgets, categories, fees, files, goals, receiptParts, receipts, reimbursements, rules, settings, statements, transactions } = schema;
@@ -29,7 +30,7 @@ function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
     .select({ amount: q<string>`sum(${i.amount})` })
     .from(reimbursements)
     .innerJoin(i, eq(i.id, reimbursements.incomeId))
-    .where(and(eq(reimbursements.expenseId, t.id), visible(reimbursements, ctx), visible(i, ctx)));
+    .where(and(eq(reimbursements.expenseId, t.id), visible(reimbursements, ctx), visible(i, ctx), counted(i)));
   const incomeIds = visibleIncomeIds(d, ctx);
   const net = q`${t.amount} + coalesce((${paidBack}), 0)`;
   const p = receiptParts;
@@ -41,12 +42,14 @@ function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
         booking_date: t.bookingDate,
         category_id: q<string | null>`coalesce(${p.categoryId}, ${t.categoryId})`.as("category_id"),
         merchant: t.merchant,
+        // RFC 0010: on no statement yet.
+        unconfirmed: q<boolean>`${t.fileId} is null`.as("unconfirmed"),
         booked: q<string>`${t.amount}`.as("booked"),
         amount: q<string>`case when ${p.total} is null then ${net} else ${share(p.upto)} - ${share(p.before)} end`.as("amount"),
       })
       .from(t)
       .leftJoin(p, eq(p.transactionId, t.id))
-      .where(and(visible(t, ctx), notInArray(t.id, incomeIds), netsSpending(t), q`to_char(${t.bookingDate}, 'YYYY-MM') between ${from} and ${to}`)),
+      .where(and(visible(t, ctx), counted(t), notInArray(t.id, incomeIds), netsSpending(t), q`to_char(${t.bookingDate}, 'YYYY-MM') between ${from} and ${to}`)),
   );
 }
 
@@ -143,6 +146,7 @@ export function money() {
         month: q<string>`to_char(date_trunc('month', ${net.booking_date}), 'YYYY-MM')`,
         category: q<string>`coalesce(${net.category_id}, 'other.uncategorised')`,
         amount: q<string>`sum(${net.amount})::bigint`,
+        unconfirmed: q<string>`coalesce(sum(${net.amount}) filter (where ${net.unconfirmed}), 0)::bigint`,
         n: q<number>`count(distinct ${net.id})::int`,
       })
       .from(net)
@@ -168,7 +172,8 @@ export function money() {
       .having(q`sum(${net.amount}) < 0`)
       .orderBy(q`3 desc`, net.merchant, merchantCategory)
       .limit(25);
-    return c.json({ from, to, rows: bigintsToStrings(rows), merchants: bigintsToStrings(merchants) });
+    // `unconfirmed` is only there when some of the amount is on no statement yet.
+    return c.json({ from, to, rows: bigintsToStrings(rows.map(({ unconfirmed, ...r }) => (BigInt(unconfirmed) ? { ...r, unconfirmed } : r))), merchants: bigintsToStrings(merchants) });
   });
 
   const feeRowsOf = (c: Context<Env>) =>
@@ -372,6 +377,8 @@ export function money() {
       category_source: r.categorySource,
       category_confidence: r.categoryConfidence,
       account_kind: row.account_kind,
+      held: r.held,
+      unconfirmed: r.fileId === null,
     };
     const i = alias(transactions, "i");
     const linked = await d
@@ -387,6 +394,7 @@ export function money() {
             .where(
               and(
                 visible(transactions, ctx),
+                counted(transactions),
                 gt(transactions.amount, 0n),
                 q`${transactions.amount} <= ${-r.amount}`,
                 q`${transactions.bookingDate} between ${r.bookingDate}::date and ${r.bookingDate}::date + 60`,
@@ -405,7 +413,8 @@ export function money() {
       .from(receipts)
       .innerJoin(files, and(eq(files.id, receipts.fileId), visible(files, ctx)))
       .where(and(visible(receipts, ctx), eq(receipts.transactionId, r.id), eq(receipts.status, "applied"), q`exists (select 1 from ${receiptParts} where ${receiptParts.transactionId} = ${r.id})`));
-    return c.json(bigintsToStrings({ transaction: t, linked: dated(linked), candidates: dated(candidates), ...(receipt && { receipt }) }));
+    const { sources, merge } = await sourcesOf(c, r);
+    return c.json(bigintsToStrings({ transaction: t, linked: dated(linked), candidates: dated(candidates), sources, merge: dated(merge), ...(receipt && { receipt }) }));
   });
   app.post("/transactions/:id/reimbursements", async (c) => {
     const d = dbOf(c);

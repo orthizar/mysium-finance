@@ -8,7 +8,7 @@ import { parseState } from "../receipts";
 import { ctxOf, dbOf, txOf, visible, lockJobs } from "../scope";
 import { uncategorised, unknownLayout, unsuggested } from "../suggest";
 
-const { and, desc, eq, sql: q } = orm;
+const { and, desc, eq, sql: q, isNotNull } = orm;
 const { files, jobs: jobsTable, suggestions, transactions } = schema;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -55,11 +55,12 @@ export function suggestionRoutes(provider: ProviderInfo | null = null, categorie
     const rows = await d
       .selectDistinct({ fileId: transactions.fileId })
       .from(transactions)
-      .where(and(visible(transactions, ctx), uncategorised(), unsuggested()));
+      // Suggestions are made per document: a phone event's booking (no file) has none.
+      .where(and(visible(transactions, ctx), isNotNull(transactions.fileId), uncategorised(), unsuggested()));
     await lockJobs(txOf(c), ctx.householdId);
     let queued = 0;
     let refused = 0;
-    for (const { fileId } of rows) {
+    for (const fileId of rows.map((r) => r.fileId!)) {
       if (queued === MAX_FILES) break;
       // The worker asks again before it claims and before it sends; this only avoids queueing in vain.
       if ((await parseState(d, ctx.householdId, fileId)) !== "done" || !(await mayProcess(txOf(c), ctx.householdId, fileId))) {

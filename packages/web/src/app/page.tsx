@@ -114,6 +114,7 @@ async function Month({ month, today, months }: { month: string; today: string; m
             {s.partial && `, pro-rated to day ${s.elapsed} except fixed costs`}.
           </p>
         )}
+        {s.unconfirmed > 0 && <p className="mt-1 text-sm text-muted-foreground">Includes {money(s.unconfirmed)} that is not on a statement yet.</p>}
         {s.uncategorised > 0 && <p className="mt-1 text-sm text-muted-foreground">Includes {money(s.uncategorised)} that has no category yet.</p>}
       </Section>
 

@@ -6,6 +6,7 @@ import { providerInfo } from "./llm";
 import { accountRoutes } from "./routes/accounts";
 import { bookingRoutes } from "./routes/bookings";
 import { csvRoutes } from "./routes/csv";
+import { eventDeps, eventRoute, sourceRoutes } from "./routes/events";
 import { fileRoutes, MAX_UPLOAD } from "./routes/files";
 import { householdRoutes } from "./routes/household";
 import { jobRoutes } from "./routes/jobs";
@@ -18,8 +19,9 @@ import { blobs } from "./store";
 
 /**
  * The API. The web tier calls /v1 over the stack's internal network, with a
- * shared token and the signed-in username. The reverse proxy routes exactly one path
- * here directly: POST /api/ingest, authenticated by a per-device ingest token.
+ * shared token and the signed-in username. The reverse proxy routes exactly two paths
+ * here directly: POST /api/ingest and POST /api/events, each authenticated by a per-device token of
+ * its own scope.
  */
 const ISSUER = requiredIssuer(process.env.OIDC_ISSUER); // before anything touches the database
 await blobs().check(); // a misconfigured or unusable store stops the start, not the first upload
@@ -38,11 +40,13 @@ app.get("/health", async (c) => {
 app.use("/v1/*", authMiddleware(sql, INTERNAL, ISSUER));
 
 app.route("/", ingestRoute(sqlDeps(sql)));
+app.route("/", eventRoute(eventDeps(sql)));
 // Handlers get the request's transaction (household context set), never the pool.
 app.route("/v1", tokenRoutes());
 app.route("/v1", fileRoutes());
 app.route("/v1", money());
 app.route("/v1", bookingRoutes());
+app.route("/v1", sourceRoutes());
 app.route("/v1", receiptRoutes(llm));
 app.route("/v1", suggestionRoutes(llm, categorySuggestionsOn()));
 app.route("/v1", csvRoutes());

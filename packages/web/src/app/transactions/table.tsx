@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useRef, useState, useTransition, ViewTransition } from "react";
 import { CategorySheet } from "@/components/category-sheet";
 import { PrivateBadge } from "@/components/private-badge";
+import { SourceBadges } from "@/components/source-badges";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
 import { Field, Input, Select } from "@/components/ui/field";
@@ -273,6 +274,7 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
 
         <p role="status" className="mt-3 text-sm text-muted-foreground tabular-nums">
           {title}: {total} {total === 1 ? "booking" : "bookings"} · in {money(data.in)} · out {money(data.out)}
+          {Number(data.unconfirmed) > 0 && `, of which ${money(data.unconfirmed)} not yet on a statement`}
         </p>
         {rows.length > 0 && onPage === rows.length && total > selected.size && total <= MAX_IDS && (
           <button type="button" onClick={selectAll} className="min-h-11 text-sm text-brand-ink underline">
@@ -363,6 +365,11 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
                           <span className="sm:hidden">{day(r.booking_date)} · </span>
                           <span className={r.category_id === UNCATEGORISED ? "text-warning-ink" : ""}>{r.category_id === UNCATEGORISED ? "Needs a category" : <Marked text={r.category_name ?? ""} words={words} />}</span>
                         </p>
+                        {(r.held || r.unconfirmed || r.sources.length > 1) && (
+                          <p className="flex flex-wrap gap-1 py-0.5">
+                            <SourceBadges sources={r.sources} unconfirmed={r.unconfirmed} held={r.held} />
+                          </p>
+                        )}
                       </td>
                       <td className={cx(cell, col("date"), "whitespace-nowrap text-muted-foreground tabular-nums")}>{day(r.booking_date)}</td>
                       <td className={cx(cell, col("category"), "whitespace-nowrap")}>
@@ -376,7 +383,10 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
                         )}
                       </td>
                       <td className={cx(cell, col("account"), "whitespace-nowrap text-muted-foreground")}>{accountName({ kind: r.account_kind, number: r.account, name: r.account_name })}</td>
-                      <td className={cx(cell, "text-right font-medium whitespace-nowrap tabular-nums max-lg:w-full", Number(r.amount) > 0 && "text-good-ink")}>{signed(r.amount)}</td>
+                      <td className={cx(cell, "text-right font-medium whitespace-nowrap tabular-nums max-lg:w-full", Number(r.amount) > 0 && "text-good-ink", r.held && "text-muted-foreground line-through")}>
+                        {signed(r.amount)}
+                        {r.held && <span className="sr-only"> (not counted)</span>}
+                      </td>
                     </tr>
                   </Fragment>
                 ))}

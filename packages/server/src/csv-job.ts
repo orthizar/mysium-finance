@@ -5,6 +5,7 @@ import { keepingUserData, lockReparse } from "./keep-user-data";
 import { replaceScans, scansUnder } from "./scan";
 import { accountRegistered, coverageOf, foreignAccount, storeStatement } from "./statements";
 import { type Run } from "./scope";
+import { settle } from "./settle";
 import { blobs } from "./store";
 
 const { files, parses, settings, transactions, statements } = schema;
@@ -106,6 +107,7 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
       const unmoved = [...listed, ...(await replaceScans(tx, hid, scans!.covered, fileId, () => storeStatement(tx, file, r)))];
       await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: versionOf("csv"), consentKeys: true, status: "ok", checks, pages: [], summary: { ...summary, ...(unmoved.length ? { unmoved } : {}) } });
     });
+    await settle(tx, hid);
   }));
 }
 

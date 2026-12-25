@@ -135,6 +135,41 @@ others store; the operator reads the worker's log. A finding on a member's priva
 to that member only if they are an admin. To run it now, insert the job:
 `insert into jobs (kind, payload) values ('scrub', '{}')`.
 
+## Payments from the phone, and booking sources
+
+[RFC 0010](rfcs/0010-payment-events.md). `booking_sources` holds every sighting of a payment
+(statement, camt.053, CSV, receipt, confirmation, Wallet event); `transactions` stays the one row
+lists and totals read. Triggers keep the file and receipt sources, so no path that writes or
+deletes a booking can forget them.
+
+`POST /api/events` takes a token of scope `events` (an `upload` token is refused, and the other way
+round), at most 4 KB, rate limited, never logged. The body is `source` (`wallet`), `occurredAt`
+(ISO 8601 with offset), `amount` (text; never a JSON number), `merchant`, `card`, optionally
+`currency`; an `Idempotency-Key` header is optional (without it, equal content is one request).
+What is not understood is counted, not stored. A card is assigned to an account once (Settings).
+
+An event books an **unconfirmed** transaction (`file_id` null), private to its sender. `settle`
+(`packages/server/src/settle.ts`) matches events with statement lines of the same account, amount
+and currency, dated at most a day before to 7 days after (a day either side of a printed purchase
+date), and runs after every parse, deletion, privacy change and event. It gives the same result in
+any order:
+
+- It pairs one event with one line only when that is certain: one of each, or events and lines that
+  cannot be told apart.
+- A row with `held` set is listed and not counted: `duplicate` (lines could be it, not guessed),
+  `uncovered` (statements cover its days up to 7 after and do not contain it), `foreign` (not CHF).
+- A line dated before the purchase is never taken without the person.
+- The person merges, splits, keeps or deletes. Splitting or keeping ends automatic matching; a
+  merged line is remembered by its dedupe key and taken again when its file is read again.
+- A receipt is never published by a match: a private one goes back to review on a shared line.
+- A new event re-checks only events of its account and amount near its date.
+- A line that goes (re-read, deleted file) leaves the event unconfirmed again, with its category,
+  payback links and receipt.
+
+The bank's text is never changed. The phone's merchant name and purchase date go on a statement
+booking only when everybody who sees the booking may see the event; events are private to their
+sender, so on a shared account the row keeps the statement's name.
+
 ## E-tax statements (eCH-0196)
 
 The XML of a Swiss e-tax statement is taken from the PDF's attachment, else from its PDF417 barcode
@@ -403,7 +438,8 @@ CI runs them in the `postgres integration` job (Postgres service pinned by diges
   percent-encoded with `encodeURIComponent` and the backend decodes them with
   `decodeURIComponent`. Missing, odd, over-long (255) or wrongly encoded values get 401, never
   a forward.
-- `POST /api/ingest` is the only backend route meant for exposure. It takes per-device
+- `POST /api/ingest` and `POST /api/events` are the only backend routes meant for exposure. Both
+  take per-device
   tokens, which are stored hashed, revocable, rate-limited and size-limited.
 - Sign-in is OpenID Connect with an explicit allow-list (`FINANCE_ALLOWED_USERS`): entries are
   usernames or `sub:<subject>`. A profile without `sub` or username is refused. The session
@@ -540,7 +576,7 @@ What fails closed at each wrong step (the process exits, nothing is half-applied
 |---|---|
 | `DATABASE_URL` is still the old superuser (or any BYPASSRLS role) | backend and worker, before anything else: `refusing to start: database role "finance" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Row-level security).` |
 | The backend or worker starts on a database that was not migrated (migration skipped) | `refusing to start: cannot read schema_migrations (permission denied for table schema_migrations); the database is not migrated for this version. Run the migrate service first (docs/architecture.md, Row-level security).` On a partly migrated database: `refusing to start: the database is not fully migrated (missing 009_households_rls.sql). Run the migrate service first (...)`. Compose never starts them without a completed `migrate`. |
-| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '010_household_management.sql', '018_reparse_keeps_user_data.sql', '023_prices.sql', '024_receipts.sql', '025_suggestions.sql');` as the superuser and migrate once more with the superuser (all are idempotent; 009 revokes every grant, so the later migrations that grant must run again after it). |
+| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '010_household_management.sql', '018_reparse_keeps_user_data.sql', '023_prices.sql', '024_receipts.sql', '025_suggestions.sql', '026_booking_sources.sql');` as the superuser and migrate once more with the superuser (all are idempotent; 009 revokes every grant, so the later migrations that grant must run again after it). |
 | Migrating as `finance_owner` before the tables were handed over (the default `migrate` service on an old volume) | `[migrate] failed: permission denied for table schema_migrations`, exit code 1; nothing is applied and `docker compose up` stops with `service "migrate" didn't complete successfully`. |
 | `DATABASE_MIGRATE_URL` unset in the migrate service | `[migrate] DATABASE_MIGRATE_URL is not set: it names the schema owner (finance_owner), docs/architecture.md, Row-level security`, exit code 1. |
 | `docker compose up` on an old volume before the roles exist | `[migrate] failed: password authentication failed for user "finance_owner"`, exit code 1. |

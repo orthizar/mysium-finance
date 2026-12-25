@@ -112,6 +112,7 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
             .where(
               and(
                 visible(transactions, ctx),
+                isNull(transactions.held),
                 q`${transactions.amount} = ${String(-total)}::bigint`,
                 or(isNull(categories.kind), eq(categories.kind, "expense")),
                 day ? q`${bought} between ${day}::date - ${DAYS_BEFORE}::int and ${day}::date + ${DAYS_AFTER}::int` : undefined,
