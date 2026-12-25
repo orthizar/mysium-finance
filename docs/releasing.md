@@ -7,7 +7,7 @@ Releases are automated, immutable and verifiable. Nobody tags by hand.
 1. **Commits** land on `main` as [Conventional Commits](https://www.conventionalcommits.org/).
    `feat` bumps the minor version, `fix`/`perf`/`deps`/`security` the patch. A `!` or a
    `BREAKING CHANGE:` footer bumps the major, except before 1.0.0, where it bumps the minor.
-   **Every merge releases:** a merge with such a commit gets its release without further action.
+   **Releases are weekly:** merged changes collect in the release PR, which goes out once a week.
    `docs`, `ci`, `chore`, `test`, `refactor`, `build` and `style` commits change nothing a user
    runs as far as the changelog goes, open no release PR and ship with the next release.
 2. **The release PR.** On every push to `main`, the `release-please` job of
@@ -15,7 +15,7 @@ Releases are automated, immutable and verifiable. Nobody tags by hand.
    titled `chore: release X.Y.Z`. It bumps `version` in `packages/core`, `packages/server` and
    `packages/web` (one version for the whole repo), `.release-please-manifest.json`, and
    `CHANGELOG.md`. Edit commit messages, not the changelog.
-3. **The release PR merges by itself** once its required checks pass
+3. **The release PR merges by itself** once a week, when its required checks pass
    ([Automatic merge](#automatic-merge)). Merging it makes release-please create the tag `vX.Y.Z` on the merge commit
    and a **draft** GitHub Release with the changelog as notes (`draft` and
    `force-tag-creation` in [`release-please-config.json`](../release-please-config.json)).
@@ -39,10 +39,15 @@ Releases are automated, immutable and verifiable. Nobody tags by hand.
      be recorded in `schema_migrations`, and `/v1/status` must refuse a call without the token and
      answer one with it. The web image must answer `/signin` with 200;
    - **upgrade:** the server image of the highest published release below this one sets up a database
-     (its own init script and `migrate`), then the new image migrates it and passes the same checks.
-     For 0.4.0 and older, which migrated at start as the superuser, the test follows
-     [upgrading.md](upgrading.md). The database holds only what the old release itself creates at
-     start and on a first request, so a migration that fails only on real data is not caught.
+     (its own init script and `migrate`) and is given synthetic data through its API: two camt.053
+     statements (so originals on the volume, accounts and bookings), a second household member, an
+     account made private, a category set by hand and a payback link. Then the new image migrates it,
+     passes the same checks, and must serve both members what the old one served, originals byte for
+     byte, with nothing private for the other member. Only this data is covered, so a migration that
+     fails on other data (card bills, investments, receipts) is not caught. A release that renames or
+     drops one of the compared API fields fails here, and the script changes with it. For 0.4.0 and
+     older, which migrated at start as the superuser, the test follows [upgrading.md](upgrading.md),
+     without data.
 6. **`publish` job** adds the `X.Y.Z` tag to each verified digest (it fails if the tag already
    points at another digest, so a re-run cannot move a version), writes `IMAGE:VERSION@DIGEST`
    to the run summary (a downstream deploy reads this line). It uploads to the draft
@@ -107,17 +112,16 @@ Pin deployments by digest (`image: ghcr.io/...:X.Y.Z@sha256:...`), not by tag al
 [`release-auto-merge.yml`](../.github/workflows/release-auto-merge.yml) merges the release PR with
 the release app's token, which starts the release run. It runs:
 
-- **on every push to `main`:** it waits up to 25 minutes
-  ([`wait-merge.sh`](../.github/release/wait-merge.sh), one try a minute) for release-please to list
-  `main` in the PR and for the checks to pass. It stops early when there is nothing to release, or on
-  a refusal that waiting cannot lift: `hold`, anything breaking, `Release-As:`, a commit without a
-  Conventional Commit subject, a PR that is not purely the app's, or a failed required check on a PR
-  that lists all of `main`. A newer push replaces the waiting run. Failed API calls are retried;
-- **on a schedule and on demand**, as a backup, with a single try. The cron says every 15 minutes,
-  but GitHub runs it only every few hours.
+- **weekly**, on Mondays (GitHub may start a scheduled run hours late);
+- **on demand**, for an urgent fix: Actions, release-auto-merge, Run workflow, or
+  `gh workflow run release-auto-merge.yml`.
 
-So after removing `hold` or re-running a failed check, start the workflow by hand or wait for the
-schedule.
+Each run waits up to 25 minutes ([`wait-merge.sh`](../.github/release/wait-merge.sh), one try a
+minute) for release-please to list `main` in the PR and for the checks to pass. It stops early when
+there is nothing to release, or on a refusal that waiting cannot lift: `hold`, anything breaking,
+`Release-As:`, a commit without a Conventional Commit subject, a PR that is not purely the app's, or a
+failed required check on a PR that lists all of `main`. So after removing `hold` or re-running a
+failed check, start the workflow by hand or wait for Monday.
 
 [`gate.jq`](../.github/release/gate.jq) decides; anything it cannot determine means **do not merge**,
 and the run's log lists the reasons. It merges only if all of this holds:
@@ -181,16 +185,15 @@ release workflow run (within 30 days).
   update it with the release PRs of your own deployment (Dependabot or Renovate can bump
   the pinned image). Images published before 0.3.0 may still carry an old `:latest`; it is
   no longer updated.
-- **Every merge releases.** `main` is reviewed and protected, so a second manual step only
-  delays fixes and piles changes into large upgrades. Breaking releases and `hold` stay with a
-  human.
+- **Weekly releases, plus on demand.** Comparable self-hosted projects batch changes and release
+  every few days to monthly. Releasing on every merge made several versions a day. Urgent fixes are
+  released by starting the workflow. Breaking releases and `hold` stay with a human.
 - **The release is tested before it is published.** A published release is immutable and nobody
   watches an automatic one, so a start-up or upgrade failure must stop it at the draft.
 - **A gate of our own instead of GitHub's "auto-merge".** Auto-merge stays enabled when a later
   push adds a breaking change or someone adds `hold`; the gate judges the PR at the moment it
   merges it. Also rejected: `workflow_run` and `pull_request_target` triggers (privileged runs
-  driven by PR events) and a ruleset bypass. A run on `push` waits for the PR because the schedule
-  alone left releases hours late.
+  driven by PR events) and a ruleset bypass.
 - **release-please** over semantic-release or changesets: it keeps a reviewable release PR
   (the place to read the changelog, and to stop a release), needs no Node toolchain in the repo, supports draft
   releases with eager tags (required for immutable releases), and runs with the App token (`GITHUB_TOKEN` fallback).
