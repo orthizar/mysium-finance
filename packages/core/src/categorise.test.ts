@@ -93,3 +93,23 @@ test("money in is a refund by the classifier only from a merchant booked in that
   expect(c.predict(t({ counterparty: "Beispiel AG", text: "LOHN", amount: 500000 }))).toBeUndefined();
   expect(c.predict(t({ counterparty: "Pizzeria Roma", text: "GUTSCHRIFT", amount: 1500 }))?.category).toBe("food.restaurants");
 });
+
+test("no seed files money out under an income category; a user rule still may", () => {
+  for (const counterparty of ["ZINSABSCHLUSS", "Ausschüttung Muster Fonds"]) {
+    expect(ruleLabel(t({ counterparty, amount: -500 }), [], [], [])).toBeUndefined();
+    expect(ruleLabel(t({ counterparty, amount: 500 }), [], [], [])?.category).toBe("income.interest");
+  }
+  // A salary clawback is a person's call: no layer guesses it, their rule decides it.
+  const pay = new Set(["MUSTER"]);
+  const back = t({ counterparty: "Muster AG", amount: -100000, text: "LOHN RÜCKFORDERUNG" });
+  expect(ruleLabel(back, [], [], [], pay)).toBeUndefined();
+  expect(ruleLabel(back, [{ field: "merchant", pattern: "MUSTER", category_id: "income.salary" }], [], [])?.category).toBe("income.salary");
+});
+
+test("the classifier does not file money out under an income category", () => {
+  const c = new Classifier();
+  for (let i = 0; i < 5; i++) c.train(t({ counterparty: "Muster AG", text: "ZAHLUNG", amount: 400000 }), "income.salary");
+  c.train(t({ counterparty: "Pizzeria Roma", text: "KAUF" }), "food.restaurants");
+  expect(c.predict(t({ counterparty: "Muster AG", text: "ZAHLUNG", amount: -400000 }))).toBeUndefined();
+  expect(c.predict(t({ counterparty: "Muster AG", text: "ZAHLUNG", amount: 400000 }))?.category).toBe("income.salary");
+});
