@@ -5,6 +5,7 @@
 import { parser as camt053 } from "./camt053";
 import { parser as ech0196 } from "./ch/ech0196";
 import { parser as lohnausweis } from "./ch/lohnausweis";
+import { parser as pillar3a } from "./ch/pillar3a";
 import type { DocInput, Parser } from "./contract";
 import { parser as csv } from "./csv";
 import { parser as cre } from "./postfinance/cre";
@@ -23,7 +24,7 @@ export function register(p: Parser): void {
 }
 
 // ech0196 first: it detects by content, which wins a tie with a file name.
-for (const p of [ech0196, rep, kk, kkInterest, dep, tax, cre, lohnausweis, camt053, csv]) register(p);
+for (const p of [ech0196, rep, kk, kkInterest, dep, tax, cre, lohnausweis, pillar3a, camt053, csv]) register(p);
 
 export const byKind = (kind: string): Parser | undefined => list.find((p) => p.kind === kind);
 

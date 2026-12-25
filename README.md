@@ -28,7 +28,8 @@ and investment records on your own hardware.
   documents, interest and fee closings, and payment confirmations.
 - **Any bank by camt.053 or CSV.** For CSV you describe the export once (Settings, CSV mappings); it
   needs opening and closing balances to be accepted.
-- **Swiss documents:** the eCH-0196 e-tax statement and the salary certificate (Lohnausweis). They
+- **Swiss documents:** the eCH-0196 e-tax statement, the salary certificate (Lohnausweis) and the
+  Pillar 3a contribution certificate (the federal form). They
   are evidence: they never create bookings.
 - **Scans and photos** of account statements are read locally with Tesseract, and are booked only
   after you have compared them with the image and confirmed.
@@ -62,7 +63,8 @@ have measured it on your own bookings). Every answer waits for a person.
 ### How far it has been tested
 
 The automated tests use synthetic documents only. Treat these as untested on real data: camt.053
-and CSV exports, the e-tax statement, booking a scanned statement, receipts and every model
+and CSV exports, the e-tax statement, Pillar 3a certificates of providers other than the one insurer
+tried, booking a scanned statement, receipts and every model
 provider, and Kraken prices. The salary certificate has been checked against one real PDF with a
 text layer; on one real scan, OCR misread the amounts and the document went to review
 ([#68](https://github.com/orthizar/mysium-finance/issues/68)). Reports and
