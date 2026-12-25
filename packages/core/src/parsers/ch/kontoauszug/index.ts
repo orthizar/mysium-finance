@@ -63,6 +63,9 @@ export function parseKontoauszug(pdf: PdfText): ParsedStatement {
   const periods = new Set<string>();
   const ibans = new Set<string>();
   let iban = "";
+  // IBANs above the table on this page: the account is printed there; below it are payees.
+  let above: string[] = [];
+  let headed = false;
 
   const close = (value: number) => {
     if (closing !== undefined && closing !== value) closingErrors++;
@@ -76,13 +79,12 @@ export function parseKontoauszug(pdf: PdfText): ParsedStatement {
       page = line[0]!.page;
       inTable = false;
       cur = undefined;
+      above = [];
+      headed = false;
     }
     const found = /CH\d{2}[0-9A-Z]{17}/.exec(compact)?.[0];
     const account = found && validIban(found) ? found : undefined;
-    if (account) {
-      iban = account;
-      ibans.add(account);
-    }
+    if (account && !headed) above.push(account);
     const per = /Kontoauszug(\d{2}\.\d{2}\.\d{4})[-–]*(\d{2}\.\d{2}\.\d{4})/.exec(compact);
     if (per) {
       [periodStart, periodEnd] = [isoDate(per[1]!), isoDate(per[2]!)];
@@ -100,6 +102,8 @@ export function parseKontoauszug(pdf: PdfText): ParsedStatement {
         dateX = at(/Datum/)?.x0 ?? 0;
         textX = at(/Text/)?.x0 ?? dateX + 38;
         inTable = true;
+        headed = true;
+        for (const a of above) ibans.add((iban = a));
       }
       continue;
     }
@@ -184,6 +188,12 @@ export function parseKontoauszug(pdf: PdfText): ParsedStatement {
   if (balanceErrors) checks.push(check("rows that disagree with their printed balance", 0, balanceErrors, "count"));
   if (closingErrors) checks.push(check("closing balances that disagree", 0, closingErrors, "count"));
   if (late) checks.push(check("bookings after the closing balance", 0, late, "count"));
+  // Without a period the statement would cover an unknown range and block later imports.
+  if (!periodStart || !periodEnd) checks.push(check("statement period found", 1, 0, "count"));
+  else {
+    const outside = txns.filter((t) => t.date < periodStart! || t.date > periodEnd!).length;
+    if (outside) checks.push(check("bookings outside the period", 0, outside, "count"));
+  }
   if (periods.size > 1) checks.push(check("one statement per document", 1, periods.size, "count"));
   // Two IBANs: two accounts in one file, or a payment's own IBAN that cannot be told apart.
   if (ibans.size !== 1) checks.push(check("one account number", 1, ibans.size, "count"));

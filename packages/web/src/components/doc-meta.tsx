@@ -21,6 +21,7 @@ export const KIND: Record<string, string> = {
   tax: "Interest & fees",
   kk_interest: "Card interest",
   cre: "Credit advice",
+  kontoauszug: "Year-end account statement",
   lohnausweis: "Salary certificate",
   camt053: "Account statement (camt.053)",
   ech0196: "E-tax statement",

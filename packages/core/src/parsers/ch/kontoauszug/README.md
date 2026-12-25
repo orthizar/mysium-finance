@@ -31,7 +31,8 @@ A bank's year-end account statement: the Clientis and Valiant "Kontoabschluss" a
 Printed figures checked: opening balance + bookings = closing balance (required); the turnover row
 ("Saldo per" or "Umsatz") and, where printed, the summary block above the table, for debits and
 credits (at least one of the two must be there); the balance printed beside a booking; and one
-valid IBAN. Rows of 0.00 move no money and are not bookings. A scan is never booked by itself.
+valid IBAN, read above the table only (below it are payees). The period line is required and every
+booking must fall inside it. Rows of 0.00 move no money and are not bookings. A scan is never booked by itself.
 
 Not covered, because they print nothing to check against: the stand-alone "Zins- und
 Kapitalausweis" (one balance, one interest figure).

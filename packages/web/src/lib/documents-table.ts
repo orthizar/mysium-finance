@@ -6,7 +6,7 @@ export type Group = (typeof GROUPS)[number];
 
 /** Only kinds that have a parser get a group of their own. */
 export const groupOf = (kind: string): Group =>
-  kind === "receipt" ? "Receipt" : kind === "lohnausweis" ? "Income" : kind === "ech0196" ? "Tax" : ["rep", "kk", "dep", "tax", "kk_interest", "cre", "camt053", "csv"].includes(kind) ? "Bank" : "Other";
+  kind === "receipt" ? "Receipt" : kind === "lohnausweis" ? "Income" : kind === "ech0196" ? "Tax" : ["rep", "kk", "dep", "tax", "kk_interest", "cre", "kontoauszug", "camt053", "csv"].includes(kind) ? "Bank" : "Other";
 
 export const kindLabel = (kind: string) => KIND[kind] ?? kind;
 
