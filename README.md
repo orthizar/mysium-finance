@@ -85,6 +85,7 @@ Keycloak, Authelia, Zitadel, …).
 4. `docker compose up -d`. A one-shot `migrate` service sets up the database, then the app starts.
 5. Point your proxy at `web` (published on `127.0.0.1:8080`), sign in and upload a statement.
 
+Backing up and restoring: [docs/backup.md](docs/backup.md).
 Upgrading an existing install: [docs/upgrading.md](docs/upgrading.md). **Upgrading from 0.4.0 or
 earlier is not automatic:** it needs new database roles and a one-off `migrate` run. Back up first.
 
