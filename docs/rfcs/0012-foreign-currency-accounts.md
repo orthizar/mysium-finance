@@ -2,15 +2,16 @@
 
 - Status: Draft
 - Author: @orthizar
-- Date: 2026-12-25
+- Date: 2026-12-26
 - Roadmap issue: #207
 - Milestone: 0.4
 
 ## Summary
 
 A booking is stored in its account's own currency, in that currency's minor unit, and reconciles
-in that currency. Francs are computed when a total is read, from rates found in the household's
-own statements or typed in by a member. No external rate service. An amount without a rate is
+in that currency. Francs are computed when a total is read, from daily ECB reference rates synced
+from [Frankfurter](https://frankfurter.dev) (free, open source, no key, self-hostable) and stored
+in a rate history table. A member's own rate overrides the synced one. An amount without a rate is
 left out of the franc total and reported next to it; it is never counted 1:1 and never dropped
 silently.
 
@@ -40,8 +41,8 @@ exponent in formatting, parsing and conversion, and its own change.
 | `accounts.currency` | `text not null default 'CHF'`; unique becomes `(household_id, number, currency)` |
 | `transactions.currency` | already there; `storeStatement` sets it from the parsed statement |
 | `statements` | no column; the currency is the account's |
-| `fx_rates` (new) | `household_id, private_to, currency, as_of date, rate numeric(20,10) > 0` (CHF per 1 unit), manual entries only |
-| `fx_observations` (new view, `security_invoker`) | manual rates and the rates statements show, see below |
+| `fx_rates` (new) | manual rates: `household_id, private_to, currency, as_of date, rate numeric(20,10) > 0` (CHF per 1 unit) |
+| `fx_history` (new) | synced rates, instance-wide: `currency, date, rate, published_on`, primary key `(currency, date)` |
 
 Existing rows are all CHF and get the default. No amount, dedupe key or user input changes.
 
@@ -67,33 +68,51 @@ of the number. A new currency under an existing number inherits its `private_to`
 number stays closed to other members in every currency. Making an account private or shared
 applies to all its currencies. `keep-user-data.ts` compares accounts by number and currency.
 
-### Rates
+### Rate sync
 
-`fx_observations` yields `(household_id, private_to, currency, as_of, chf_minor, foreign_minor,
-source)`:
+On by default. Two environment settings, both in `.env.example`: `FX_SYNC=off` stops all requests;
+`FX_API_URL` (default `https://api.frankfurter.dev`) points at a self-hosted instance
+(`lineofflight/frankfurter`, port 8080).
 
-1. **manual:** `fx_rates`.
-2. **exchange:** two Yuh exchange legs (bare `Transfer`) on the same number and date, opposite
-   signs, one CHF and one not, exactly one candidate on each side. The rate is what was paid,
-   spread included. Ambiguous pairs yield nothing.
-3. **card:** a CHF booking whose `fx` names a supported currency and prints a rate (PostFinance
-   `Kurs`). The processing fee is not part of the rate.
+The worker asks, per currency,
+`GET /v2/rates?providers=ECB&base=EUR&quotes=CHF&from=...&to=...`, which returns
+`[{"date","base","quote","rate"}]` with `rate` in CHF per unit of `base`. `providers=ECB` is
+required: without it v2 blends many sources, with different figures and weekend dates.
 
-Nothing derived is stored, so deleting or re-parsing a file takes its rates with it and row-level
-security applies unchanged.
+- Only the currency and a date range leave the instance (and, as with any request, its address).
+- `fx_history` has one row per **calendar** day. ECB publishes on TARGET working days only, so
+  weekends and holidays are stored with the last published rate and its date in `published_on`.
+  The request starts 10 days early to have that rate.
+- A day is stored only once the response holds a publication on or after it. Today before the
+  afternoon publication, or a weekend not yet followed by a working day, is asked again later.
+  A stored day is never fetched again or changed.
+- The range per currency runs from the earliest foreign booking or statement date in the instance
+  to today. The worker learns those earliest dates across households through a `security definer`
+  function that returns currency and date only, like `price_households_due`.
+- It runs daily and after an import that needs older dates, in yearly chunks. A failed or
+  malformed answer (wrong pair, rate not positive) stores nothing, is retried by the job queue and
+  shows on the jobs screen.
 
-The rate for a booking or balance in currency C on date D:
+### Which rate applies
 
-- only observations that are shared, or private to the same person as the row. A shared booking
-  thus converts the same for every member, and a private rate cannot show in a shared total;
-- the nearest date within 31 days of D, the earlier one on a tie (statements are often uploaded
-  long after, so later observations count);
-- on that date a manual rate wins; else the day's observations of the best source (exchange
-  before card), weighted: `sum(chf_minor) / sum(foreign_minor)`.
+For a booking or balance in currency C on date D, the candidates are manual rates (dated `as_of`)
+and `fx_history` rows (dated `published_on`) in the 10 days up to and including D. The newest date
+wins; on the same date the manual rate wins.
+
+- A manual rate therefore overrides the synced rate of its day, and of the weekend or holiday
+  that carries that day, until ECB publishes again.
+- 10 days: the longest ordinary ECB gap (Easter, Christmas) is about five, so a sync may also fail
+  for a few days without figures going missing. After that, newer amounts are unconverted, not
+  converted at an ever older rate. Later rates are never applied backwards.
+- With sync off or failing, stored rates stay in use for their dates, and a manual rate covers the
+  10 days from its date.
+- Only shared manual rates, or ones private to the same person as the row, are candidates. A shared
+  booking thus converts the same for every member, and a private rate cannot show in a shared total.
 
 This is one SQL lateral join, exposed as a view `transactions_chf` (`amount_chf` null when there
-is no rate) that every total reads. It is computed on read, so entering a rate corrects all
-past figures at once.
+is no rate) that every total reads. It is computed on read, so a new or changed rate corrects past
+figures at once. Rates printed on statements, including PostFinance card bills, are not used.
+The rates page shows each currency's newest synced date and the last sync error.
 
 ### Rounding
 
@@ -114,7 +133,7 @@ here. Reconciliation is only ever in the account's currency.
 | Receipt shares, reimbursements | convert each booking, then net and apportion as now, so parts still add up. If any booking in a netted group has no rate, the whole group is unconverted |
 | Payback candidates | "not more than the expense" compares CHF, or same currency |
 | Receipts | match a booking of the receipt's own currency (replaces "CHF only"; `receipt_parts` joins on currency too) |
-| Insights | computed in CHF. A month with unconverted spending or income produces no facts, and neither is it used as a baseline; the response says why |
+| Insights | computed in CHF. Unconverted amounts are left out, of the month and of the baseline months; facts are still shown, with a note naming what is missing |
 | Budgets, goals, savings goal | stay in francs. A budget with unconverted spending shows "at least" |
 | Balances, balance chart | each account shown in its own currency; the total converts each balance at that day's rate and names the accounts it had to leave out |
 
@@ -138,8 +157,15 @@ to enter one. A test fails the build if a route sums `transactions.amount` direc
 `fx_rates` gets the same forced row-level security as `receipts` (household plus `private_to`,
 and the worker policy). It joins the household move and owner-read lists in the functions of
 migration 010, or joining a household would strand the rates. A manual rate is shared by default
-and private when its author says so. Derived rates reveal nothing the source row does not. No
-outbound requests; no real documents needed, fixtures stay synthetic.
+and private when its author says so.
+
+`fx_history` holds public figures and has no household: members may read it, only the worker writes.
+Its rows can show that someone on the instance holds a currency, not who or how much. Storing it per
+household would hide that and fetch the same dates again.
+
+The sync is a new outbound request, on by default, carrying currencies and date ranges but no
+amounts, accounts or identifiers. Say so in the PR, the README and `docs/upgrading.md`, with
+`FX_SYNC=off`. No real documents needed, fixtures stay synthetic; tests use a fake server.
 
 ## Alternatives considered
 
@@ -147,11 +173,16 @@ outbound requests; no real documents needed, fixtures stay synthetic.
   original amount is lost, and a wrong rate is baked into money columns.
 - **Store `amount_chf` on each row:** faster, but every new rate or deleted file means
   rewriting bookings. Revisit if the lookup is too slow.
-- **External rate service** (ECB, SNB): rejected by the maintainer; an outbound dependency.
+- **Only rates from statements and manual entry** (the first draft): no outbound request, but most
+  dates have no rate and members would type them.
+- **Card bill rates** (PostFinance `Kurs`): the issuer's rate, not the market's.
+- **Frankfurter's default blend:** more sources, but not the ECB figure people can check.
+- **ECB's files directly:** no third party between, but another format and cross rates to compute;
+  Frankfurter can be self-hosted.
 - **No conversion, totals per currency:** honest but every budget, insight and chart would need
   one series per currency.
-- **One rate per currency, or monthly rates to enter:** the first rewrites history; the second is
-  work that statements often already do. Manual rates cover it where they do not.
+- **One rate per currency:** rewrites history.
+- **Fetch on demand while reading a total:** a page load would wait on, and fail with, another server.
 - **Encode the currency into `accounts.number`:** no migration of the constraint, but breaks
   own-account detection and card assignment.
 - **Treat a missing rate as zero or 1:1:** wrong totals that look right.
@@ -162,8 +193,8 @@ Each step is a PR; `main` never sums mixed currencies, because parsers open last
 
 1. Migration: `accounts.currency`, the constraint, currency-aware `storeStatement`, dedupe,
    coverage and privacy. No parser emits anything but CHF, so behaviour is unchanged.
-2. `fx_rates`, `fx_observations`, `transactions_chf`, row-level security, manual-rate API. Unit and
-   database tests for lookup, rounding and privacy.
+2. `fx_rates`, `fx_history`, `transactions_chf`, row-level security, manual-rate API. Unit and
+   database tests for lookup, rounding and privacy. Then, as its own PR, the sync job and settings.
 3. All totals read the view and return `unconverted`; web formatting by currency, the notice and
    the rates page.
 4. Balances and balance chart.
@@ -177,11 +208,8 @@ older image would add its currency to francs, so this is a breaking upgrade: not
 
 ## Open questions
 
-1. Is 31 days right, or should a stale rate convert but be marked "old"?
-2. Should card `Kurs` rates count? They are a card issuer's rate, a few percent from the market.
-3. Is showing no insights for a month with a missing rate too strict?
-4. Do Yuh exchange legs appear on the same date on both sides, and does the EUR side print
-   `Transfer` too? Needs a look at real documents (not committed). If not, pairing needs a
-   date window, or Yuh users type rates.
-5. Does a zero-movement Yuh section deserve an account of its own, to show a zero balance?
-6. Should exchange spread and fees ever be reported as `finance.fees`?
+1. Should the rate of one's own Yuh currency exchange (two bare `Transfer` legs on one day) apply,
+   above the synced rate? It is what was paid, spread included. This draft says no.
+2. Is an environment variable enough to turn the sync off, or does it need a switch in Settings?
+3. Does a zero-movement Yuh section deserve an account of its own, to show a zero balance?
+4. Should exchange spread and fees ever be reported as `finance.fees`?
