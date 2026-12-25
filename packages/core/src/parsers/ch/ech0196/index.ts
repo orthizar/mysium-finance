@@ -73,22 +73,26 @@ function sums(name: string, printed: Amount, positions: bigint): Check {
   return { name, expected, actual: ok ? expected : rappen(positions), unit: "money", ok, kind: "total" };
 }
 
-/** Expenses are billed rounded to 5 Rappen: half that step per line. Only this total has an allowance. */
-const EXPENSE_ROUNDING = "expense lines rounded to 5 Rappen, up to 2.5 Rappen each";
-const EXPENSE_ALLOWANCE = 25n * 10n ** BigInt(SCALE - 3);
+/**
+ * Rounded expense lines may miss a total taken before rounding by half a step each: the step is
+ * 5 Rappen if every line is a multiple of it, else 1 Rappen. Only this total has an allowance, and
+ * it stays below 5 Rappen, so it cannot hide a line of that size.
+ */
+const FIVE_RAPPEN = { halfStep: 2.5, reason: "expense lines rounded to 5 Rappen, up to 2.5 Rappen each" };
+const ONE_RAPPEN = { halfStep: 0.5, reason: "expense lines rounded to the Rappen, up to half a Rappen each" };
+const RAPPEN = 10n ** BigInt(SCALE - 2);
 
 function expenseTotal(printed: Amount, lines: bigint[]): Check {
   const positions = add(lines);
-  const allowed = BigInt(lines.length) * EXPENSE_ALLOWANCE;
+  const exact = { ...sums("expenses", printed, positions), actual: rappen(positions) };
+  const count = lines.filter((v) => v !== 0n).length;
+  if (!count) return exact;
+  const { halfStep, reason } = lines.every((v) => v % (5n * RAPPEN) === 0n) ? FIVE_RAPPEN : ONE_RAPPEN;
+  // Never 5 Rappen or more, also as the host sees it: between the two figures in whole Rappen.
+  const max = Math.min(Math.ceil(count * halfStep), 4);
   const off = positions > printed.v ? positions - printed.v : printed.v - positions;
-  const exact = sums("expenses", printed, positions);
-  return {
-    ...exact,
-    actual: rappen(positions),
-    ok: exact.ok || off <= allowed,
-    // Whole Rappen for the host, which compares the two rounded figures.
-    tolerance: { rappen: Math.ceil(lines.length * 2.5), reason: EXPENSE_ROUNDING },
-  };
+  const within = off * 10n <= BigInt(count * halfStep * 10) * RAPPEN && Math.abs(exact.expected - exact.actual) <= max;
+  return { ...exact, ok: exact.ok || within, tolerance: { rappen: max, reason } };
 }
 
 const isoDay = (s: string | undefined) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) && !Number.isNaN(Date.parse(s.slice(0, 10))) ? s.slice(0, 10) : undefined);
@@ -229,8 +233,8 @@ function statement(root: XmlNode, pdf: PdfText): ParsedEvidence {
     checks.push(sums(`${what}: tax value`, required(node, "totalTaxValue"), v), sums(`${what}: interest`, required(node, "totalGrossRevenueB"), b));
   const expenseList = one(root, "listOfExpenses");
   const expenseLines = all(expenseList, "expense").map((e) => required(e, "expenses").v);
-  const expenses = add(expenseLines);
-  if (expenseList) checks.push(expenseTotal(required(expenseList, "totalExpenses"), expenseLines));
+  const totalExpenses = expenseList && required(expenseList, "totalExpenses");
+  if (totalExpenses) checks.push(expenseTotal(totalExpenses, expenseLines));
 
   checks.push(...printed(pdf, rappen(all_.value), rappen(all_.a), rappen(all_.b)));
 
@@ -296,7 +300,7 @@ function statement(root: XmlNode, pdf: PdfText): ParsedEvidence {
           withholdingTaxClaim: rappen(all_.wht),
           liabilities: rappen(debt),
           liabilityInterest: rappen(debtInterest),
-          expenses: rappen(expenses),
+          expenses: rappen(totalExpenses?.v ?? 0n),
           bankAccounts: accounts.map((a, i) => `${(a.attrs.iban ?? a.attrs.bankAccountNumber ?? "?").slice(0, 34)} ${francs(rappen(banks[i]!.value))}`).join("; "),
           positionsWithoutIsin: other.join("; "),
           otherAssets: assets.join("; "),

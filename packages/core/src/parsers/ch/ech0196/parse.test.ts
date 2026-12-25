@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { constants, deflateRawSync, deflateSync } from "node:zlib";
 import { extractDocument, type OcrEngine } from "../../../ocr";
 import type { PdfText } from "../../../pdf";
+import type { ParsedEvidence } from "../../common";
 import { pdfDoc, type PdfPage, type PdfRect } from "../../../test-support/pdf";
 import { kindFor, parse } from "../../index";
 import { parseEch0196 } from "./index";
@@ -25,21 +26,36 @@ describe("totals", () => {
     expect(failures(zurich.replace('totalTaxValue="13456.80"', 'totalTaxValue="13456.796"'))).toEqual(["statement: tax value"]);
   });
 
-  test("only expenses allow 5-Rappen rounding: 2.5 Rappen per expense line", () => {
-    // Two lines, 20.00 together: up to 5 Rappen either way.
-    const check = (printed: string, lines = ["12.00", "8.00"]) => {
+  test("only expenses allow 5-Rappen rounding, and never enough to hide a line", () => {
+    const run = (printed: string, lines: string[]) => {
       const list = `<listOfExpenses totalExpenses="${printed}">${lines.map((v) => `<expense expenses="${v}"/>`).join("")}</listOfExpenses>`;
-      const r = parse("ech0196", attached(zurich.replace("</taxStatement>", `${list}</taxStatement>`)))!;
-      return { reconciled: r.reconciled, check: r.checks.find((c) => c.name === "expenses") };
+      return parse("ech0196", attached(zurich.replace("</taxStatement>", `${list}</taxStatement>`)))! as ParsedEvidence;
     };
-    for (const printed of ["20.00", "20.05", "19.95", "20.049", "19.950"]) expect(check(printed).reconciled).toBe(true);
-    for (const printed of ["20.051", "19.949", "20.06", "19.94"]) expect(check(printed).reconciled).toBe(false);
-    // A half Rappen in the sum must not tip the rounded figures over the allowance.
-    expect(check("10.000", ["10.025"]).reconciled).toBe(true);
-    expect(check("10.000", ["10.026"]).reconciled).toBe(false);
-    // No line, no allowance.
-    expect(check("0.01", []).reconciled).toBe(false);
-    expect(check("20.05").check).toMatchObject({ expected: 2005, actual: 2000, tolerance: { rappen: 5 } });
+    const ok = (printed: string, lines: string[]) => run(printed, lines).reconciled;
+    const two = ["12.00", "8.05"];
+    for (const printed of ["20.05", "20.09", "20.01", "20.094"]) expect(ok(printed, two)).toBe(true);
+    // Never 5 Rappen or more in total, also not once rounded to Rappen.
+    for (const printed of ["20.10", "20.00", "19.99", "20.099", "20.095"]) expect(ok(printed, two)).toBe(false);
+    // One line buys half a step.
+    expect(ok("10.025", ["10.00"])).toBe(true);
+    expect(ok("10.026", ["10.00"])).toBe(false);
+    // 40 lines and a printed total 0.95 above them: a line is missing.
+    expect(ok("40.95", Array(40).fill("1.00"))).toBe(false);
+    expect(ok("40.05", Array(40).fill("1.00"))).toBe(false);
+    // Zero lines buy nothing.
+    expect(ok("10.02", ["0.00", "0.00"])).toBe(false);
+    expect(ok("10.04", ["10.00", "0.00", "0"])).toBe(false);
+    expect(ok("0.01", [])).toBe(false);
+    // A line that is not rounded to 5 Rappen: only the Rappen rounding of each line, never 2.5.
+    expect(ok("10.015", ["10.01"])).toBe(true);
+    expect(ok("10.016", ["10.01"])).toBe(false);
+    expect(ok("20.02", ["12.01", "8.00"])).toBe(true);
+    for (const printed of ["20.021", "20.03", "20.06"]) expect(ok(printed, ["12.01", "8.00"])).toBe(false);
+    expect(ok("40.50", [...Array(39).fill("1.00"), "1.01"])).toBe(false);
+    // The printed total is the figure reported.
+    const r = run("20.09", two);
+    expect(r.fields.expenses).toBe(2009);
+    expect(r.checks.find((c) => c.name === "expenses")).toMatchObject({ expected: 2009, actual: 2005, tolerance: { rappen: 4 } });
   });
 
   test("a document that does not add up carries no positions and no totals", () => {
