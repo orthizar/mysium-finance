@@ -2,7 +2,7 @@
  * Swiss e-tax statement eCH-0196 (RFC 0008), from any issuer. It restates balances and income that
  * are already on the account statements, so it is evidence, never bookings.
  *
- * Every total in the XML must equal the sum of its positions, without tolerance. Amounts are exact
+ * Every total in the XML must equal the sum of its positions, without tolerance (expenses excepted). Amounts are exact
  * decimals: they are summed as scaled integers and rounded once, half up (DIN 1333). If anything
  * does not add up or is unknown, the result carries no positions and no totals.
  */
@@ -71,6 +71,24 @@ function sums(name: string, printed: Amount, positions: bigint): Check {
   const ok = round(positions, Math.max(2, printed.dp)) === printed.v;
   const expected = rappen(printed.v);
   return { name, expected, actual: ok ? expected : rappen(positions), unit: "money", ok, kind: "total" };
+}
+
+/** Expenses are billed rounded to 5 Rappen: half that step per line. Only this total has an allowance. */
+const EXPENSE_ROUNDING = "expense lines rounded to 5 Rappen, up to 2.5 Rappen each";
+const EXPENSE_ALLOWANCE = 25n * 10n ** BigInt(SCALE - 3);
+
+function expenseTotal(printed: Amount, lines: bigint[]): Check {
+  const positions = add(lines);
+  const allowed = BigInt(lines.length) * EXPENSE_ALLOWANCE;
+  const off = positions > printed.v ? positions - printed.v : printed.v - positions;
+  const exact = sums("expenses", printed, positions);
+  return {
+    ...exact,
+    actual: rappen(positions),
+    ok: exact.ok || off <= allowed,
+    // Whole Rappen for the host, which compares the two rounded figures.
+    tolerance: { rappen: Math.ceil(lines.length * 2.5), reason: EXPENSE_ROUNDING },
+  };
 }
 
 const isoDay = (s: string | undefined) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) && !Number.isNaN(Date.parse(s.slice(0, 10))) ? s.slice(0, 10) : undefined);
@@ -210,8 +228,9 @@ function statement(root: XmlNode, pdf: PdfText): ParsedEvidence {
   ])
     checks.push(sums(`${what}: tax value`, required(node, "totalTaxValue"), v), sums(`${what}: interest`, required(node, "totalGrossRevenueB"), b));
   const expenseList = one(root, "listOfExpenses");
-  const expenses = add(all(expenseList, "expense").map((e) => required(e, "expenses").v));
-  if (expenseList) checks.push(sums("expenses", required(expenseList, "totalExpenses"), expenses));
+  const expenseLines = all(expenseList, "expense").map((e) => required(e, "expenses").v);
+  const expenses = add(expenseLines);
+  if (expenseList) checks.push(expenseTotal(required(expenseList, "totalExpenses"), expenseLines));
 
   checks.push(...printed(pdf, rappen(all_.value), rappen(all_.a), rappen(all_.b)));
 

@@ -25,6 +25,23 @@ describe("totals", () => {
     expect(failures(zurich.replace('totalTaxValue="13456.80"', 'totalTaxValue="13456.796"'))).toEqual(["statement: tax value"]);
   });
 
+  test("only expenses allow 5-Rappen rounding: 2.5 Rappen per expense line", () => {
+    // Two lines, 20.00 together: up to 5 Rappen either way.
+    const check = (printed: string, lines = ["12.00", "8.00"]) => {
+      const list = `<listOfExpenses totalExpenses="${printed}">${lines.map((v) => `<expense expenses="${v}"/>`).join("")}</listOfExpenses>`;
+      const r = parse("ech0196", attached(zurich.replace("</taxStatement>", `${list}</taxStatement>`)))!;
+      return { reconciled: r.reconciled, check: r.checks.find((c) => c.name === "expenses") };
+    };
+    for (const printed of ["20.00", "20.05", "19.95", "20.049", "19.950"]) expect(check(printed).reconciled).toBe(true);
+    for (const printed of ["20.051", "19.949", "20.06", "19.94"]) expect(check(printed).reconciled).toBe(false);
+    // A half Rappen in the sum must not tip the rounded figures over the allowance.
+    expect(check("10.000", ["10.025"]).reconciled).toBe(true);
+    expect(check("10.000", ["10.026"]).reconciled).toBe(false);
+    // No line, no allowance.
+    expect(check("0.01", []).reconciled).toBe(false);
+    expect(check("20.05").check).toMatchObject({ expected: 2005, actual: 2000, tolerance: { rappen: 5 } });
+  });
+
   test("a document that does not add up carries no positions and no totals", () => {
     const r = parseEch0196(attached(zurich.replace('value="2000.00"', 'value="2000.01"')));
     expect(r).toMatchObject({ reconciled: false, holdings: [], fields: {} });

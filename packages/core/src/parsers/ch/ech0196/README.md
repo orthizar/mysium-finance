@@ -21,7 +21,9 @@ The signature of the XML is not verified.
 
 ## Tolerances
 
-None.
+Only the expenses total (`totalExpenses` against the sum of the `expense` lines):
+expense lines rounded to 5 Rappen, up to 2.5 Rappen each.
+Every other total, tax values and holdings included, must match exactly.
 
 Fixtures in `fixtures/` are synthetic, built from the public standard, and dedicated to the public
 domain under CC0-1.0. `barcode.json` holds the module rows of Macro PDF417 symbols (13 columns,
