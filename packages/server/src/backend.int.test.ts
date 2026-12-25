@@ -157,8 +157,8 @@ integration("backend: files, ingest, transactions, summary", (db) => {
 
     const detail = await call(owner, "GET", `/files/${oldId}`);
     expect(detail.status).toBe(200);
-    expect(Object.keys(detail.json).sort()).toEqual(["actions", "file", "parse", "parserVersion", "transactions"]);
-    expect(detail.json.file).toEqual({ id: oldId, name: "old.pdf", kind: detail.json.file.kind, mime: "application/pdf", size: 16, uploaded_at: "2025-01-10T10:00:00.000Z", private: false, state: "queued", doc_type: null, detection: null });
+    expect(Object.keys(detail.json).sort()).toEqual(["actions", "file", "parse", "parserVersion", "privacy", "transactions"]);
+    expect(detail.json.file).toEqual({ id: oldId, name: "old.pdf", kind: detail.json.file.kind, mime: "application/pdf", size: 16, uploaded_at: "2025-01-10T10:00:00.000Z", private: true, state: "queued", doc_type: null, detection: null });
     expect(Object.keys(detail.json.parse).sort()).toEqual(["checks", "created_at", "error", "pages", "parser", "parser_version", "status", "summary"]);
     expect(detail.json.parse).toMatchObject({ status: "ok", parser: "p", parser_version: "1", pages: [], checks: [], error: null });
     expect(typeof detail.json.parserVersion).toBe("string");

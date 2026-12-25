@@ -7,6 +7,7 @@ import { storageReport } from "../scrub";
 import { confirmation, type ScanSummary } from "../scan";
 import { rawHeaders } from "../raw";
 import { asHint } from "../route";
+import { isPersonal } from "../sharing";
 import { categoriesOf, counted, ctxOf, dbOf, lockPrivacy, netsSpending, txOf, visible, visibleIncomeIds } from "../scope";
 import { settleInRequest } from "../settle";
 import { MAX_UPLOAD, uploadsOf } from "../request";
@@ -26,6 +27,17 @@ const latestJob = q<string | null>`(select ${jobsTable.status} from ${jobsTable}
 const asDate = (d: string | null) => (d === null ? null : new Date(d));
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const month = (col: typeof transactions.bookingDate) => q<string>`to_char(date_trunc('month', ${col}), 'YYYY-MM')`;
+
+/**
+ * The switch the uploader gets on a personal document: share it, or take it back. A file that was
+ * held private by default and turned out to hold no bookings can be shared too.
+ */
+async function privacySwitch(c: Context<Env>, file: { id: string; kind: string; uploadedBy: string | null; privateTo: string | null; sharing: string | null }) {
+  if (file.uploadedBy !== ctxOf(c).userId) return null;
+  if (!file.privateTo) return isPersonal(file.kind) ? "make-private" : null;
+  if (isPersonal(file.kind)) return "make-shared";
+  return file.sharing && !(await hasRecords(c, file.id)) ? "make-shared" : null;
+}
 
 /** Parsers read PDFs, and photos through OCR; XML and CSV have routes of their own. */
 const readable = (mime: string) => mime === "application/pdf" || mime.startsWith("image/");
@@ -54,7 +66,7 @@ async function dropUnreconciled(c: Context<Env>, fileId: string) {
 /** The file of a review inbox action, its row locked against a parse job writing at the same time; or the refusal. */
 async function actionable(c: Context<Env>) {
   const [file] = await dbOf(c)
-    .select({ id: files.id, mime: files.mime, state: files.state })
+    .select({ id: files.id, mime: files.mime, state: files.state, kind: files.kind, hint: files.hint, sharing: files.sharing })
     .from(files)
     .where(and(eq(files.id, c.req.param("id")!), visible(files, ctxOf(c))))
     .for("update");
@@ -106,11 +118,13 @@ export function fileRoutes() {
   app.get("/files/:id", async (c) => {
     const d = dbOf(c);
     const ctx = ctxOf(c);
-    const [file] = await d
-      .select({ id: files.id, name: files.name, kind: files.kind, state: files.state, doc_type: files.docType, detection: files.detection, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt, private: q<boolean>`${files.privateTo} is not null` })
+    const [found] = await d
+      .select({ id: files.id, name: files.name, kind: files.kind, state: files.state, doc_type: files.docType, detection: files.detection, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt, private: q<boolean>`${files.privateTo} is not null`, uploadedBy: files.uploadedBy, privateTo: files.privateTo, sharing: files.sharing })
       .from(files)
       .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)));
-    if (!file) return c.json({ error: "not found" }, 404);
+    if (!found) return c.json({ error: "not found" }, 404);
+    const { uploadedBy, privateTo, sharing, ...file } = found;
+    const privacy = await privacySwitch(c, { ...found });
     const [p] = await d
       .select({ status: parses.status, parser: parses.parser, parser_version: parses.parserVersion, checks: parses.checks, pages: parses.pages, summary: parses.summary, error: parses.error, created_at: parses.createdAt })
       .from(parses)
@@ -139,7 +153,7 @@ export function fileRoutes() {
       archive: open && file.state !== "archived",
       unarchive: file.state === "archived",
     };
-    return c.json({ file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), parserVersion: versionOf(p?.parser), actions });
+    return c.json({ file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), parserVersion: versionOf(p?.parser), actions, privacy });
   });
 
   app.get("/files/:id/raw", async (c) => {
@@ -158,6 +172,28 @@ export function fileRoutes() {
       return c.json({ error: "not found" }, 404);
     }
     return new Response(body, { headers: rawHeaders(file.mime, file.name) });
+  });
+
+  /** Share a personal document with the household, or take it back. Its uploader only. */
+  app.patch("/files/:id/privacy", async (c) => {
+    const id = c.req.param("id");
+    const body = (await c.req.json().catch(() => null)) as { private?: unknown } | null;
+    if (typeof body?.private !== "boolean") return fail(c, "invalid");
+    if (!UUID.test(id)) return fail(c, "not_found");
+    const ctx = ctxOf(c);
+    await lockPrivacy(txOf(c), ctx.householdId);
+    const [file] = await dbOf(c)
+      .select({ id: files.id, kind: files.kind, uploadedBy: files.uploadedBy, privateTo: files.privateTo, sharing: files.sharing })
+      .from(files)
+      .where(and(eq(files.id, id), visible(files, ctx)))
+      .for("update");
+    if (!file) return fail(c, "not_found");
+    if (file.uploadedBy !== ctx.userId) return c.json({ error: "only the uploader can change this", code: "not_uploader" }, 403);
+    if ((await privacySwitch(c, file)) !== (body.private ? "make-private" : "make-shared")) return fail(c, "no_change");
+    const to = body.private ? ctx.userId : null;
+    await dbOf(c).update(files).set({ privateTo: to, sharing: "chosen" }).where(and(eq(files.id, id), visible(files, ctx)));
+    await dbOf(c).update(receipts).set({ privateTo: to }).where(and(eq(receipts.fileId, id), visible(receipts, ctx)));
+    return c.json({ private: body.private });
   });
 
   app.post("/files/:id/reparse", async (c) => {
@@ -219,7 +255,12 @@ export function fileRoutes() {
     const { file, refused } = await actionable(c);
     if (refused) return refused;
     await dropUnreconciled(c, file.id);
-    await dbOf(c).update(files).set({ state: "archived" }).where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
+    // Never read, so nothing released it: share it unless its name or hint says it is a personal one.
+    const release = file.sharing === "pending" && !isPersonal(file.kind) && !["insurance", "salary"].includes(file.hint ?? "");
+    await dbOf(c)
+      .update(files)
+      .set({ state: "archived", ...(release ? { privateTo: null, sharing: "auto" } : {}) })
+      .where(and(eq(files.id, file.id), visible(files, ctxOf(c))));
     return c.json({ state: "archived" });
   });
 

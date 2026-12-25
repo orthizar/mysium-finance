@@ -48,7 +48,9 @@ and investment records on your own hardware.
 - **Budgets, goals, savings rate and shared costs.** Link the money friends pay you back to the
   dinner it was for.
 - **Households.** Several people in one instance, with shared and private accounts, enforced a
-  second time by Postgres row-level security.
+  second time by Postgres row-level security. Health insurer statements and salary certificates are
+  private to whoever uploaded them unless that person shares them; documents uploaded before this
+  default keep the visibility they had.
 - **Investments:** fund holdings, a fee ledger, and prices from statements, manual entry or CSV
   import. Crypto price quotes can come from Kraken; crypto holdings are not imported yet.
 - **Deleting a document** removes what only it showed, and then the stored original.

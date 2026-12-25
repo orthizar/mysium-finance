@@ -13,6 +13,7 @@ import { readConfirmation, replaceScans, SCAN_BLOCKED, SCAN_CHANGED, SCAN_CONFIR
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, storeStatement } from "./statements";
 import { visibleTo, type Run } from "./scope";
 import { settle } from "./settle";
+import { applySharing, maybePersonal } from "./sharing";
 import { blobs } from "./store";
 
 const { accounts, files, fees, holdings, parses, statements, trades, transactions } = schema;
@@ -73,7 +74,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   // 1. A short transaction: the file row (and its kind, when it is classified again). No connection is held afterwards.
   const file = await run(async (sql) => {
   const [file] = await db(sql)
-    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime, hint: files.hint, state: files.state, detection: files.detection, ocrConfirmed: files.ocrConfirmed })
+    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime, hint: files.hint, sharing: files.sharing, state: files.state, detection: files.detection, ocrConfirmed: files.ocrConfirmed })
     .from(files)
     .where(eq(files.id, fileId));
   // Kept as a document by the user: never parsed again unless they pick a parser.
@@ -87,6 +88,8 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   return file;
   });
   if (!file) return;
+  // Held back only until it is read: the reading treats it as the shared upload it is.
+  if (file.sharing === "pending") file.privateTo = null;
   if (file.kind === "camt053") return parseCamtFile(run, file);
   if (file.kind === "csv") return parseCsvFile(run, file);
   if (file.kind === "xml") return holdFile(run, file, "XML, but not camt.053: no parser for it yet");
@@ -145,6 +148,8 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     // take turns, from before this file's rows are deleted until its new ones are committed.
     await tx.execute(q`select pg_advisory_xact_lock(hashtextextended(${`evidence|${hid}`}, 0))`);
     if (!(await stillWanted(tx, file))) return;
+    // Before anything is stored: rows made from the file are as private as it is from the start.
+    file.privateTo = await applySharing(tx, file, maybePersonal(kind, routed, file.hint));
     const [f] = await tx.select({ confirmed: files.ocrConfirmed }).from(files).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
     confirmedAs = f?.confirmed ?? null;
     const [booked] = await tx.select({ id: statements.id }).from(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), eq(statements.viaOcr, true))).limit(1);
