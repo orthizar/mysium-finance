@@ -22,10 +22,14 @@ export interface ParsedTxn {
   boxes: Box[];
 }
 
+/** What `expected` and `actual` are: money in integer Rappen, or a plain number (a count, or a 0/1 flag). */
+export type Unit = "money" | "count";
+
 export interface Check {
   name: string;
   expected: number;
   actual: number;
+  unit: Unit;
   ok: boolean;
   /** "total" ties the parsed items to a figure the document prints; absent means "field". */
   kind?: "total" | "field";
@@ -76,15 +80,16 @@ export const box = (ws: Word[]): Box => ({
 
 export const text = (ws: Word[]) => ws.map((w) => w.text).join(" ").replace(/\s+/g, " ").trim();
 
-export const check = (name: string, expected: number, actual: number): Check => ({
+export const check = (name: string, expected: number, actual: number, unit: Unit): Check => ({
   name,
   expected,
   actual,
+  unit,
   ok: expected === actual,
 });
 
 /** A check against a figure the document itself prints. The host requires one (host.ts). */
-export const total = (name: string, expected: number, actual: number): Check => ({ ...check(name, expected, actual), kind: "total" });
+export const total = (name: string, expected: number, actual: number, unit: Unit): Check => ({ ...check(name, expected, actual, unit), kind: "total" });
 
 export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 

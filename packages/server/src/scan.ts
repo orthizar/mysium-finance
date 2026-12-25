@@ -82,13 +82,13 @@ export async function scanGate(tx: Tx, file: { id: string; householdId: string; 
   const money = [r.opening, r.closing, ...r.txns.map((t) => t.amount)].every(Number.isSafeInteger);
   // A parser that did not find a balance reports 0 and a failed check.
   const missing = r.checks.some((c) => !c.ok && /balance found/.test(c.name));
-  const checks: Check[] = [...r.checks, check("a valid IBAN", 1, validIban(number) ? 1 : 0), check("period and opening and closing balance read", 1, period && money && !missing ? 1 : 0)];
+  const checks: Check[] = [...r.checks, check("a valid IBAN", 1, validIban(number) ? 1 : 0, "count"), check("period and opening and closing balance read", 1, period && money && !missing ? 1 : 0, "count")];
   const result: Gate = { checks, bookable: false, taken, newAccount: !account };
   if (period) {
-    checks.push(check("every booking is dated inside the period", 0, r.txns.filter((t) => !isoDay(t.date) || t.date < start || t.date > end || (!!t.valueDate && !isoDay(t.valueDate))).length));
+    checks.push(check("every booking is dated inside the period", 0, r.txns.filter((t) => !isoDay(t.date) || t.date < start || t.date > end || (!!t.valueDate && !isoDay(t.valueDate))).length, "count"));
     const own = { start, end, opening: r.opening, closing: r.closing };
     const stored = await statementsOf(tx, hid, number, file.id);
-    checks.push(check("no stored statement covers this period", 0, stored.filter((s) => collides(own, s)).length));
+    checks.push(check("no stored statement covers this period", 0, stored.filter((s) => collides(own, s)).length, "count"));
     // A booking on the day shared with a chained neighbour is that neighbour's.
     const shared = new Set([...stored.filter((s) => chained(s, own)).map((s) => `${s.fileId}|${start}`), ...stored.filter((s) => chained(own, s)).map((s) => `${s.fileId}|${end}`)]);
     const inside = await tx
@@ -96,13 +96,13 @@ export async function scanGate(tx: Tx, file: { id: string; householdId: string; 
       .from(transactions)
       .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), eq(accounts.householdId, hid)))
       .where(and(eq(transactions.householdId, hid), eq(accounts.number, number), ne(transactions.fileId, file.id), gte(transactions.bookingDate, start), lte(transactions.bookingDate, end)));
-    checks.push(check("no booking is already dated inside this period", 0, inside.filter((t) => !shared.has(`${t.file}|${t.date}`)).length));
+    checks.push(check("no booking is already dated inside this period", 0, inside.filter((t) => !shared.has(`${t.file}|${t.date}`)).length, "count"));
 
     const prevEnd = stored.flatMap((s) => (s.end && s.end < start ? [s.end] : [])).sort().at(-1);
     const nextStart = stored.flatMap((s) => (s.start && s.start > end ? [s.start] : [])).sort()[0];
-    if (prevEnd && dayAfter(prevEnd) === start) checks.push(check("opening balance equals the closing balance of the statement before", 0, stored.filter((s) => s.end === prevEnd && s.closing !== r.opening).length));
+    if (prevEnd && dayAfter(prevEnd) === start) checks.push(check("opening balance equals the closing balance of the statement before", 0, stored.filter((s) => s.end === prevEnd && s.closing !== r.opening).length, "count"));
     else if (prevEnd && !stored.some((s) => chained(s, own))) result.gapBefore = prevEnd;
-    if (nextStart && dayAfter(end) === nextStart) checks.push(check("closing balance equals the opening balance of the statement after", 0, stored.filter((s) => s.start === nextStart && s.opening !== r.closing).length));
+    if (nextStart && dayAfter(end) === nextStart) checks.push(check("closing balance equals the opening balance of the statement after", 0, stored.filter((s) => s.start === nextStart && s.opening !== r.closing).length, "count"));
     else if (nextStart && !stored.some((s) => chained(own, s))) result.gapAfter = nextStart;
   }
   result.bookable = r.kind === "account" && !r.proof && r.reconciled && r.checks.some((c) => c.kind === "total") && checks.every((c) => c.ok);
@@ -169,7 +169,7 @@ export async function scansUnder(tx: Tx, householdId: string, r: ParsedStatement
     names.push(f?.name ?? "a scan of another member");
   }
   const name = names.length ? `no partly overlapping scan (remove the bookings of ${names.join(", ")} first)` : "no partly overlapping scan";
-  return { check: check(name, 0, partial.size), covered: [...covered], partial: [...partial] };
+  return { check: check(name, 0, partial.size, "count"), covered: [...covered], partial: [...partial] };
 }
 
 /**

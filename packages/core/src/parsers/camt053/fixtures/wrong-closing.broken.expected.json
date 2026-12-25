@@ -29,36 +29,42 @@
         "name": "account found",
         "expected": 1,
         "actual": 1,
+        "unit": "count",
         "ok": true
       },
       {
         "name": "opening and closing balance found",
         "expected": 1,
         "actual": 1,
+        "unit": "count",
         "ok": true
       },
       {
         "name": "every booked entry readable",
         "expected": 0,
         "actual": 0,
+        "unit": "count",
         "ok": true
       },
       {
         "name": "every date readable",
         "expected": 0,
         "actual": 0,
+        "unit": "count",
         "ok": true
       },
       {
         "name": "account is in CHF (other currencies are not supported)",
         "expected": 1,
         "actual": 1,
+        "unit": "count",
         "ok": true
       },
       {
         "name": "opening + entries = closing",
         "expected": 295726,
         "actual": 295725,
+        "unit": "money",
         "ok": false,
         "kind": "total"
       }

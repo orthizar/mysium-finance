@@ -29,36 +29,42 @@
         "name": "all rows readable",
         "expected": 0,
         "actual": 0,
+        "unit": "count",
         "ok": true
       },
       {
         "name": "each balance = previous balance + amount",
         "expected": 0,
         "actual": 0,
+        "unit": "count",
         "ok": true
       },
       {
         "name": "opening + bookings = closing",
         "expected": 295725,
         "actual": 295725,
+        "unit": "money",
         "ok": true
       },
       {
         "name": "opening balance readable",
         "expected": 1,
         "actual": 1,
+        "unit": "count",
         "ok": true
       },
       {
         "name": "closing balance readable",
         "expected": 1,
         "actual": 1,
+        "unit": "count",
         "ok": true
       },
       {
         "name": "opening balance matches the statement's",
         "expected": 100000,
         "actual": 100000,
+        "unit": "money",
         "ok": true,
         "kind": "total"
       },
@@ -66,6 +72,7 @@
         "name": "closing balance matches the statement's",
         "expected": 295726,
         "actual": 295725,
+        "unit": "money",
         "ok": false,
         "kind": "total"
       },
@@ -73,6 +80,7 @@
         "name": "account matches the file's",
         "expected": 1,
         "actual": 1,
+        "unit": "count",
         "ok": true
       }
     ],

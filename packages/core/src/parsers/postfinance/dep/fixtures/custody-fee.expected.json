@@ -20,6 +20,7 @@
       "name": "months + MWST = Depotgebühren inkl. MWST (±½ Rp. per line)",
       "expected": 468,
       "actual": 469,
+      "unit": "money",
       "ok": true,
       "kind": "total",
       "tolerance": {
@@ -31,6 +32,7 @@
       "name": "Total = Depotgebühren inkl. MWST",
       "expected": 468,
       "actual": 468,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     }

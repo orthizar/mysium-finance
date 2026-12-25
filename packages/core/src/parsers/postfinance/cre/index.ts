@@ -22,14 +22,14 @@ export function parseCre(pdf: PdfText): ParsedEvidence {
   const total = amounts(ls[end] ?? []).at(-1)?.r ?? -1;
   const fee = amounts(ls.find((l) => /^Preis\b/.test(text(l))) ?? []).at(-1)?.r ?? 0;
   const checks = [
-    check("payments found", 1, payments.length ? 1 : 0),
-    totalCheck("payments = Total", total, sum(payments.map((p) => p.amount))),
+    check("payments found", 1, payments.length ? 1 : 0, "count"),
+    totalCheck("payments = Total", total, sum(payments.map((p) => p.amount)), "money"),
   ];
   // Only the list up to the first Total is read: a second one would be dropped unseen. It is
   // told by its payment rows and their Total, since its header may be merged with other text.
   const rest = end < 0 ? [] : ls.slice(end + 1);
   const again = rest.findIndex((l) => /^[A-Z]{3}$/.test(l[0]?.text ?? "") && amounts(l).length > 0);
-  if (again >= 0 && rest.slice(again).some((l) => /^Total\b/.test(text(l)))) checks.push(check("one confirmation per file", 1, 2));
+  if (again >= 0 && rest.slice(again).some((l) => /^Total\b/.test(text(l)))) checks.push(check("one confirmation per file", 1, 2, "count"));
   return evidence("payment_confirmation", checks, {
     date,
     fields: {

@@ -5,6 +5,8 @@ export interface CallResult {
   status: number | null;
   /** The server's stable `code`, if it sent one. Its `error` text is never shown. */
   code?: string;
+  /** The JSON of a successful answer. */
+  data?: unknown;
 }
 
 /** The same-origin proxy or the sign-in redirect answered "signed out": a 401, or any redirect (never a success). */
@@ -22,11 +24,12 @@ export async function call(method: string, path: string, body?: unknown): Promis
     });
     if (isSignedOut(r)) return { ok: false, status: 401 };
     let code: string | undefined;
+    const data: unknown = r.ok ? await r.json().catch(() => undefined) : undefined;
     if (!r.ok) {
       const j: unknown = await r.json().catch(() => null);
       if (typeof j === "object" && j !== null && typeof (j as { code?: unknown }).code === "string") code = (j as { code: string }).code;
     }
-    return { ok: r.ok, status: r.status, code };
+    return { ok: r.ok, status: r.status, code, data };
   } catch {
     return { ok: false, status: null };
   }

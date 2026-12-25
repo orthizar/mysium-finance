@@ -5,64 +5,110 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/orthizar/mysium-finance/badge)](https://scorecard.dev/viewer/?uri=github.com/orthizar/mysium-finance)
 [![License: AGPL-3.0](https://img.shields.io/github/license/orthizar/mysium-finance)](LICENSE)
 
-Self-hosted personal finance for Swiss bank customers. Upload your bank's PDF statements,
-check every parsed value against the original document, and get categorised spending,
-budgets, savings goals and investment records — on your own hardware.
+Self-hosted personal finance for people in Switzerland. Upload your bank statements, check every
+parsed value against the original document, and get categorised spending, budgets, savings goals
+and investment records on your own hardware.
 
-- **Exact imports, not guesses.** Statements are parsed from word coordinates and must
-  *reconcile*: opening balance + bookings = closing balance. A document that does not add up
-  goes to review instead of into your numbers.
-- **See what was parsed.** The review view draws a box around every parsed booking on the
-  rendered PDF. Tap a booking to find it on the page, or tap the page to find the booking.
-- **Categorisation you can trust.** It works in layers: your own rules, then built-in rules,
-  then the card's merchant category, then a small classifier whose precision is measured on
-  held-out data. Anything uncertain lands in a review inbox, where *Always for this merchant*
-  turns one decision into a rule.
-- **Budgets, goals, shared costs.** Set monthly budgets per category and track savings goals.
-  Link the money friends pay you back to the dinner it was for.
-- **Mobile first.** Upload from the iOS share sheet with a Shortcut and a per-device token.
+![Overview on a desktop: spending this month against the usual, where the income went, and the account balance](docs/images/overview.png)
 
-Supported today: **PostFinance**. This covers account statements, Visa and prepaid card bills,
-fund savings-plan documents, interest and fee closings, and payment confirmations. More banks
-are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+<img src="docs/images/transactions-phone.png" alt="Transactions on a phone, grouped by day" width="300">
 
-Where this is going: [ROADMAP.md](ROADMAP.md).
+*Screenshots use invented data.*
 
-## Architecture
+## What it does
 
-Three containers and Postgres, all on [Bun](https://bun.sh):
+**Import**
 
-| Service | What it does |
-|---|---|
-| `web` | Next.js app with OpenID Connect sign-in. The only service exposed |
-| `backend` | Hono API on the internal network, plus `POST /api/ingest` for the share sheet |
-| `worker` | Parsing, categorising and other jobs from a Postgres-backed queue |
-| `db` | Postgres. Data plus the job queue |
+- **One upload path** for everything: PDFs, ISO 20022 camt.053, CSV, a ZIP export or a photo, from
+  the web app or the iOS share sheet. Files are recognised by their content and uploading the same
+  file twice does nothing.
+- **Exact imports, not guesses.** A statement must *reconcile* with its own printed totals (opening
+  balance plus bookings equals closing balance). One that does not goes to review and books nothing.
+- **PostFinance PDFs:** account statements, Visa and prepaid card bills, fund savings-plan
+  documents, interest and fee closings, and payment confirmations.
+- **Any bank by camt.053 or CSV.** For CSV you describe the export once (Settings, CSV mappings); it
+  needs opening and closing balances to be accepted.
+- **Swiss documents:** the eCH-0196 e-tax statement and the salary certificate (Lohnausweis). They
+  are evidence: they never create bookings.
+- **Scans and photos** of account statements are read locally with Tesseract, and are booked only
+  after you have compared them with the image and confirmed.
+- **See what was parsed.** For PDFs with a text layer, a box is drawn around every parsed booking
+  on the rendered page.
 
-Originals are stored content-addressed and kept, so any document can be re-parsed when a
-parser improves. They live on a local volume or in S3-compatible storage
-([Storing originals](docs/architecture.md#storing-originals)). More in [docs/architecture.md](docs/architecture.md).
+**Everyday use**
 
-## Running it
+- **Four screens:** Overview, Insights, Transactions and Documents, in light and dark, on a phone or
+  a desktop. Filter, sort, categorise in bulk and export bookings as CSV.
+- **Categorisation in layers:** your own rules, built-in rules, the card's merchant category, then a
+  small classifier whose precision is measured on held-out data. The rest waits in a review inbox,
+  where *Always for this merchant* turns one decision into a rule.
+- **Budgets, goals, savings rate and shared costs.** Link the money friends pay you back to the
+  dinner it was for.
+- **Households.** Several people in one instance, with shared and private accounts, enforced a
+  second time by Postgres row-level security.
+- **Investments:** fund holdings, a fee ledger, and prices from statements, manual entry or CSV
+  import. Crypto price quotes can come from Kraken; crypto holdings are not imported yet.
+- **Deleting a document** removes what only it showed, and then the stored original.
 
-You need Docker, a reverse proxy with TLS, and an OpenID Connect provider (Authentik,
+**Optional model features (off by default)**
+
+With an OpenAI-compatible, Anthropic or Ollama endpoint of your choice, and only for households that
+switch it on: read a **receipt** photo and split a booking by its lines; suggest a result for a PDF
+no parser knows (shown with checks, never bookable); and suggest categories (stays off until you
+have measured it on your own bookings). Every answer waits for a person.
+
+### How far it has been tested
+
+The automated tests use synthetic documents only. Treat these as untested on real data: camt.053
+and CSV exports, the e-tax statement, booking a scanned statement, receipts and every model
+provider, and Kraken prices. The salary certificate has been checked against one real PDF with a
+text layer; on one real scan, OCR misread the amounts and the document went to review
+([#68](https://github.com/orthizar/mysium-finance/issues/68)). Reports and
+[anonymised samples](CONTRIBUTING.md#the-anonymiser) are very welcome
+([#59](https://github.com/orthizar/mysium-finance/issues/59)). More banks are welcome too, see
+[CONTRIBUTING.md](CONTRIBUTING.md). Where this is going: [ROADMAP.md](ROADMAP.md).
+
+## Quickstart
+
+You need Docker with Compose, a reverse proxy with TLS, and an OpenID Connect provider (Authentik,
 Keycloak, Authelia, Zitadel, …).
 
-1. Register an OIDC client with redirect URI `https://<your-host>/api/auth/callback/oidc`.
-2. Copy [`compose.yaml`](compose.yaml),
-   [`scripts/postgres-init/10-finance-roles.sh`](scripts/postgres-init/10-finance-roles.sh) (keep its path; it
-   creates the database roles) and [`.env.example`](.env.example) as `.env`, all from the same release, then fill
-   in `.env`. `FINANCE_ALLOWED_USERS` is required: with it empty, nobody can sign in. It lists usernames
-   or `sub:<subject>` entries; the username is display-only, the OIDC subject is the identity.
-   On upgrade, existing data is claimed once by the matching username's first sign-in (the
-   issuer must equal `OIDC_ISSUER`).
-3. `docker compose up -d`, then point your proxy at the `web` service on port 8080. Route
-   `POST /api/ingest` to `backend:8080` only if you want share-sheet uploads.
+1. Register a confidential OIDC client with redirect URI
+   `https://<your-host>/api/auth/callback/oidc`.
+2. Take these from the same [release](https://github.com/orthizar/mysium-finance/releases), keeping
+   the paths: [`compose.yaml`](compose.yaml),
+   [`scripts/postgres-init/10-finance-roles.sh`](scripts/postgres-init/10-finance-roles.sh) (creates
+   the database roles) and [`.env.example`](.env.example), saved as `.env`.
+3. Fill in `.env`: `AUTH_URL`, `AUTH_SECRET`, the `OIDC_*` values, `FINANCE_ALLOWED_USERS`,
+   `FINANCE_INTERNAL_TOKEN`, the three database passwords and `FINANCE_OWN_NAMES`. With
+   `FINANCE_ALLOWED_USERS` empty, nobody can sign in.
+4. `docker compose up -d`. A one-shot `migrate` service sets up the database, then the app starts.
+5. Point your proxy at `web` (published on `127.0.0.1:8080`), sign in and upload a statement.
 
-Upgrading an existing install: [docs/upgrading.md](docs/upgrading.md). **Upgrading from 0.4.0 or earlier
-is not automatic:** it needs new database roles and a one-off `migrate` run. Back up first.
+Backing up and restoring: [docs/backup.md](docs/backup.md).
+Upgrading an existing install: [docs/upgrading.md](docs/upgrading.md). **Upgrading from 0.4.0 or
+earlier is not automatic:** it needs new database roles and a one-off `migrate` run. Back up first.
 
-Images: `ghcr.io/orthizar/mysium-finance-web` and `ghcr.io/orthizar/mysium-finance-server`.
+Images are `ghcr.io/orthizar/mysium-finance-web` and `ghcr.io/orthizar/mysium-finance-server`,
+signed, with an SBOM and provenance ([how to verify](docs/releasing.md)).
+
+## Configuration
+
+Everything is set in `.env`; [`.env.example`](.env.example) documents each setting.
+
+| What | Settings | Default |
+|---|---|---|
+| Sign-in and access | `AUTH_*`, `OIDC_*`, `FINANCE_ALLOWED_USERS` | required |
+| Secrets and database | `FINANCE_INTERNAL_TOKEN`, `POSTGRES_PASSWORD`, `FINANCE_OWNER_PASSWORD`, `FINANCE_APP_PASSWORD` | required |
+| Own-transfer detection | `FINANCE_OWN_NAMES` | none |
+| Storage of originals | `FINANCE_STORAGE` (`local` or `s3`), `FINANCE_S3_*` | `local` volume |
+| Crypto prices | `FINANCE_PRICES_CRYPTO` (`off` or `kraken`) | `off` |
+| Model inference | `FINANCE_LLM_*`, then a switch under Settings, Household | off |
+| OCR | `FINANCE_OCR*` (needs a Compose override, see `.env.example`) | on, `deu+fra+ita+eng` |
+
+The application does not encrypt originals. Use an encrypted volume or server-side encryption on the
+bucket, and back up the files together with the database
+([Storing originals](docs/architecture.md#storing-originals)).
 
 ### iOS share sheet (optional)
 
@@ -71,9 +117,26 @@ python3 scripts/build-shortcut.py https://finance.example.com   # writes the uns
 scripts/sign-shortcut.sh                                         # on a Mac: signs it
 ```
 
-Mount the signed file into the web container at `FINANCE_SHORTCUT_PATH`, create an upload
-token under **Settings**, and import the Shortcut on your phone. The Shortcut asks for the
-token on import; it never contains one.
+Mount the signed file into the `web` container at `/data/shortcut/mysium-finance.shortcut`. The
+shortcut posts to `POST /api/ingest`, which the web app does not serve: route that one path in your
+proxy to `backend:8080` (the proxy must share a Docker network with it). Then create an upload token
+under **Settings** and import the shortcut on your phone. It asks for the token on import and never
+contains one.
+
+## Architecture
+
+All on [Bun](https://bun.sh), with Postgres:
+
+| Service | What it does |
+|---|---|
+| `web` | Next.js app with OpenID Connect sign-in |
+| `backend` | Hono API on the internal network, plus `POST /api/ingest` |
+| `worker` | Parsing, OCR, categorising and other jobs from a Postgres-backed queue |
+| `migrate` | Runs the database migrations once at each start, then exits |
+| `db` | Postgres: data and the job queue |
+
+Originals are kept, content-addressed, so a document can be re-parsed when a parser improves. More in
+[docs/architecture.md](docs/architecture.md).
 
 ## Development
 
@@ -84,16 +147,17 @@ bun run typecheck
 cd packages/core && bun scripts/check.ts <dir-of-statements>   # parse a folder, report reconciliation
 ```
 
-`bun scripts/dump.ts file.pdf` prints a PDF as positioned words, which is where every parser
+`bun scripts/dump.ts file.pdf` prints a PDF as positioned words, which is where every PDF parser
 starts; [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-parser) has the checklist for a new bank.
 
 ## Privacy
 
-Your statements never leave your server. The app makes no outbound calls, except to your
-identity provider and, once you configure it and a household opts in, an inference endpoint of your choice. Never attach
-real statements to issues: describe the layout, or make a sample with the
-[anonymiser](CONTRIBUTING.md#the-anonymiser), which runs on your machine (PDFs only, not CSV or
-camt.053 exports).
+Your data is stored on your own server (or in the S3 storage you configure). The app talks to your
+identity provider, and beyond that only to what you switch on: your S3 endpoint, Kraken's public
+price ticker, and your inference endpoint, for households that opted in. With a hosted inference
+provider, documents leave your server. Never attach real statements to issues: describe the layout,
+or make a sample with the [anonymiser](CONTRIBUTING.md#the-anonymiser), which runs on your machine
+(PDFs only, not CSV or camt.053 exports).
 
 ## Community
 

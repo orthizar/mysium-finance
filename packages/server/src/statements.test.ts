@@ -42,11 +42,11 @@ test("PDF against PDF is left to the dedupe key, as before camt.053", () => {
 
 test("check names of several statements are unique, even for one IBAN and period", () => {
   const s = { account: "CH9300762011623852957", periodStart: "2025-01-01", periodEnd: "2025-01-31" };
-  const names = labelChecks([s, s], [[check("a", 1, 1)], [check("a", 1, 1)]]).map((c) => c.name);
+  const names = labelChecks([s, s], [[check("a", 1, 1, "count")], [check("a", 1, 1, "count")]]).map((c) => c.name);
   expect(new Set(names).size).toBe(2);
   expect(names[1]).toBe("statement 2 (CH9300762011623852957, 2025-01-01 to 2025-01-31): a");
   // One statement keeps its plain names.
-  expect(labelChecks([s], [[check("a", 1, 1)]]).map((c) => c.name)).toEqual(["a"]);
+  expect(labelChecks([s], [[check("a", 1, 1, "count")]]).map((c) => c.name)).toEqual(["a"]);
 });
 
 test("consecutive camt.053 files that share the boundary day and chain their balances are not an overlap", () => {

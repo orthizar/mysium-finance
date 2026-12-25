@@ -40,12 +40,14 @@
       "name": "balances found",
       "expected": 1,
       "actual": 1,
+      "unit": "count",
       "ok": true
     },
     {
       "name": "balance before + net interest = balance after",
       "expected": 101650,
       "actual": 100650,
+      "unit": "money",
       "ok": false,
       "kind": "total"
     },
@@ -53,6 +55,7 @@
       "name": "gross credit − gross debit = interest",
       "expected": 1000,
       "actual": 1000,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     },
@@ -60,6 +63,7 @@
       "name": "interest − withholding tax = net interest",
       "expected": 650,
       "actual": 650,
+      "unit": "money",
       "ok": true,
       "kind": "total"
     }

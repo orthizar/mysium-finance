@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { freshDb, integration, migrateBefore, seedOwner as seed } from "./int-support";
 
 /** A top-level database test: skipped without DATABASE_URL, a failure under REQUIRE_DATABASE (the suite itself creates its own databases). */
-const dbTest = (name: string, fn: () => Promise<void>) => integration(name, () => void test(name, fn, 30_000));
+const dbTest = (name: string, fn: () => Promise<void>) => integration(name, () => void test(name, fn));
 
 // Migration 007 (RFC 0001 stage 1, applied without 008) on an empty database and on one that already holds two owners' data.
 // Synthetic data only.

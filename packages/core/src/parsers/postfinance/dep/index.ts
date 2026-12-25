@@ -34,9 +34,9 @@ export function parseDep(pdf: PdfText): ParsedEvidence {
   const lt = wordLines(pdf.words).map(text);
   let r = parseLayout(pdf);
   const count = documents(r.doc, lt);
-  if (count > 1) r = { ...r, checks: [...r.checks, check("one document per file", 1, count)], reconciled: false };
+  if (count > 1) r = { ...r, checks: [...r.checks, check("one document per file", 1, count, "count")], reconciled: false };
   const depots = new Set(depotNumbers(lt).map((n) => n.replace(/\D/g, "")));
-  if (depots.size > 1) r = { ...r, checks: [...r.checks, check("one depot per file", 1, depots.size)], reconciled: false };
+  if (depots.size > 1) r = { ...r, checks: [...r.checks, check("one depot per file", 1, depots.size, "count")], reconciled: false };
   const account = depotNumber(lt);
   return account ? { ...r, account } : r;
 }
@@ -101,9 +101,9 @@ function parseLayout(pdf: PdfText): ParsedEvidence {
   if (/^Depotauszug/.test(title)) return holdings(ls, title);
   if (/^E-Steuerauszug/.test(title)) {
     const year = /E-Steuerauszug (\d{4})/.exec(title)?.[1] ?? "";
-    return evidence("dep_tax", [check("tax statement year found", 1, year ? 1 : 0)], { date, fields: { year } });
+    return evidence("dep_tax", [check("tax statement year found", 1, year ? 1 : 0, "count")], { date, fields: { year } });
   }
-  return evidence("dep_unknown", [check("known fund document layout", 1, 0)], { fields: { title } });
+  return evidence("dep_unknown", [check("known fund document layout", 1, 0, "count")], { fields: { title } });
 }
 
 type At = (re: RegExp) => Word[] | undefined;
@@ -122,9 +122,9 @@ function trade(ls: Word[][], title: string, date: string, at: At): ParsedEvidenc
   const total = lastAmount(at(/^Total\b/) ?? []) ?? 0;
   const kind: ParsedTrade["kind"] = /Wiederanlage/.test(title) ? "reinvest" : "buy";
   const checks: Check[] = [
-    check("position found", 1, units !== undefined && price !== undefined && !!isin ? 1 : 0),
-    { ...check("units × price = Kurswert (rounding)", 1, units !== undefined && price !== undefined && closeEnough(units, price, kurswert) ? 1 : 0), tolerance: PRECISION },
-    totalCheck("Kurswert + Kommission = Total", total, kurswert + commission),
+    check("position found", 1, units !== undefined && price !== undefined && !!isin ? 1 : 0, "count"),
+    { ...check("units × price = Kurswert (rounding)", 1, units !== undefined && price !== undefined && closeEnough(units, price, kurswert) ? 1 : 0, "count"), tolerance: PRECISION },
+    totalCheck("Kurswert + Kommission = Total", total, kurswert + commission, "money"),
   ];
   return evidence(`dep_${kind}`, checks, {
     date,
@@ -147,8 +147,8 @@ function distribution(ls: Word[][], date: string, at: At): ParsedEvidence {
   const tax = lastAmount(at(/^Verrechnungssteuer/) ?? []) ?? 0;
   const total = lastAmount(at(/^Total\b/) ?? []) ?? 0;
   const checks = [
-    { ...check("units × rate = Betrag (rounding)", 1, units !== undefined && rate !== undefined && closeEnough(units, rate, gross) ? 1 : 0), tolerance: PRECISION },
-    totalCheck("Betrag − Verrechnungssteuer = Total", total, gross - tax),
+    { ...check("units × rate = Betrag (rounding)", 1, units !== undefined && rate !== undefined && closeEnough(units, rate, gross) ? 1 : 0, "count"), tolerance: PRECISION },
+    totalCheck("Betrag − Verrechnungssteuer = Total", total, gross - tax, "money"),
   ];
   return evidence("dep_distribution", checks, {
     date: exec,
@@ -167,12 +167,12 @@ function fees(ls: Word[][], date: string, at: At): ParsedEvidence {
   // the sum may differ by up to half a Rappen per line (seen: 4.69 vs 4.68).
   const drift = Math.abs(sum(parts) - incl);
   const checks = [
-    { name: "months + MWST = Depotgebühren inkl. MWST (±½ Rp. per line)", expected: incl, actual: sum(parts), ok: drift <= Math.ceil(parts.length / 2), kind: "total" as const, tolerance: { rappen: Math.ceil(parts.length / 2), reason: FEE_ROUNDING } },
-    totalCheck("Total = Depotgebühren inkl. MWST", total, incl),
+    { name: "months + MWST = Depotgebühren inkl. MWST (±½ Rp. per line)", expected: incl, actual: sum(parts), unit: "money" as const, ok: drift <= Math.ceil(parts.length / 2), kind: "total" as const, tolerance: { rappen: Math.ceil(parts.length / 2), reason: FEE_ROUNDING } },
+    totalCheck("Total = Depotgebühren inkl. MWST", total, incl, "money"),
   ];
   // Both default to 0, so a document cut off before them would add up as a fee of nothing.
   const printed = lastAmount(ls[end] ?? []) !== undefined && lastAmount(at(/^Total\b/) ?? []) !== undefined;
-  if (!printed) checks.push({ ...check("fee totals found", 1, 0), kind: "total" });
+  if (!printed) checks.push({ ...check("fee totals found", 1, 0, "count"), kind: "total" });
   return evidence("dep_fee", checks, {
     date,
     trades: [{ kind: "fee", date, gross: incl, commission: 0, tax: 0, total: -total }],
@@ -210,10 +210,10 @@ function holdings(ls: Word[][], title: string): ParsedEvidence {
   const end = ls.find((l) => /^Endwert\b/.test(text(l)));
   const endValue = end ? amounts(end)[0]?.r : undefined;
   const checks: Check[] = [
-    totalCheck("positions = Total", listTotal ?? -1, sum(out.map((h) => h.value))),
-    ...out.map((h) => ({ ...check(`${h.isin}: units × price = value (rounding)`, 1, closeEnough(h.units, h.price, h.value) ? 1 : 0), tolerance: PRECISION })),
+    totalCheck("positions = Total", listTotal ?? -1, sum(out.map((h) => h.value)), "money"),
+    ...out.map((h) => ({ ...check(`${h.isin}: units × price = value (rounding)`, 1, closeEnough(h.units, h.price, h.value) ? 1 : 0, "count"), tolerance: PRECISION })),
   ];
-  if (endValue !== undefined) checks.push(totalCheck("Total = performance end value", endValue, listTotal ?? -1));
+  if (endValue !== undefined) checks.push(totalCheck("Total = performance end value", endValue, listTotal ?? -1, "money"));
   return evidence("dep_holdings", checks, { date, holdings: out });
 }
 
