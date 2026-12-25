@@ -33,7 +33,10 @@ async function fromMigrations() {
     }
     cols.set(m[1]!, set);
   }
-  for (const m of sql.matchAll(/alter table (\w+) add column if not exists (\w+)/g)) cols.get(m[1]!)!.add(m[2]!);
+  // Hand-written (`add column if not exists x`) and drizzle-kit (`ALTER TABLE "t" ADD COLUMN "x"`), several clauses per statement.
+  for (const [, table, rest] of sql.matchAll(/alter table (?:if exists )?(?:only )?(?:"?public"?\.)?"?(\w+)"?([^;]*)/gi)) {
+    for (const m of rest!.matchAll(/add column (?:if not exists )?"?(\w+)"?/gi)) cols.get(table!)!.add(m[1]!);
+  }
   // `jobs` and `schema_migrations` etc. are created the same way; nothing else adds tables.
   return cols;
 }

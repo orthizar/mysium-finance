@@ -1,7 +1,7 @@
 # Upgrading
 
 Read the section for your jump, and always back up first. Migrations run forward only: the way back
-is restoring the backup.
+is restoring the backup. From 0.5.0 on, [backup.md](backup.md) has the commands.
 
 ## From 0.4.0
 
