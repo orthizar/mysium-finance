@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { constants, deflateRawSync, deflateSync } from "node:zlib";
 import { extractDocument, type OcrEngine } from "../../../ocr";
 import type { PdfText } from "../../../pdf";
+import type { ParsedEvidence } from "../../common";
 import { pdfDoc, type PdfPage, type PdfRect } from "../../../test-support/pdf";
 import { kindFor, parse } from "../../index";
 import { parseEch0196 } from "./index";
@@ -23,6 +24,38 @@ describe("totals", () => {
     expect(failures(zurich.replace('totalTaxValue="13456.80"', 'totalTaxValue="13456.79"'))).toEqual(["statement: tax value"]);
     expect(failures(zurich.replace('totalTaxValue="13456.80"', 'totalTaxValue="13456.795"'))).toEqual([]);
     expect(failures(zurich.replace('totalTaxValue="13456.80"', 'totalTaxValue="13456.796"'))).toEqual(["statement: tax value"]);
+  });
+
+  test("only expenses allow 5-Rappen rounding, and never enough to hide a line", () => {
+    const run = (printed: string, lines: string[]) => {
+      const list = `<listOfExpenses totalExpenses="${printed}">${lines.map((v) => `<expense expenses="${v}"/>`).join("")}</listOfExpenses>`;
+      return parse("ech0196", attached(zurich.replace("</taxStatement>", `${list}</taxStatement>`)))! as ParsedEvidence;
+    };
+    const ok = (printed: string, lines: string[]) => run(printed, lines).reconciled;
+    const two = ["12.00", "8.05"];
+    for (const printed of ["20.05", "20.09", "20.01", "20.094"]) expect(ok(printed, two)).toBe(true);
+    // Never 5 Rappen or more in total, also not once rounded to Rappen.
+    for (const printed of ["20.10", "20.00", "19.99", "20.099", "20.095"]) expect(ok(printed, two)).toBe(false);
+    // One line buys half a step.
+    expect(ok("10.025", ["10.00"])).toBe(true);
+    expect(ok("10.026", ["10.00"])).toBe(false);
+    // 40 lines and a printed total 0.95 above them: a line is missing.
+    expect(ok("40.95", Array(40).fill("1.00"))).toBe(false);
+    expect(ok("40.05", Array(40).fill("1.00"))).toBe(false);
+    // Zero lines buy nothing.
+    expect(ok("10.02", ["0.00", "0.00"])).toBe(false);
+    expect(ok("10.04", ["10.00", "0.00", "0"])).toBe(false);
+    expect(ok("0.01", [])).toBe(false);
+    // A line that is not rounded to 5 Rappen: only the Rappen rounding of each line, never 2.5.
+    expect(ok("10.015", ["10.01"])).toBe(true);
+    expect(ok("10.016", ["10.01"])).toBe(false);
+    expect(ok("20.02", ["12.01", "8.00"])).toBe(true);
+    for (const printed of ["20.021", "20.03", "20.06"]) expect(ok(printed, ["12.01", "8.00"])).toBe(false);
+    expect(ok("40.50", [...Array(39).fill("1.00"), "1.01"])).toBe(false);
+    // The printed total is the figure reported.
+    const r = run("20.09", two);
+    expect(r.fields.expenses).toBe(2009);
+    expect(r.checks.find((c) => c.name === "expenses")).toMatchObject({ expected: 2009, actual: 2005, tolerance: { rappen: 4 } });
   });
 
   test("a document that does not add up carries no positions and no totals", () => {
@@ -48,6 +81,19 @@ describe("totals", () => {
     const words = fixture("zurich.words").words.map((w: { text: string }) => (w.text === "13'456.80" ? { ...w, text: "13'456.00" } : w));
     const r = parseEch0196({ ...attached(zurich), words });
     expect(r.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["the PDF prints the total tax value"]);
+  });
+
+  test("a letter-spaced amount is read as one number, and only as the number it spells", () => {
+    const shown = (as: string) => {
+      const words = fixture("zurich.words").words.map((w: { text: string }) => (w.text === "13'456.80" ? { ...w, text: as } : w));
+      return parseEch0196({ ...attached(zurich), words }).checks.filter((c) => !c.ok).map((c) => c.name);
+    };
+    expect(shown("1 3 ' 4 5 6 . 8 0")).toEqual([]);
+    expect(shown("1 3 4 5 6 . 8 0")).toEqual([]);
+    // Another value, and digits that are not one letter-spaced amount, still do not count.
+    expect(shown("1 3 4 5 6 . 0 0")).toEqual(["the PDF prints the total tax value"]);
+    expect(shown("1 3456 . 8 0")).toEqual(["the PDF prints the total tax value"]);
+    expect(shown("9 1 3 4 5 6 . 8 0")).toEqual(["the PDF prints the total tax value"]);
   });
 });
 
