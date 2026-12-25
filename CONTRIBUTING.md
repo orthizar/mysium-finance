@@ -213,6 +213,9 @@ files. For a new layout, add a generator to `src/synth/index.ts`.
 
 - `bun run test`, `bun run typecheck` and the web build must pass. Changes to server SQL or migrations
   should also run the Postgres integration tests (see [docs/architecture.md](docs/architecture.md#integration-tests-real-postgres)).
+- `e2e/run.sh` runs the browser smoke test (Playwright) against the whole app in throwaway containers;
+  it needs only Docker. Playwright is a dependency of `e2e/` alone: bump it in `e2e/package.json` and
+  `e2e/Dockerfile` together.
 - Conventional Commits; the body explains why.
 - Amounts are integer Rappen. Migrations are append-only.
 
