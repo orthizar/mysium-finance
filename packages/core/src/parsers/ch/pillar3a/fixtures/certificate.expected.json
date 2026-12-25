@@ -1,0 +1,57 @@
+{
+  "kind": "evidence",
+  "doc": "pillar_3a_certificate",
+  "fields": {
+    "year": 2025,
+    "provider": "Muster Vorsorgestiftung",
+    "contributions": 650000
+  },
+  "trades": [],
+  "holdings": [],
+  "boxes": [
+    {
+      "label": "contributions",
+      "box": {
+        "page": 2,
+        "x0": 530,
+        "y0": 527,
+        "x1": 560.4,
+        "y1": 535
+      }
+    }
+  ],
+  "date": "2025-12-31",
+  "checks": [
+    {
+      "name": "certificate total found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "contribution year found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "total is more than zero",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "contribution lines = certificate total",
+      "expected": 650000,
+      "actual": 650000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    }
+  ],
+  "reconciled": true,
+  "txns": []
+}

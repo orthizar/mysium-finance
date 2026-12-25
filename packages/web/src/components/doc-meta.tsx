@@ -22,6 +22,7 @@ export const KIND: Record<string, string> = {
   kk_interest: "Card interest",
   cre: "Credit advice",
   lohnausweis: "Salary certificate",
+  pillar3a: "Pillar 3a certificate",
   camt053: "Account statement (camt.053)",
   ech0196: "E-tax statement",
   receipt: "Receipt",

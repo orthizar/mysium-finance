@@ -260,8 +260,9 @@ test("boilerplate lists hold single words only inside a whole line", () => {
     expect(list.length).toBeGreaterThan(0);
     for (const entry of list) {
       const literals = entry.split(" ").filter((t) => !/^(\^|\$|-|–|%|\{.*\})$/.test(t));
-      // Digits only as the salary certificate's form numbers, at the start of a line.
-      expect([entry, literals.some((t, i) => /\d/.test(t) && !(i === 0 && entry.startsWith("^ ") && /^[\d.]+$/.test(t)))]).toEqual([entry, false]);
+      // Digits only as the salary certificate's form numbers, at the start of a line, and as the
+      // name of pillar 3a within a phrase (alone, "3a" is a house number).
+      expect([entry, literals.some((t, i) => /\d/.test(t) && !(i === 0 && entry.startsWith("^ ") && /^[\d.]+$/.test(t)) && !(t === "3a" && /^(Säule|pilier|pillier|pilastro)$/.test(literals[i - 1] ?? "")))]).toEqual([entry, false]);
       if (literals.filter((t) => /\p{L}/u.test(t)).length < 2) {
         // "^ Lohnausweis {*}" is a title followed by the holder's name.
         expect([entry, entry.startsWith("^ ") && (entry.endsWith(" $") || entry === "^ Lohnausweis {*}")]).toEqual([entry, true]);
