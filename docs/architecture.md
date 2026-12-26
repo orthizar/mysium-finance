@@ -32,7 +32,7 @@
    waits in `reparse_carry` until a later parse can place it; nothing is guessed.
 
 Documents that only confirm money already shown on a statement (single-booking
-confirmations, fund trade confirmations, interest closings, salary certificates, e-tax
+confirmations, fund trade confirmations, interest closings, salary certificates, Pillar 3a certificates, e-tax
 statements) are kept as **evidence** and never create bookings. Counting them would count the money twice. Fund data goes to `trades`
 and `holdings`. These and `fees` are kept twice when both documents print a depot number and the
 numbers differ, or they are private to different members. Without a number, a trade or fee is the
@@ -187,6 +187,9 @@ Photos (JPEG, PNG, HEIC, WebP) and image-only PDFs go through an optional OCR st
 `parse` job (`packages/core/src/ocr.ts`). It runs only when a PDF has no text layer, never for
 a PDF that has one.
 
+- **Shaded boxes are whitened.** A scanned PDF page is rendered in grey, and the background of
+  form and table cells set in grey (often a halftone) is removed before recognition
+  (`ocr-shading.ts`); pixels outside such a box are not changed. Photos are read as they are.
 - **Same output as the PDF extractor.** The engine returns words with boxes; they are scaled
   to PDF points (300 dpi assumed for photos) into the same `PdfText`, so parsers are untouched.
   Words below Tesseract confidence 30 are dropped, which makes totals fail rather than guess.
@@ -522,6 +525,18 @@ when both its expense and its income are visible to them. The classifier trains 
 shared bookings only. Privacy hides contents, not existence, from housemates: uploading bytes that
 already exist in the household answers `{ name, duplicate: true }` whether the existing file is
 shared or private to someone else, and never names it.
+
+Health insurer statements and salary certificates (parsers of document type `insurance` or
+`salary`, `packages/server/src/sharing.ts`) are private to their uploader by default (migration
+027). A PDF or photo is held private from the upload until it has been read, since what it holds is
+unknown before that; then it is shared, or stays private when a personal parser claims it (in doubt,
+also by file name or upload hint). A document nothing could be read of (OCR off, failed, timed
+out or over its limits, over the parsers' page limit, an encrypted PDF) stays private, photos
+included, until a later reading or the uploader's switch. `files.sharing` records who decided: the uploader's switch
+(`PATCH /v1/files/:id/privacy`) is never overridden by a later parse, and files stored before 027
+(`sharing` null) keep the visibility they had. A parse follows its file: a restrictive policy shows a
+`parses` row only to who can see the `files` row. A statement of an insurer without a parser is not
+recognised and is shared like any other document.
 
 Rows of an account take `private_to` from that account on every parse; only evidence rows with no
 account (trades, holdings, fees) take it from the file. A parse that is refused for an account

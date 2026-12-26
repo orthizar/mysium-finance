@@ -98,7 +98,7 @@ export function accountRoutes() {
         .where(and(eq(receipts.accountId, id), eq(receipts.status, "applied"), visible(receipts, ctx), q`not exists (select 1 from ${transactions} where ${transactions.id} = ${receipts.transactionId} and ${transactions.fileId} is null)`));
       if (split.length) {
         await d.update(receipts).set({ privateTo: to }).where(and(inArray(receipts.id, split.map((r) => r.id)), visible(receipts, ctx)));
-        await d.update(files).set({ privateTo: to }).where(and(inArray(files.id, split.map((r) => r.file)), visible(files, ctx)));
+        await d.update(files).set({ privateTo: to, sharing: null }).where(and(inArray(files.id, split.map((r) => r.file)), visible(files, ctx)));
       }
       // Evidence (holdings, dividends) feeds no booking; it follows the account it names.
       const named = await d
@@ -119,8 +119,8 @@ export function accountRoutes() {
       const moved = [...candidates.filter((f) => ok.has(f)), ...evidence];
       const toPrivate = want ? moved : [];
       const toShared = want ? [] : moved;
-      if (toPrivate.length) await d.update(files).set({ privateTo: ctx.userId }).where(and(inArray(files.id, toPrivate), isNull(files.privateTo), visible(files, ctx)));
-      if (toShared.length) await d.update(files).set({ privateTo: null }).where(and(inArray(files.id, toShared), eq(files.privateTo, ctx.userId)));
+      if (toPrivate.length) await d.update(files).set({ privateTo: ctx.userId, sharing: null }).where(and(inArray(files.id, toPrivate), isNull(files.privateTo), visible(files, ctx)));
+      if (toShared.length) await d.update(files).set({ privateTo: null, sharing: null }).where(and(inArray(files.id, toShared), eq(files.privateTo, ctx.userId)));
       for (const [ids, value] of [[toPrivate, ctx.userId], [toShared, null]] as const) {
         if (!ids.length) continue;
         for (const t of [trades, holdings, fees]) await d.update(t).set({ privateTo: value }).where(and(inArray(t.fileId, [...ids]), visible(t, ctx)));

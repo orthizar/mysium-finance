@@ -226,7 +226,7 @@ integration("household scoping", (db) => {
     const b1 = await upload({ userId: w.ben, householdId: w.B }, "%PDF-upload bytes");
     const a2 = await upload({ userId: w.bea, householdId: w.A }, "%PDF-upload bytes");
     expect([!!a1.results[0].id, !!b1.results[0].id, a2.results[0]]).toEqual([true, true, { name: "same.pdf", duplicate: true }]);
-    expect((await sql`select household_id, private_to from files where id in (${a1.results[0].id}, ${b1.results[0].id}) order by household_id = ${w.A} desc`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: null }, { household_id: w.B, private_to: null }]);
+    expect((await sql`select household_id, private_to from files where id in (${a1.results[0].id}, ${b1.results[0].id}) order by household_id = ${w.A} desc`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: w.anna }, { household_id: w.B, private_to: w.ben }]); // held until read (027)
     // And the job each upload queued belongs to the household.
     expect((await sql`select household_id from jobs where payload->>'fileId' = ${a1.results[0].id}`)[0]!.household_id).toBe(w.A);
     expect((await sql`select household_id from jobs where payload->>'fileId' = ${b1.results[0].id}`)[0]!.household_id).toBe(w.B);
@@ -408,12 +408,13 @@ integration("household scoping", (db) => {
     const [beaTok, benTok] = [await mint(w.bea, w.A, "tok-bea"), await mint(w.ben, w.B, "tok-ben")];
     expect((await post(beaTok, "%PDF-token bytes bea")).status).toBe(200);
     expect((await post(benTok, "%PDF-token bytes ben")).status).toBe(200);
-    expect((await sql`select household_id, private_to from files where sha256 = ${(await blobs().put(new TextEncoder().encode("%PDF-token bytes bea"))).sha256}`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: null }]);
+    expect((await sql`select household_id, private_to from files where sha256 = ${(await blobs().put(new TextEncoder().encode("%PDF-token bytes bea"))).sha256}`).map((r) => ({ ...r }))).toEqual([{ household_id: w.A, private_to: w.bea }]); // held until read (027)
     expect((await sql`select household_id from files where sha256 = ${(await blobs().put(new TextEncoder().encode("%PDF-token bytes ben"))).sha256}`).map((r) => r.household_id)).toEqual([w.B]);
     expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("%PDF-token bytes bea"))).sha256}`)[0]!.uploaded_by).toBe(w.bea);
     expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("%PDF-token bytes ben"))).sha256}`)[0]!.uploaded_by).toBe(w.ben);
     expect(await sqlDeps(sql).find(hashToken(beaTok))).toEqual({ tokenId: expect.any(String), userId: w.bea, householdId: w.A });
-    // The upload is visible to the household's members, not to the other household.
+    // Once read (released, 027), the upload is visible to the household's members, not to the other household.
+    await sql`update files set private_to = null, sharing = 'auto' where sharing = 'pending'`;
     expect((await client(sql, { userId: w.anna, householdId: w.A })("GET", "/files")).json.files.map((x: any) => x.name)).toContain("tok.pdf");
     expect((await client(sql, { userId: w.ben, householdId: w.B })("GET", "/files")).json.files.filter((x: any) => x.name === "tok.pdf").length).toBe(1);
     // bea leaves household A: her token stops working at once.

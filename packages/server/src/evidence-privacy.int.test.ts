@@ -45,9 +45,9 @@ integration("evidence of a private account", (db) => {
     expect(await call("POST", "/household/members", { username: bea })).toBe(201);
     const b = await asOwner(sql, bea);
     const [account] = await sql`insert into accounts (household_id, kind, number, private_to) values (${a.householdId}, 'account', ${IBAN}, ${privateAccount ? a.userId : null}) returning id`;
-    const upload = async (who: string, userId: string, named: string, date: string) => {
+    const upload = async (who: string, userId: string, named: string, date: string, sharing: string | null = null) => {
       const id = await addFile(sql, who, "doc.pdf", "sq_portfolio", "application/pdf", `${who}-${named}-${date}`);
-      await sql`update files set uploaded_by = ${userId} where id = ${id}`;
+      await sql`update files set uploaded_by = ${userId}, sharing = ${sharing} where id = ${id}`;
       await parseFile(sql, id, extract, () => evidence(named, date));
       return id;
     };
@@ -73,6 +73,26 @@ integration("evidence of a private account", (db) => {
     expect(await h.privacy(id)).toEqual([null]);
     const [p] = await db().sql`select status, checks from parses where file_id = ${id} and current`;
     expect([p!.status, p!.checks.map((c: any) => c.name).includes(ACCOUNT_REGISTERED)]).toEqual(["review", true]);
+  });
+
+  test("following the account ends the upload's default, and leaves a user's choice for the file", async () => {
+    const h = await home(db().sql, true);
+    const file = async (id: string) => (await db().sql`select private_to, sharing from files where id = ${id}`)[0]!;
+    const fresh = await h.upload(h.names.ann, h.ann, NUMBER, "2025-05-31", "pending");
+    expect(await file(fresh)).toEqual({ private_to: h.ann, sharing: null });
+    // Shared with the switch: the file stays shared, what was read from it is the account's.
+    const chosen = await h.upload(h.names.ann, h.ann, NUMBER, "2025-06-30", "chosen");
+    expect(await file(chosen)).toEqual({ private_to: null, sharing: "chosen" });
+    expect(await h.privacy(chosen)).toEqual([null, h.ann, h.ann]);
+  });
+
+  test("moving the account's privacy clears the upload default on the evidence file", async () => {
+    const h = await home(db().sql, false);
+    const id = await h.upload(h.names.ann, h.ann, NUMBER, "2025-07-31", "pending");
+    const sharing = async () => (await db().sql`select sharing from files where id = ${id}`)[0]!.sharing;
+    expect(await sharing()).toBe("auto");
+    expect(await h.call("PATCH", `/accounts/${h.account}/privacy`, { private: true })).toBe(200);
+    expect(await sharing()).toBeNull();
   });
 
   test("making the account private and shared again takes the evidence along", async () => {

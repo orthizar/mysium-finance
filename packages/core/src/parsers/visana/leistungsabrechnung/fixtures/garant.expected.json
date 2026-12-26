@@ -1,0 +1,275 @@
+{
+  "kind": "evidence",
+  "doc": "benefit_statement",
+  "fields": {
+    "tiers": "garant",
+    "claims": 2,
+    "treatmentFrom": "2025-02-02",
+    "treatmentTo": "2025-03-10",
+    "billed": 150000,
+    "insurerShare": 109800,
+    "patientShare": 40200,
+    "franchise": 25000,
+    "coPay": 12200,
+    "notCovered": 3000,
+    "paidToYou": 109800,
+    "youOwe": 0,
+    "costShareYear": 2025,
+    "franchiseUsed": 25000,
+    "franchiseMax": 50000,
+    "coPayUsed": 12200,
+    "coPayMax": 60000
+  },
+  "trades": [],
+  "holdings": [],
+  "boxes": [
+    {
+      "label": "billed",
+      "box": {
+        "page": 1,
+        "x0": 69,
+        "y0": 551,
+        "x1": 578,
+        "y1": 560
+      }
+    }
+  ],
+  "date": "2025-03-10",
+  "checks": [
+    {
+      "name": "claims found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 1: columns, lines and totals found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 1: every amount sits in a column",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 1: invoice total = Total CHF",
+      "expected": 30000,
+      "actual": 30000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 1: totals of amount, insurer and your share printed",
+      "expected": 3,
+      "actual": 3,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 1: sum of lines = Total CHF (billed)",
+      "expected": 30000,
+      "actual": 30000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 1: sum of lines = Total CHF (insurer)",
+      "expected": 4500,
+      "actual": 4500,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 1: sum of lines = Total CHF (patient)",
+      "expected": 25500,
+      "actual": 25500,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 1: invoice = cost share + insurer",
+      "expected": 30000,
+      "actual": 30000,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 1: your share = franchise + co-pay + not covered",
+      "expected": 25500,
+      "actual": 25500,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 1: payment matches the table",
+      "expected": 4500,
+      "actual": 4500,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 2: columns, lines and totals found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 2: every amount sits in a column",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 2: invoice total = Total CHF",
+      "expected": 120000,
+      "actual": 120000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 2: totals of amount, insurer and your share printed",
+      "expected": 3,
+      "actual": 3,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 2: sum of lines = Total CHF (billed)",
+      "expected": 120000,
+      "actual": 120000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 2: sum of lines = Total CHF (insurer)",
+      "expected": 105300,
+      "actual": 105300,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 2: sum of lines = Total CHF (patient)",
+      "expected": 14700,
+      "actual": 14700,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 2: invoice = cost share + insurer",
+      "expected": 120000,
+      "actual": 120000,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 2: your share = franchise + co-pay + not covered",
+      "expected": 14700,
+      "actual": 14700,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 2: payment matches the table",
+      "expected": 105300,
+      "actual": 105300,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "summary found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "summary lists every claim",
+      "expected": 2,
+      "actual": 2,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "summary rows = Total (to you)",
+      "expected": 109800,
+      "actual": 109800,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "summary rows = Total (to the insurer)",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claims = summary (to you)",
+      "expected": 109800,
+      "actual": 109800,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claims = summary (to the insurer)",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "net payment = difference of the totals",
+      "expected": 109800,
+      "actual": 109800,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "transfer = net payment",
+      "expected": 109800,
+      "actual": 109800,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "cost share overview read",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "cost share used is within its maximum",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    }
+  ],
+  "reconciled": true,
+  "txns": []
+}

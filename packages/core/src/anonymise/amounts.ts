@@ -5,7 +5,10 @@
  * nothing is written.
  */
 import { closeEnough, sum } from "../parsers/common";
+import { compactLine, isTableHeader, ROWS } from "../parsers/bank-statement";
 import { isStatementHeader } from "../parsers/postfinance/rep";
+import { COST_SHARE } from "../parsers/swica/leistungsabrechnung";
+import { columnEdges, isColumnHeading } from "../parsers/visana/leistungsabrechnung";
 
 /** A printed number: `value` is scaled by 10^dp (Rappen when dp is 2). */
 export interface Cell {
@@ -198,6 +201,71 @@ const lohnausweis: Rule = (lines) => {
   }
 };
 
+/** The form's total is the sum of the contribution lines above it, page by page. */
+const pillar3a: Rule = (lines) => {
+  for (const page of new Set(lines.map((l) => l.page))) {
+    const own = lines.filter((l) => l.page === page);
+    const end = own.findIndex((l) => /(TotalBeiträge|Totaldescotisations).*3a/i.test(l.text.replace(/\s/g, "")));
+    if (end >= 0) set(last(own[end]), sum(own.slice(0, end).map(value)));
+  }
+};
+
+const kontoauszug: Rule = (lines) => {
+  let cols: { debit: number; credit: number; saldo: number } | undefined;
+  let balance = 0;
+  let debit = 0;
+  let credit = 0;
+  let opening: Cell | undefined;
+  const summary: [string, Cell][] = [];
+  const rows: { line: Line; row: string; cell: (name: "debit" | "credit" | "saldo") => Cell | undefined }[] = [];
+  for (const line of lines) {
+    const compact = compactLine(line.text);
+    if (isTableHeader(compact)) {
+      const at = (re: RegExp) => line.words.find((w) => re.test(compactLine(w.text)));
+      const d = at(/Be[lt]astung/);
+      const c = at(/Gutschrift/);
+      const s = at(/^CHF$/) ?? at(/Sa[lt]do/);
+      if (d && c && s) cols = { debit: d.x1, credit: c.x1, saldo: s.x1 };
+      continue;
+    }
+    if (!cols) {
+      const m = /^(Anfangssa[lt]do|Be[lt]astungen|Gutschriften|Sch[lt]usssa[lt]do)/.exec(compact);
+      const cell = amounts(line)[0];
+      if (m && cell) summary.push([m[1]!, cell]);
+      continue;
+    }
+    const x = cols;
+    const cell = (name: keyof typeof x) => amounts(line).find((c) => Math.abs(c.x1 - x[name]) < 30);
+    rows.push({ line, row: compact.replace(/^[^A-Za-z]+/, ""), cell });
+  }
+  const dated = (l: Line) => /^\d{2}\.\d{2}\.\d{2}/.test(compactLine(l.text));
+  const booking = (r: (typeof rows)[number]) => dated(r.line) && !!(r.cell("debit") ?? r.cell("credit"));
+  // The opening is raised by all the debits, so that no balance turns negative.
+  const spent = sum(rows.filter(booking).map((r) => r.cell("debit")?.value ?? 0));
+  for (const r of rows) {
+    const saldo = r.cell("saldo");
+    if (ROWS.opening.test(r.row) && !opening && saldo) {
+      saldo.value += spent;
+      opening = saldo;
+      balance = saldo.value;
+    } else if (booking(r)) {
+      const out = r.cell("debit")?.value ?? 0;
+      const into = r.cell("credit")?.value ?? 0;
+      debit += out;
+      credit += into;
+      balance += into - out;
+      set(saldo, balance);
+    } else if (ROWS.turnover.test(r.row) || ROWS.per.test(compactLine(r.line.text))) {
+      set(r.cell("debit"), debit);
+      set(r.cell("credit"), credit);
+      set(saldo, balance);
+    } else if (ROWS.closing.test(r.row)) set(saldo, balance);
+  }
+  for (const [name, cell] of summary) {
+    set(cell, name.startsWith("Anf") ? (opening?.value ?? 0) : name.startsWith("Be") ? debit : name.startsWith("Gut") ? credit : balance);
+  }
+};
+
 /** Balances run through the rows; a section's totals and closing balance follow from them. */
 const yuh: Rule = (lines) => {
   let cols: { debit: number; credit: number; saldo: number; debitLeft: number; creditLeft: number } | undefined;
@@ -277,6 +345,99 @@ const yuh: Rule = (lines) => {
   }
 };
 
+/** Cost share and insurer are free; every other figure of a claim, and the summary, follows from them. */
+const visana: Rule = (lines) => {
+  let edges: number[] | undefined;
+  let invoice: Line | undefined;
+  let items = false;
+  let totals = [0, 0, 0, 0, 0, 0];
+  let paid: { ihr: number; unsere: number }[] = [];
+  let summary = false;
+  let listed = 0;
+  let sumIhr = 0;
+  let sumUnsere = 0;
+  let net = 0;
+  const column = (c: Cell) => edges!.reduce((best, x, i) => (Math.abs(x - c.x1) < Math.abs(edges![best]! - c.x1) ? i : best), 0);
+  for (const l of lines) {
+    if (isColumnHeading(l.text)) {
+      edges = columnEdges(l.words);
+    } else if (/^Zu Ihren Gunsten Zu unseren Gunsten$/.test(l.text)) {
+      summary = true;
+    } else if (summary) {
+      const [a, b] = amounts(l);
+      if (/^Den Betrag von CHF/.test(l.text)) set(a, net);
+      else if (/^Zu (Ihren|unseren) Gunsten/.test(l.text)) set(a, (net = Math.abs(sumIhr - sumUnsere)));
+      else if (/^Total CHF/.test(l.text)) {
+        set(a, sumIhr);
+        set(b, sumUnsere);
+      } else if (a && b) {
+        const claim = paid[listed++];
+        set(a, claim?.ihr ?? 0);
+        set(b, claim?.unsere ?? 0);
+        sumIhr += claim?.ihr ?? 0;
+        sumUnsere += claim?.unsere ?? 0;
+      }
+    } else if (/^Total Rechnung/.test(l.text)) {
+      items = true;
+      totals = [0, 0, 0, 0, 0, 0];
+      invoice = l;
+    } else if (edges && items && /^Total CHF/.test(l.text)) {
+      set(last(invoice), totals[0]!);
+      for (const c of amounts(l)) c.value = totals[column(c)]!;
+    } else if (/^Zu (Ihren|unseren) Gunsten/.test(l.text)) {
+      const ihr = l.text.startsWith("Zu Ihren");
+      const amount = ihr ? totals[4]! : totals[5]!;
+      set(last(l), amount);
+      paid.push({ ihr: ihr ? amount : 0, unsere: ihr ? 0 : amount });
+    } else if (edges && items) {
+      const cells = amounts(l);
+      if (!cells.length) continue;
+      const row = [0, 0, 0, 0, 0, 0];
+      for (const c of cells) row[column(c)] = c.value;
+      row[5] = row[1]! + row[2]! + row[3]!;
+      row[0] = row[5] + row[4]!;
+      for (const c of cells) c.value = row[column(c)]!;
+      totals = totals.map((t, i) => t + row[i]!);
+    }
+  }
+  // The year's cost share: what is used stays within its maximum.
+  for (const l of lines) {
+    if (!/^(Franchise|Selbstbehalt) /.test(l.text)) continue;
+    const [max, used] = amounts(l);
+    if (max && used && used.value > max.value) [max.value, used.value] = [used.value, max.value];
+  }
+};
+
+/** Each invoice follows from its breakdown lines; the totals follow from the invoices. */
+const swica: Rule = (lines) => {
+  const claims: { line: Line; yours: number; insurer: number }[] = [];
+  let open = false;
+  let person = 0;
+  const four = (l: Line, rows: { yours: number; insurer: number }[]) => {
+    const yours = sum(rows.map((r) => r.yours));
+    const insurer = sum(rows.map((r) => r.insurer));
+    amounts(l).forEach((c, i) => (c.value = [yours + insurer, yours, insurer, insurer][i]!));
+  };
+  const totalLines: { line: Line; from: number; to: number }[] = [];
+  let balance: Line | undefined;
+  for (const l of lines) {
+    const n = amounts(l).length;
+    if (/^Total zu (Ihren|unseren) Gunsten/.test(l.text) && n === 4) totalLines.push({ line: l, from: 0, to: claims.length });
+    else if (/^Saldo zu/.test(l.text)) balance = l;
+    else if (/^Total\b/.test(l.text) && n === 4) {
+      totalLines.push({ line: l, from: person, to: claims.length });
+      person = claims.length;
+      open = false;
+    } else if (n === 4) {
+      claims.push({ line: l, yours: 0, insurer: 0 });
+      open = true;
+    } else if (open && n === 1 && /\bCHF\b/.test(l.text)) claims.at(-1)![COST_SHARE.test(l.text) ? "yours" : "insurer"] += value(l);
+  }
+  for (const c of claims) four(c.line, [c]);
+  for (const t of totalLines) four(t.line, claims.slice(t.from, t.to));
+  set(last(balance), sum(claims.map((c) => c.insurer)));
+};
+
 /** Parsers the anonymiser supports. Documents without derived figures need no rule. */
 export const RULES: Record<string, Rule> = {
   "postfinance.rep": rep,
@@ -286,5 +447,11 @@ export const RULES: Record<string, Rule> = {
   "postfinance.cre": cre,
   "postfinance.dep": dep,
   "ch.lohnausweis": lohnausweis,
+  "visana.leistungsabrechnung": visana,
+  "swica.leistungsabrechnung": swica,
+  "ch.pillar3a": pillar3a,
+  "clientis.kontoauszug": kontoauszug,
+  "valiant.kontoauszug": kontoauszug,
+  "raiffeisen.kontoauszug": kontoauszug,
   "yuh.statement": yuh,
 };

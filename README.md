@@ -26,11 +26,14 @@ and investment records on your own hardware.
   balance plus bookings equals closing balance). One that does not goes to review and books nothing.
 - **PostFinance PDFs:** account statements, Visa and prepaid card bills, fund savings-plan
   documents, interest and fee closings, and payment confirmations.
+- **Year-end account statements** as PDF from Clientis, Valiant and Raiffeisen.
 - **Yuh PDFs:** monthly account statements and the overview across currencies. Only Swiss francs
   are booked; a statement in another currency goes to review.
 - **Any bank by camt.053 or CSV.** For CSV you describe the export once (Settings, CSV mappings); it
   needs opening and closing balances to be accepted.
-- **Swiss documents:** the eCH-0196 e-tax statement and the salary certificate (Lohnausweis). They
+- **Swiss documents:** the eCH-0196 e-tax statement, the salary certificate (Lohnausweis), the Pillar 3a
+  contribution certificate (the federal form) and the benefit statements of two health insurers
+  (Visana, SWICA), with franchise progress where printed. They
   are evidence: they never create bookings.
 - **Scans and photos** of account statements are read locally with Tesseract, and are booked only
   after you have compared them with the image and confirmed.
@@ -49,7 +52,9 @@ and investment records on your own hardware.
 - **Budgets, goals, savings rate and shared costs.** Link the money friends pay you back to the
   dinner it was for.
 - **Households.** Several people in one instance, with shared and private accounts, enforced a
-  second time by Postgres row-level security.
+  second time by Postgres row-level security. Health insurer statements and salary certificates are
+  private to whoever uploaded them unless that person shares them; documents uploaded before this
+  default keep the visibility they had.
 - **Investments:** fund holdings, a fee ledger, and prices from statements, manual entry or CSV
   import. Crypto price quotes can come from Kraken; crypto holdings are not imported yet.
 - **Deleting a document** removes what only it showed, and then the stored original.
@@ -64,7 +69,8 @@ have measured it on your own bookings). Every answer waits for a person.
 ### How far it has been tested
 
 The automated tests use synthetic documents only. Treat these as untested on real data: camt.053
-and CSV exports, the e-tax statement, booking a scanned statement, receipts and every model
+and CSV exports, the e-tax statement, Pillar 3a certificates of providers other than the one insurer
+tried, booking a scanned statement, receipts and every model
 provider, and Kraken prices. The salary certificate has been checked against one real PDF with a
 text layer; on one real scan, OCR misread the amounts and the document went to review
 ([#68](https://github.com/orthizar/mysium-finance/issues/68)). Reports and

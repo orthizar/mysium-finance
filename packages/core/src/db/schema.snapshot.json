@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "b9d95a1a-4a2d-42e8-b8c0-a154c76ef0c0",
+  "id": "bc32c56e-3b51-4c7a-acd1-b400a0f3810b",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -3655,6 +3655,19 @@
       "schema": "public",
       "table": "files",
       "name": "ocr_confirmed",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "sharing",
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -8310,6 +8323,13 @@
       "table": "fees",
       "name": "fees_amount_check",
       "value": "\"amount\" > 0",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "files",
+      "name": "files_sharing_check",
+      "value": "\"sharing\" in ('pending', 'auto', 'chosen')",
       "entityType": "checks"
     },
     {

@@ -201,6 +201,7 @@ describe("extractDocument with a fake engine", () => {
     const no = await extractDocument(img.jpeg(100, 100), "image/jpeg", fake(false));
     expect(no.pdf.words).toHaveLength(0);
     expect(no.note).toContain("not available");
+    expect(no.unread).toBe(true);
   });
 });
 
