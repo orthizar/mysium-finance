@@ -115,6 +115,7 @@ Everything is set in `.env`; [`.env.example`](.env.example) documents each setti
 | Own-transfer detection | `FINANCE_OWN_NAMES` | none |
 | Storage of originals | `FINANCE_STORAGE` (`local` or `s3`), `FINANCE_S3_*` | `local` volume |
 | Crypto prices | `FINANCE_PRICES_CRYPTO` (`off` or `kraken`) | `off` |
+| Exchange rates | `FX_SYNC` (`on` or `off`), `FX_API_URL`, `FX_PROVIDER` | `on`, `https://api.frankfurter.dev`, `ECB` |
 | Model inference | `FINANCE_LLM_*`, then a switch under Settings, Household | off |
 | OCR | `FINANCE_OCR*` (needs a Compose override, see `.env.example`) | on, `deu+fra+ita+eng` |
 
@@ -165,9 +166,12 @@ starts; [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-parser) has the checklist for
 ## Privacy
 
 Your data is stored on your own server (or in the S3 storage you configure). The app talks to your
-identity provider, and beyond that only to what you switch on: your S3 endpoint, Kraken's public
-price ticker, and your inference endpoint, for households that opted in. With a hosted inference
-provider, documents leave your server. Never attach real statements to issues: describe the layout,
+identity provider and, while it holds money in a currency other than CHF, to
+[Frankfurter](https://frankfurter.dev) for daily exchange rates: a currency, a date range and the
+rate source, no amounts, accounts or identifiers. `FX_SYNC=off` stops it, and `FX_API_URL` points
+it at your own instance. Beyond that it talks only to what you switch on: your S3 endpoint,
+Kraken's public price ticker, and your inference endpoint, for households that opted in. With a
+hosted inference provider, documents leave your server. Never attach real statements to issues: describe the layout,
 or make a sample with the [anonymiser](CONTRIBUTING.md#the-anonymiser), which runs on your machine
 (PDFs only, not CSV or camt.053 exports).
 

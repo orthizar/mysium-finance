@@ -32,8 +32,9 @@ interface Row {
 
 /**
  * The jobs a person may see. `jobs` has no row-level security (009), so this is the only scoping:
- * the household's own rows (never system-wide ones, which have no household), of the kinds listed
- * here, and a job about a document only when the caller can see that file. A job about somebody
+ * the household's own rows, of the kinds listed here, and a job about a document only when the
+ * caller can see that file. The one system-wide job listed is an unfinished or failed rate sync
+ * (RFC 0012), and only to somebody who sees an account in a foreign currency; it names nothing. A job about somebody
  * else's private document or a deleted one is left out entirely: even its kind and time are theirs.
  * Payloads are never returned. `blob-delete` is housekeeping that names no document: not listed.
  *
@@ -45,8 +46,10 @@ const visibleJobs = (tx: ReturnType<typeof txOf>, { householdId, userId }: Ctx) 
          coalesce(j.payload->>'fileId', '') as subject, coalesce(j.payload->>'scansOnly', 'false') = 'true' as weak, f.id as file_id, f.name as file_name
   from jobs j
   left join files f on f.id::text = j.payload->>'fileId' and f.household_id = ${householdId} and (f.private_to is null or f.private_to = ${userId})
-  where j.household_id = ${householdId}
-    and ((j.kind in ('parse', 'receipt', 'suggest-categories', 'extract') and f.id is not null) or j.kind = 'categorise')`;
+  where (j.household_id = ${householdId}
+      and ((j.kind in ('parse', 'receipt', 'suggest-categories', 'extract') and f.id is not null) or j.kind = 'categorise'))
+    or (j.household_id is null and j.kind = 'fx-sync' and j.status <> 'done'
+      and exists (select 1 from accounts a where a.household_id = ${householdId} and (a.private_to is null or a.private_to = ${userId}) and a.currency <> 'CHF'))`;
 
 export function jobRoutes(provider: ProviderInfo | null = null) {
   const app = new Hono<Env>();
@@ -66,6 +69,7 @@ export function jobRoutes(provider: ProviderInfo | null = null) {
         where (m.kind <> 'categorise' or m.status = 'failed')
           and (m.status <> 'done' or m.updated_at > now() - interval '7 days')
           and (m.status <> 'failed' or not exists (select 1 from mine l where l.kind = m.kind and l.subject = m.subject and l.id > m.id and (not l.weak or m.weak)))
+          and (m.kind <> 'fx-sync' or not exists (select 1 from jobs d where d.kind = 'fx-sync' and d.household_id is null and d.id > m.id))
       )
       select l.id::int as id, l.kind, l.requires, l.status, l.attempts, l.max_attempts, l.busy_count, l.error, l.file_id, l.file_name,
              (extract(epoch from l.run_after) * 1000)::float8 as run_after_ms,

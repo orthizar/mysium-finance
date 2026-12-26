@@ -25,6 +25,10 @@ x-server-env: &server-env
   FINANCE_OCR_DECODER_MEM_MB: ${FINANCE_OCR_DECODER_MEM_MB:-}
   # Crypto prices from Kraken's public ticker: off (default) or kraken (.env.example).
   FINANCE_PRICES_CRYPTO: ${FINANCE_PRICES_CRYPTO:-off}
+  # Daily exchange rates for foreign-currency accounts, from Frankfurter (.env.example). Empty keeps the defaults.
+  FX_SYNC: ${FX_SYNC:-on}
+  FX_API_URL: ${FX_API_URL:-}
+  FX_PROVIDER: ${FX_PROVIDER:-}
   # Model inference, off unless a provider is named (.env.example). Each household also has to opt in.
   FINANCE_LLM_PROVIDER: ${FINANCE_LLM_PROVIDER:-none}
   FINANCE_LLM_BASE_URL: ${FINANCE_LLM_BASE_URL:-}
