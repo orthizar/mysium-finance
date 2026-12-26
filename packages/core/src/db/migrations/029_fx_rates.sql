@@ -28,6 +28,8 @@ create table if not exists fx_history (
 -- ones (dated published_on) within the 10 days up to and including D, the newest; on the same day the
 -- entered one. Only rates everybody who sees the booking may see are candidates: shared ones, or ones
 -- private to the same person as the row (that one before the shared one of its day).
+-- Rows of one publication (a weekend's) may disagree when the provider was changed: the earliest day,
+-- the publication's own, decides, so the choice does not depend on the query plan.
 -- `amount_chf` is null without a rate. `t.*` is fixed when the view is created: a migration that adds
 -- a column to transactions creates the view again.
 create or replace view transactions_chf with (security_invoker = true) as
@@ -36,18 +38,18 @@ create or replace view transactions_chf with (security_invoker = true) as
   from transactions t
   left join lateral (
     select c.rate from (
-      select m.rate, m.as_of as day, 0 as origin, m.private_to is null as shared
+      select m.rate, m.as_of as day, 0 as origin, m.private_to is null as shared, m.as_of as on_day
       from fx_rates m
       where m.household_id = t.household_id and m.currency = t.currency
         and (m.private_to is null or m.private_to = t.private_to)
         and m.as_of between t.booking_date - 9 and t.booking_date
       union all
-      select h.rate, h.published_on, 1, true
+      select h.rate, h.published_on, 1, true, h.date
       from fx_history h
       where h.currency = t.currency and h.date between t.booking_date - 9 and t.booking_date
         and h.published_on >= t.booking_date - 9
     ) c
-    order by c.day desc, c.origin, c.shared
+    order by c.day desc, c.origin, c.shared, c.on_day
     limit 1
   ) x on t.currency <> 'CHF';
 --> statement-breakpoint

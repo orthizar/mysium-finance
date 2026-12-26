@@ -83,6 +83,23 @@ integration("exchange rates (migration 029, routes/fx.ts)", (database) => {
     expect(await h.value("2003-03-09")).toBe("6000");
   });
 
+  test("rows of one publication that disagree (a changed provider) are decided by the earliest day, however stored", async () => {
+    const h = await household();
+    await synced("2008-03-09", "0.8", "2008-03-07"); // the Sunday, stored first and from another source
+    await synced("2008-03-08", "0.85", "2008-03-07");
+    await synced("2008-03-07", "0.9");
+    expect(await h.value("2008-03-09")).toBe("9000");
+    expect(await h.value("2008-03-12")).toBe("9000");
+    // The same whatever plan reads the table: without the index the rows arrive as stored.
+    const [r] = await sql().begin(async (tx) => {
+      await tx`set local enable_indexscan = off`;
+      await tx`set local enable_indexonlyscan = off`;
+      await tx`set local enable_bitmapscan = off`;
+      return tx`select amount_chf::text as chf from transactions_chf where household_id = ${h.householdId} and booking_date = ${"2008-03-12"}`;
+    });
+    expect(r!.chf).toBe("9000");
+  });
+
   test("a carried rate older than 10 days does not count, however recent its row", async () => {
     const h = await household();
     for (const d of ["2004-03-10", "2004-03-11"]) await synced(d, "0.95", "2004-03-01");
