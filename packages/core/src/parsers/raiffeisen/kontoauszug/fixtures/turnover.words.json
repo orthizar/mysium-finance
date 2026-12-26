@@ -1,7 +1,7 @@
 {
   "synthetic": true,
   "generator": "hand",
-  "parser": "ch.kontoauszug",
+  "parser": "raiffeisen.kontoauszug",
   "name": "Kontoauszug_synthetic.pdf",
   "pages": [
     {

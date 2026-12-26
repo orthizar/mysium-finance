@@ -5,7 +5,7 @@
  * nothing is written.
  */
 import { closeEnough, sum } from "../parsers/common";
-import { compactLine, isTableHeader, ROWS } from "../parsers/ch/kontoauszug";
+import { compactLine, isTableHeader, ROWS } from "../parsers/bank-statement";
 import { isStatementHeader } from "../parsers/postfinance/rep";
 
 /** A printed number: `value` is scaled by 10^dp (Rappen when dp is 2). */
@@ -264,5 +264,7 @@ export const RULES: Record<string, Rule> = {
   "postfinance.cre": cre,
   "postfinance.dep": dep,
   "ch.lohnausweis": lohnausweis,
-  "ch.kontoauszug": kontoauszug,
+  "clientis.kontoauszug": kontoauszug,
+  "valiant.kontoauszug": kontoauszug,
+  "raiffeisen.kontoauszug": kontoauszug,
 };

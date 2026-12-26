@@ -1,7 +1,7 @@
 {
   "synthetic": true,
   "generator": "hand",
-  "parser": "ch.kontoauszug",
+  "parser": "clientis.kontoauszug",
   "name": "Kontoauszug_synthetic.pdf",
   "pages": [
     {
@@ -10,7 +10,7 @@
     }
   ],
   "words": [
-    {"page":1,"text":"Muster Bank AG","x0":72,"y0":32,"x1":128,"y1":40},
+    {"page":1,"text":"www.clientis.ch","x0":72,"y0":32,"x1":132,"y1":40},
     {"page":1,"text":"IBAN CH93 0076 2011 6238 5295 7","x0":72,"y0":52,"x1":196,"y1":60},
     {"page":1,"text":"MUSTER ANNA","x0":340,"y0":52,"x1":384,"y1":60},
     {"page":1,"text":"Anfangssaldo","x0":72,"y0":82,"x1":120,"y1":90},

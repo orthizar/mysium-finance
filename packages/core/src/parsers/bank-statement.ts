@@ -1,7 +1,7 @@
-import { validIban } from "../../../iban";
-import { lines, mergeWords, type PdfText, type Word } from "../../../pdf";
-import { box, check, isoDate, joinThousands, rappen, sum, text, total, type Check, type ParsedStatement, type ParsedTxn } from "../../common";
-import type { DocInput, Parser } from "../../contract";
+import { validIban } from "../iban";
+import { lines, mergeWords, type PdfText, type Word } from "../pdf";
+import { box, check, isoDate, joinThousands, rappen, sum, text, total, type Check, type ParsedStatement, type ParsedTxn } from "./common";
+import type { DocInput, Parser } from "./contract";
 
 /** Scans put the cells of one row a few points apart. */
 const rowsOf = (words: Word[]) => lines(words, 6).map((l) => mergeWords(l));
@@ -39,9 +39,9 @@ function splitDate(line: Word[]): Word[] {
 type Col = "debit" | "credit" | "saldo";
 
 /**
- * A bank's year-end account statement (Clientis and Valiant "Kontoabschluss", Raiffeisen
- * "Kontoauszug"): an opening balance, dated bookings, the turnover and the closing balance.
- * Columns are found from the header row on each page.
+ * The table every bank's year-end statement shares: an opening balance, dated bookings, the
+ * turnover and the closing balance. Columns are found from the header row on each page.
+ * Which bank a document is from is decided by each bank's parser (bankStatement below).
  */
 export function parseKontoauszug(pdf: PdfText): ParsedStatement {
   let cols: { name: Col; x1: number }[] = [];
@@ -211,23 +211,41 @@ export function parseKontoauszug(pdf: PdfText): ParsedStatement {
   };
 }
 
-/** By content only: these files are named by the bank's archive or by whoever scanned them. */
-function detect({ pdf }: DocInput) {
-  if (!pdf) return null;
-  const all = rowsOf(pdf.words).map((l) => compactLine(text(l)));
-  if (!all.some(isTableHeader) || !all.some((l) => ROWS.opening.test(l.replace(/^[^S]*/, "")))) return null;
-  if (all.some((l) => /Kontoabsch[lt]ussper/.test(l))) return { confidence: 0.9, reason: "account closing with its table" };
-  return all.some((l) => /raiffeisen/i.test(l)) && all.some((l) => ROWS.turnover.test(l))
-    ? { confidence: 0.9, reason: "Raiffeisen account statement with its table" }
-    : null;
+/**
+ * The lines above the table, on every page that has one: the bank's letterhead and the account.
+ * What stands in or below the table may name any bank, as a payee does.
+ */
+function letterhead(all: string[][]): string[] {
+  return all.flatMap((page) => page.slice(0, Math.max(0, page.findIndex(isTableHeader))));
 }
 
-export const parser: Parser = {
-  id: "ch.kontoauszug",
-  kind: "kontoauszug",
-  institution: "Clientis, Raiffeisen, Valiant",
-  country: "CH",
-  docType: "statement",
-  detect,
-  parse: (doc) => parseKontoauszug(doc.pdf!),
-};
+export interface Bank {
+  /** The directory and id: "<bank>.kontoauszug". Also the stored kind. */
+  kind: string;
+  institution: string;
+  /** How this bank names itself in its letterhead (spaces removed). */
+  mark: RegExp;
+  /** A row only this bank's layout has, so that another document of the bank is not claimed. */
+  layout: RegExp;
+}
+
+/** One bank's parser. Recognised by content only: the files are named by archives and scanners. */
+export function bankStatement({ kind, institution, mark, layout }: Bank): Parser {
+  function detect({ pdf }: DocInput) {
+    if (!pdf) return null;
+    const pages = pdf.pages.map((_, i) => rowsOf(pdf.words.filter((w) => w.page === i + 1)).map((l) => compactLine(text(l))));
+    const all = pages.flat();
+    const table = all.some(isTableHeader) && all.some((l) => ROWS.opening.test(l.replace(/^[^S]*/, "")));
+    if (!table || !all.some((l) => layout.test(l)) || !letterhead(pages).some((l) => mark.test(l))) return null;
+    return { confidence: 0.9, reason: `${institution} in the letterhead, with its statement table` };
+  }
+  return {
+    id: `${kind}.kontoauszug`,
+    kind,
+    institution,
+    country: "CH",
+    docType: "statement",
+    detect,
+    parse: (doc) => parseKontoauszug(doc.pdf!),
+  };
+}

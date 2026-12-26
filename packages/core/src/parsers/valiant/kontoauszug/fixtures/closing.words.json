@@ -1,7 +1,7 @@
 {
   "synthetic": true,
   "generator": "hand",
-  "parser": "ch.kontoauszug",
+  "parser": "valiant.kontoauszug",
   "name": "Kontoauszug_synthetic.pdf",
   "pages": [
     {
@@ -10,7 +10,7 @@
     }
   ],
   "words": [
-    {"page":1,"text":"Muster Bank AG","x0":72,"y0":32,"x1":128,"y1":40},
+    {"page":1,"text":"Valiant Bank AG","x0":72,"y0":32,"x1":132,"y1":40},
     {"page":1,"text":"IBAN CH93 0076 2011 6238 5295 7","x0":72,"y0":52,"x1":196,"y1":60},
     {"page":1,"text":"MUSTER ANNA","x0":340,"y0":52,"x1":384,"y1":60},
     {"page":1,"text":"Anfangssaldo","x0":72,"y0":82,"x1":120,"y1":90},
@@ -57,7 +57,7 @@
     {"page":1,"text":"2'500.00","x0":446,"y0":274,"x1":478,"y1":282},
     {"page":1,"text":"3'350.00","x0":519,"y0":274,"x1":551,"y1":282},
     {"page":1,"text":"Schlusssaldo","x0":112,"y0":292,"x1":160,"y1":300},
-    {"page":1,"text":"3'450.00","x0":519,"y0":292,"x1":551,"y1":300},
+    {"page":1,"text":"3'350.00","x0":519,"y0":292,"x1":551,"y1":300},
     {"page":1,"text":"Freundliche Grüsse","x0":72,"y0":322,"x1":144,"y1":330}
   ]
 }
