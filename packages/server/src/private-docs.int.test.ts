@@ -112,6 +112,22 @@ integration("health statements and salary certificates are private to the upload
     expect((await row(sql, id)).private_to).toBe(anna.userId);
   });
 
+  // A Pillar 3a certificate is a tax document, not a health or salary one; year-end statements are bank ones.
+  for (const path of ["ch/pillar3a/fixtures/certificate", "clientis/kontoauszug/fixtures/closing", "valiant/kontoauszug/fixtures/closing", "raiffeisen/kontoauszug/fixtures/turnover"]) {
+    test(`${path.split("/fixtures")[0]} is shared once read, as is what it created`, async () => {
+      const { sql } = db();
+      const call = api(sql);
+      const { a, b, anna, ben } = await pair(sql);
+      const id = await upload(sql, anna);
+      await parseFile(sql, id, extract(fixture(path)));
+      expect({ ...(await row(sql, id)) }).toEqual({ private_to: null, sharing: "auto" });
+      expect(await seen(sql, call, b, ben, id)).toMatchObject({ list: true, detail: 200, parses: 1 });
+      expect((await sql`select status from parses where file_id = ${id} and current`)[0]!.status).toBe("ok");
+      expect((await sql`select 1 from accounts where household_id = ${anna.householdId} and private_to is not null`).length).toBe(0);
+      expect((await call(a, "GET", `/files/${id}`)).json.privacy).toBeNull();
+    });
+  }
+
   test("a document uploaded before this stays as it was", async () => {
     const { sql } = db();
     const { a, anna } = await pair(sql);

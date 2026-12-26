@@ -29,6 +29,8 @@ const LABEL: Record<string, string> = {
   net: "Net (11)",
   withholdingTax: "Withholding tax (12)",
   taxYear: "Tax year",
+  provider: "Provider",
+  contributions: "Pillar 3a contributions",
   canton: "Canton",
   totalTaxValue: "Total tax value",
   grossRevenueA: "Revenue with withholding tax (A)",

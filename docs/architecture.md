@@ -32,7 +32,7 @@
    waits in `reparse_carry` until a later parse can place it; nothing is guessed.
 
 Documents that only confirm money already shown on a statement (single-booking
-confirmations, fund trade confirmations, interest closings, salary certificates, e-tax
+confirmations, fund trade confirmations, interest closings, salary certificates, Pillar 3a certificates, e-tax
 statements) are kept as **evidence** and never create bookings. Counting them would count the money twice. Fund data goes to `trades`
 and `holdings`. These and `fees` are kept twice when both documents print a depot number and the
 numbers differ, or they are private to different members. Without a number, a trade or fee is the
@@ -187,6 +187,9 @@ Photos (JPEG, PNG, HEIC, WebP) and image-only PDFs go through an optional OCR st
 `parse` job (`packages/core/src/ocr.ts`). It runs only when a PDF has no text layer, never for
 a PDF that has one.
 
+- **Shaded boxes are whitened.** A scanned PDF page is rendered in grey, and the background of
+  form and table cells set in grey (often a halftone) is removed before recognition
+  (`ocr-shading.ts`); pixels outside such a box are not changed. Photos are read as they are.
 - **Same output as the PDF extractor.** The engine returns words with boxes; they are scaled
   to PDF points (300 dpi assumed for photos) into the same `PdfText`, so parsers are untouched.
   Words below Tesseract confidence 30 are dropped, which makes totals fail rather than guess.
