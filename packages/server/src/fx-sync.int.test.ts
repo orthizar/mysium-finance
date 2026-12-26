@@ -2,7 +2,7 @@ import { frankfurterSource, fxSettings, jobs, withCtx, type FxSource } from "@fi
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { Hono } from "hono";
 
-import { enqueueFxSyncIfDue, FX_JOB, syncFxRates } from "./fx-job";
+import { enqueueFxSyncIfDue, FX_JOB, MAX_REQUESTS, runNextFxJob, syncFxRates } from "./fx-job";
 import type { Env } from "./identity";
 import { appOf, asOwner, integration, ownerMiddleware } from "./int-support";
 import { jobRoutes } from "./routes/jobs";
@@ -73,7 +73,7 @@ integration("exchange rate sync (migration 030, fx-job.ts)", (database) => {
   test("without foreign money nothing is queued and nothing is asked", async () => {
     await (await household("CHF")).book("2025-03-03");
     expect(await enqueueFxSyncIfDue(app())).toBe(false);
-    expect(await syncFxRates(app(), source, now("2025-03-10"))).toBe(0);
+    expect(await syncFxRates(app(), source, now("2025-03-10"))).toEqual({ days: 0, more: false });
     expect(asked).toEqual([]);
   });
 
@@ -82,7 +82,7 @@ integration("exchange rate sync (migration 030, fx-job.ts)", (database) => {
     const b = await household();
     await a.book("2025-03-10");
     await b.book("2025-03-08", b.userId); // a Saturday, private
-    expect(await syncFxRates(app(), source, now("2025-03-11"))).toBe(4);
+    expect(await syncFxRates(app(), source, now("2025-03-11"))).toEqual({ days: 4, more: false });
     expect(await stored()).toEqual([
       { date: "2025-03-08", published_on: "2025-03-07", rate: 0.907, provider: "ECB" },
       { date: "2025-03-09", published_on: "2025-03-07", rate: 0.907, provider: "ECB" },
@@ -92,7 +92,7 @@ integration("exchange rate sync (migration 030, fx-job.ts)", (database) => {
     // Only the currency, the range and the source leave the instance; the range starts 10 days early.
     expect(asked.map((q) => Object.fromEntries(q))).toEqual([{ providers: "ECB", base: "EUR", quotes: "CHF", from: "2025-02-26", to: "2025-03-11" }]);
     // Nothing is missing: nothing is asked.
-    expect(await syncFxRates(app(), source, now("2025-03-11"))).toBe(0);
+    expect(await syncFxRates(app(), source, now("2025-03-11"))).toMatchObject({ days: 0 });
     expect(asked.length).toBe(1);
   });
 
@@ -100,9 +100,9 @@ integration("exchange rate sync (migration 030, fx-job.ts)", (database) => {
     const a = await household();
     await a.book("2025-03-07"); // a Friday
     publishedUntil = "2025-03-07";
-    expect(await syncFxRates(app(), source, now("2025-03-09"))).toBe(1); // Sunday: the weekend is open
+    expect(await syncFxRates(app(), source, now("2025-03-09"))).toMatchObject({ days: 1 }); // Sunday: the weekend is open
     publishedUntil = "2025-03-10";
-    expect(await syncFxRates(app(), { ...source, provider: "SNB" }, now("2025-03-11"))).toBe(3); // Tuesday before publication
+    expect(await syncFxRates(app(), { ...source, provider: "SNB" }, now("2025-03-11"))).toMatchObject({ days: 3 }); // Tuesday before publication
     expect((await stored()).map((r) => [r.date, r.published_on, r.provider])).toEqual([
       ["2025-03-07", "2025-03-07", "ECB"],
       ["2025-03-08", "2025-03-07", "SNB"],
@@ -119,9 +119,9 @@ integration("exchange rate sync (migration 030, fx-job.ts)", (database) => {
     await a.book("2023-03-10");
     await syncFxRates(app(), source, now("2025-03-10"));
     expect(asked.map((q) => [q.get("from"), q.get("to")])).toEqual([
-      ["2023-02-28", "2024-03-18"],
-      ["2024-02-28", "2025-03-10"],
-      ["2025-02-27", "2025-03-10"], // the day left over
+      ["2024-02-29", "2025-03-10"], // newest first
+      ["2023-03-01", "2024-03-19"],
+      ["2023-02-28", "2023-03-20"], // the day left over
     ]);
     const rows = await stored();
     expect(rows.length).toBe((Date.parse("2025-03-10") - Date.parse("2023-03-10")) / 86_400_000 + 1);
@@ -168,6 +168,64 @@ integration("exchange rate sync (migration 030, fx-job.ts)", (database) => {
     expect(await stored("EUR")).toEqual([]);
   });
 
+  test("a day whose publication is more than 9 days older is not stored", async () => {
+    await (await household()).book("2025-03-03");
+    const row = (date: string) => ({ date, base: "EUR", quote: "CHF", rate: 0.9 });
+    answer = () => Response.json([row("2025-03-03"), row("2025-03-20")]);
+    await syncFxRates(app(), source, now("2025-03-20"));
+    const days = (await stored()).map((r) => r.date);
+    expect(days.slice(-3)).toEqual(["2025-03-11", "2025-03-12", "2025-03-20"]);
+    expect(days.length).toBe(11); // the 3rd to the 12th, and the 20th
+  });
+
+  test("a failing old range does not block newer rates", async () => {
+    await (await household()).book("2023-03-10");
+    answer = (q) => (q.get("to")! < "2025-01-01" ? new Response("down", { status: 503 }) : Response.json([{ date: q.get("to"), base: "EUR", quote: "CHF", rate: 0.9 }, { date: "2025-03-03", base: "EUR", quote: "CHF", rate: 0.9 }]));
+    await expect(syncFxRates(app(), source, now("2025-03-10"))).rejects.toThrow("HTTP 503");
+    expect((await stored()).at(-1)!.date).toBe("2025-03-10");
+    expect(asked.length).toBe(3); // the range after the failing one is still asked
+  });
+
+  test("an empty answer is an error, not silence", async () => {
+    await (await household()).book("2025-03-03");
+    answer = () => Response.json([]);
+    await expect(syncFxRates(app(), source, now("2025-03-04"))).rejects.toThrow("exchange rates: the source has no rates");
+  });
+
+  test("a run makes a bounded number of requests, newest first across currencies, and says when more is left", async () => {
+    await (await household("EUR")).book("2000-01-03");
+    await (await household("USD")).book("2025-03-03");
+    publishedUntil = "2025-03-10";
+    expect((await syncFxRates(app(), source, now("2025-03-10"))).more).toBe(true);
+    expect(asked.length).toBe(MAX_REQUESTS);
+    expect(asked.slice(0, 2).map((q) => q.get("base")).sort()).toEqual(["EUR", "USD"]);
+    expect((await stored()).at(-1)!.date).toBe("2025-03-10");
+  });
+
+  test("a stopping worker abandons the run without spending an attempt", async () => {
+    await (await household()).book("2025-03-03");
+    await enqueueFxSyncIfDue(app());
+    const stop = new AbortController();
+    stop.abort();
+    expect(await runNextFxJob(app(), source, stop.signal)).toBe(true);
+    expect(asked).toEqual([]);
+    expect((await sql()`select status, attempts from jobs`)[0]).toMatchObject({ status: "queued", attempts: 0 });
+  });
+
+  test("the sync has a loop of its own, and a run that left work queues the next without waiting a day", async () => {
+    await (await household()).book("2000-01-03");
+    await enqueueFxSyncIfDue(app());
+    expect(await jobs.claim(app(), "cpu", { except: [FX_JOB] })).toBeUndefined();
+    expect(await runNextFxJob(app(), source)).toBe(true);
+    expect(await runNextFxJob(app(), source)).toBe(false);
+    expect((await sql()`select status from jobs`).map((r) => r.status)).toEqual(["done"]);
+    expect(await enqueueFxSyncIfDue(app())).toBe(true);
+    // Switched off: what is still queued is finished without a request.
+    asked.length = 0;
+    expect(await runNextFxJob(app(), null)).toBe(true);
+    expect(asked).toEqual([]);
+  });
+
   test("queued once a day, and again at once when something older arrives", async () => {
     const a = await household();
     await a.book("2025-03-03");
@@ -196,11 +254,28 @@ integration("exchange rate sync (migration 030, fx-job.ts)", (database) => {
       const web = new Hono<Env>();
       web.use("*", ownerMiddleware(sql()));
       web.route("/v1", jobRoutes());
-      return ((await (await web.request("/v1/jobs", { headers: { "x-owner": owner } })).json()) as { jobs: { kind: string; status: string; problem: string }[] }).jobs.map((j) => [j.kind, j.status, j.problem]);
+      const res = await web.request("/v1/jobs", { headers: { "x-owner": owner } });
+      return ((await res.json()) as { jobs: { kind: string; status: string; problem: string; updatedAt: string | null }[] }).jobs.map((j) => {
+        expect(j.updatedAt).toBeNull(); // when the instance last asked is what others did
+        return [j.kind, j.status, j.problem];
+      });
+    };
+    const retry = async (owner: string) => {
+      const web = new Hono<Env>();
+      web.use("*", ownerMiddleware(sql()));
+      web.route("/v1", jobRoutes());
+      return (await web.request(`/v1/jobs/${job!.id}/retry`, { method: "POST", headers: { "x-owner": owner } })).status;
     };
     expect(await listed(eur.owner)).toEqual([[FX_JOB, "waiting", "rates_unavailable"]]);
     expect(await listed(chf.owner)).toEqual([]);
     await sql()`update jobs set status = 'failed'`;
+    expect(await listed(eur.owner)).toEqual([[FX_JOB, "failed", "rates_unavailable"]]);
+    // The job is the instance's: no household queues it again.
+    expect([await retry(eur.owner), await retry(chf.owner)]).toEqual([404, 404]);
+    expect((await sql()`select status from jobs`)[0]!.status).toBe("failed");
+    // A foreign phone payment on a franc account is foreign money too.
+    await sql()`update transactions set currency = 'EUR' where household_id = ${eur.householdId}`;
+    await sql()`update accounts set currency = 'CHF' where household_id = ${eur.householdId}`;
     expect(await listed(eur.owner)).toEqual([[FX_JOB, "failed", "rates_unavailable"]]);
     // A later run has overtaken it, also once that run is done and no longer listed.
     await sql()`insert into jobs (kind, payload, requires, status) values (${FX_JOB}, '{}'::jsonb, 'cpu', 'done')`;

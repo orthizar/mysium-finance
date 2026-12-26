@@ -34,7 +34,8 @@ interface Row {
  * The jobs a person may see. `jobs` has no row-level security (009), so this is the only scoping:
  * the household's own rows, of the kinds listed here, and a job about a document only when the
  * caller can see that file. The one system-wide job listed is an unfinished or failed rate sync
- * (RFC 0012), and only to somebody who sees an account in a foreign currency; it names nothing. A job about somebody
+ * (RFC 0012), and only to somebody who sees money in a foreign currency; it names nothing, says no
+ * time, and nobody can queue it again. A job about somebody
  * else's private document or a deleted one is left out entirely: even its kind and time are theirs.
  * Payloads are never returned. `blob-delete` is housekeeping that names no document: not listed.
  *
@@ -49,7 +50,8 @@ const visibleJobs = (tx: ReturnType<typeof txOf>, { householdId, userId }: Ctx) 
   where (j.household_id = ${householdId}
       and ((j.kind in ('parse', 'receipt', 'suggest-categories', 'extract') and f.id is not null) or j.kind = 'categorise'))
     or (j.household_id is null and j.kind = 'fx-sync' and j.status <> 'done'
-      and exists (select 1 from accounts a where a.household_id = ${householdId} and (a.private_to is null or a.private_to = ${userId}) and a.currency <> 'CHF'))`;
+      and (exists (select 1 from accounts a where a.household_id = ${householdId} and (a.private_to is null or a.private_to = ${userId}) and a.currency <> 'CHF')
+        or exists (select 1 from transactions t where t.household_id = ${householdId} and (t.private_to is null or t.private_to = ${userId}) and t.currency <> 'CHF')))`;
 
 export function jobRoutes(provider: ProviderInfo | null = null) {
   const app = new Hono<Env>();
@@ -107,7 +109,7 @@ export function jobRoutes(provider: ProviderInfo | null = null) {
         attempts: r.attempts,
         maxAttempts: r.max_attempts,
         nextRun: waiting && r.run_after_ms > r.now_ms ? new Date(r.run_after_ms).toISOString() : null,
-        updatedAt: r.kind === "categorise" ? null : new Date(r.updated_ms).toISOString(),
+        updatedAt: r.kind === "categorise" || r.kind === "fx-sync" ? null : new Date(r.updated_ms).toISOString(),
         document: r.file_id ? { id: r.file_id, name: r.file_name! } : null,
       };
     });
@@ -125,8 +127,9 @@ export function jobRoutes(provider: ProviderInfo | null = null) {
     const tx = txOf(c);
     // Two retries (of this job or of another one for the same document) take turns.
     await lockJobs(tx, ctx.householdId);
-    const [job] = await tx`select status from (${visibleJobs(tx, ctx)}) m where id = ${id}`;
-    if (!job) return fail(c, "not_found");
+    const [job] = await tx`select status, kind from (${visibleJobs(tx, ctx)}) m where id = ${id}`;
+    // The rate sync is the instance's, not this household's: the next daily run is its retry.
+    if (!job || job.kind === "fx-sync") return fail(c, "not_found");
     if (job.status === "done") return fail(c, "no_change");
     if (job.status !== "failed") return c.json({ queued: false });
     const done = await tx`

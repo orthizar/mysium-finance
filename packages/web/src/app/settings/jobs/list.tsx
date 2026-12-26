@@ -126,7 +126,7 @@ export function Jobs({ initial }: { initial: JobList }) {
                       </Link>
                     )}
                   </div>
-                  {j.status === "failed" && (
+                  {j.status === "failed" && j.kind !== "fx-sync" && (
                     <Button disabled={retrying !== undefined} onClick={() => retry(j)} aria-label={`Try again: ${kindText(j.kind)} ${j.document?.name ?? ""}`}>
                       {retrying === j.id ? "Queuing…" : "Try again"}
                     </Button>

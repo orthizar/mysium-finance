@@ -292,11 +292,13 @@ author and then converts only that member's private bookings. No total reads the
 
 **Sync** (`packages/server/src/fx-job.ts`, `FX_SYNC`, `FX_API_URL`, `FX_PROVIDER`). One `fx-sync`
 job for the instance, queued by the worker daily and after an import with older dates, only while
-there is foreign money. It learns the earliest day per currency through `fx_needs()` (currency and
-date, nothing else), asks Frankfurter for the days not yet stored, a year per request, and never
-changes a stored day. A day is stored once the answer holds a publication on or after it. A failed
-or malformed answer stores nothing, is retried by the queue and is listed on the jobs screen for
-people with a foreign account.
+there is foreign money. The worker runs it in a loop beside the job loop. It learns the earliest day
+per currency through `fx_needs()` (currency and date, nothing else), asks Frankfurter for the days
+not yet stored, newest first, a year per request and 12 requests per run (the rest follows with the
+next run), and never changes a stored day. A day is stored once the answer holds a publication on or
+after it, and only with one at most 9 days older. A failed, malformed or empty answer stores nothing,
+does not stop the other ranges, is retried by the queue and is listed on the jobs screen for people
+with foreign money; they cannot retry it themselves, since it is the instance's.
 
 ## Categorising
 
