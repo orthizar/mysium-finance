@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fromBarcodes, looksLikeTaxStatement, mayHaveSheets } from "./parsers/ch/ech0196/source";
 import { extractWords, type PdfText, type Word } from "./pdf";
 import { readAttachments } from "./attachments";
+import { readPgm, whitenShading, writePgm } from "./ocr-shading";
 import { OCR_TIMEOUT_MS, run } from "./run";
 
 export { childEnv, MAX_OUTPUT_BYTES, OCR_TIMEOUT_MS, run } from "./run";
@@ -47,9 +48,10 @@ export interface OcrEngine {
   /**
    * Rasterise one page (1-based) of a PDF of the given size, at OCR_DPI or lower so the longest
    * side stays within MAX_RASTER_PX. `dpi` is the resolution actually used. Pages are done one
-   * at a time so that only one PNG is in memory. It must give up by `deadline` (epoch ms).
+   * at a time so that only one raster is in memory. It must give up by `deadline` (epoch ms).
+   * `forOcr` gives a grey raster with the shading of boxes removed; without it the page is as printed.
    */
-  rasterisePage(pdf: Uint8Array, page: number, size: PageSize, deadline: number): Promise<{ bytes: Uint8Array; ext: string; dpi: number }>;
+  rasterisePage(pdf: Uint8Array, page: number, size: PageSize, deadline: number, forOcr?: boolean): Promise<{ bytes: Uint8Array; ext: string; dpi: number }>;
 }
 
 /** Longest raster side in pixels: A4 at 300 dpi is 3508. A huge MediaBox is scaled down to this. */
@@ -361,7 +363,7 @@ export class TesseractEngine implements OcrEngine {
     });
   }
 
-  async rasterisePage(pdf: Uint8Array, page: number, size: PageSize, deadline: number) {
+  async rasterisePage(pdf: Uint8Array, page: number, size: PageSize, deadline: number, forOcr = false) {
     // The page size comes from pdf.js, which already read the document; a page without a usable
     // size fails (and the document goes to review) rather than being read at a guessed dpi.
     const longest = Math.max(size.width, size.height);
@@ -373,14 +375,18 @@ export class TesseractEngine implements OcrEngine {
       // uses, even when it disagrees with pdf.js (CropBox, rotation, UserUnit). The target is
       // OCR_DPI for the pdf.js size, at most MAX_RASTER_PX.
       const target = Math.max(1, Math.min(MAX_RASTER_PX, Math.round((longest * OCR_DPI) / PT)));
-      const cmd = ["pdftoppm", "-f", String(page), "-l", String(page), "-png", "-singlefile", "-scale-to", String(target), join(dir, "in.pdf"), outFile];
+      const cmd = ["pdftoppm", "-f", String(page), "-l", String(page), forOcr ? "-gray" : "-png", "-singlefile", "-scale-to", String(target), join(dir, "in.pdf"), outFile];
       const r = await run(cmd, timeLeft(deadline));
       if (r.code !== 0) throw new Error("pdftoppm failed: " + r.err.slice(0, 200));
       // The dpi that maps the raster back onto the pdf.js page comes from the pixels actually rendered.
-      const out = await pngSize(outFile + ".png");
+      const file = outFile + (forOcr ? ".pgm" : ".png");
+      let bytes: Uint8Array = new Uint8Array(await Bun.file(file).arrayBuffer());
+      const grey = forOcr ? readPgm(bytes) : undefined;
+      const out = grey ?? (await pngSize(file));
       if (Math.max(out.width, out.height) > MAX_RASTER_PX) throw new Error(`page ${page} rendered at ${out.width} x ${out.height} pixels, over the limit`);
+      if (grey) bytes = writePgm(whitenShading(grey));
       const dpi = (Math.max(out.width, out.height) * PT) / longest;
-      return { bytes: new Uint8Array(await Bun.file(outFile + ".png").arrayBuffer()), ext: "png", dpi };
+      return { bytes, ext: forOcr ? "pgm" : "png", dpi };
     });
   }
 }
@@ -472,7 +478,7 @@ export async function extractDocument(
       for (let n = 1; n <= pdf.pages.length; n++) {
         if (Date.now() >= deadline)
           return { pdf: { pages: pdf.pages, words: [] }, ocr: false, note: `OCR stopped at page ${n} of ${pdf.pages.length}: over the time limit per document` };
-        const img = await engine.rasterisePage(bytes, n, pdf.pages[n - 1]!, deadline); // one page at a time
+        const img = await engine.rasterisePage(bytes, n, pdf.pages[n - 1]!, deadline, true); // one page at a time
         ocr.push({ ...(await engine.recognise(img.bytes, img.ext, deadline)), dpi: img.dpi });
       }
       return { pdf: toPdfText(ocr), ocr: true };

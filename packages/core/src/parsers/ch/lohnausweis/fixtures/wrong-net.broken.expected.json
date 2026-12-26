@@ -15,8 +15,7 @@
     "social": 460000,
     "pension": 1050000,
     "pensionBuyIn": 0,
-    "net": 7190000,
-    "withholdingTax": 0
+    "net": 7190000
   },
   "trades": [],
   "holdings": [],
@@ -60,6 +59,13 @@
     },
     {
       "name": "Ziffer headings in order",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "figures only on recognised Ziffer rows",
       "expected": 0,
       "actual": 0,
       "unit": "count",
