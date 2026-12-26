@@ -27,6 +27,52 @@ describe("whitenShading", () => {
     expect(at(whitenShading(image), 790, 312)).toBe(255);
   });
 
+  /** Two "characters" of 3 px strokes in a shaded box, in the given ink grey. */
+  const inked = (shade: number, ink: number) => {
+    const p = page();
+    p.fill(700, 300, 180, 24, () => shade);
+    for (const x of [840, 848, 856]) p.fill(x, 305, 3, 14, () => ink);
+    p.fill(840, 311, 19, 3, () => ink);
+    return p;
+  };
+
+  test("a box with light text keeps it", () => {
+    for (const [shade, ink] of [[120, 255], [170, 255], [205, 255], [225, 255]] as const) {
+      const { image } = inked(shade, ink);
+      expect(whitenShading(image).pixels).toEqual(image.pixels);
+    }
+  });
+
+  test("light print in thin strokes on a halftone is kept", () => {
+    const { image, fill } = page();
+    fill(700, 300, 180, 24, (i, j) => ((i + j) % 2 ? 200 : 140));
+    for (const x of [830, 838, 846, 854]) fill(x, 305, 2, 14, () => 255);
+    fill(830, 311, 26, 3, () => 255);
+    expect(whitenShading(image).pixels).toEqual(image.pixels);
+  });
+
+  test("a box with grey or faint ink is left alone", () => {
+    for (const [shade, ink] of [[215, 135], [225, 140], [215, 180], [200, 150]] as const) {
+      const { image } = inked(shade, ink);
+      expect(whitenShading(image).pixels).toEqual(image.pixels);
+    }
+  });
+
+  test("grey ink beside black ink is not erased", () => {
+    const p = inked(215, 135);
+    p.fill(710, 305, 4, 14, () => 0);
+    expect(whitenShading(p.image).pixels).toEqual(p.image.pixels);
+  });
+
+  test("black ink on dark and light shading is still cleared around", () => {
+    for (const shade of [160, 205, 230]) {
+      const { image, at } = inked(shade, 20);
+      const out = whitenShading(image);
+      expect(at(out, 720, 312)).toBe(255);
+      expect(at(out, 841, 308)).toBeLessThan(shade / 2);
+    }
+  });
+
   test("a page without boxes is unchanged: text, full-width bands, pictures, outside a box", () => {
     const { image, fill } = page();
     for (let x = 60; x < 900; x += 14) fill(x, 100, 3, 14, () => 0); // a line of thin strokes
