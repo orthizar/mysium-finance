@@ -20,6 +20,8 @@ const SKIP = [
   /^[A-Z]{2}\d{2}[A-Z0-9 ]{10,}$/,
   /^(ABSENDER|EMPFÄNGER|MITTEILUNGEN|REFERENZEN|AUFTRAGGEBER|ZAHLUNGSZWECK):?$/i,
   /^\d[\d ]{8,}$/,
+  // Not a name: how a Yuh transfer is labelled.
+  /^Transfer$/i,
 ];
 
 export function counterparty(text: string, details: string[]): string {
