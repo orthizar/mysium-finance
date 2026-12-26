@@ -1,3 +1,12 @@
+---
+boilerplate:
+  - "Zinsabrechnung vom {d} bis zum {d}"
+  - "^ IBAN : {b} - Währung : {*}"
+  - "^ Datum Habenzins Sollzins"
+  - "^ Total {*} $"
+  - "^ Kontostand {n} $"
+  - "Swissquote Bank"
+---
 # swissquote.interest
 
 Interest statement of Swissquote (and Yuh), one page per currency. Evidence only.
@@ -8,7 +17,5 @@ tax = total, and for foreign currencies total × rate = CHF. "Kontostand" has no
 ## Tolerances
 
 One Rappen on the conversion: the CHF figure is rounded and the printed rate has five decimals.
-
-The anonymiser has no rule for this layout yet: do not share a real document; write fixtures by hand with invented values.
 
 Fixtures in `fixtures/` are synthetic and dedicated to the public domain under CC0-1.0.

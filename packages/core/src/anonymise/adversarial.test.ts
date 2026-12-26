@@ -129,3 +129,61 @@ test("7: the command line prints no directory", () => {
   });
   expect(codes).toEqual([0, 1, 1]);
 });
+
+const words = (out: Word[]) => out.map((x) => x.text).join(" ");
+const EVIDENCE = {
+  "swissquote.dividends": "swissquote/dividends/fixtures/statement",
+  "swissquote.interest": "swissquote/interest/fixtures/statement",
+  "swissquote.portfolio": "swissquote/portfolio/fixtures/statement",
+  "revolut.crypto": "revolut/crypto/fixtures/statement",
+};
+
+test("8: Swissquote and Revolut layouts keep no holder, security, coin or depot number", () => {
+  for (const [id, path] of Object.entries(EVIDENCE)) {
+    const pdf = plus(fixture(path), w("Kunde: 7654321 - Zurbriggen Xaver", 300, 500));
+    for (let seed = 0; seed < 5; seed++) {
+      const { fixture: out, expected } = anonymise(pdf, id, seed);
+      expect(expected.reconciled).toBe(true);
+      // The synthetic IBANs hold "1234567" themselves, so the depot number is matched as a word.
+      expect(words(out.words)).not.toMatch(/Zurbriggen|Xaver|7654321|SWQ|AAA|BBB|\b1234567\b|Muster Aktien|Muster Coin|IE0000000002/);
+    }
+  }
+});
+
+test("8: a Revolut statement's dates move and stay written out; a coin gets a made-up symbol", () => {
+  const { fixture: out, expected } = anonymise(fixture(EVIDENCE["revolut.crypto"]), "revolut.crypto", 1);
+  expect(words(out.words)).toMatch(/Period [A-Z][a-z]{2} \d{1,2}, \d{4} - [A-Z][a-z]{2} \d{1,2}, \d{4}/);
+  expect(words(out.words)).not.toContain("Dec 31, 2025");
+  if (expected.kind !== "evidence") throw new Error("not evidence");
+  expect(expected.holdings.map((h) => h.isin)).toEqual(["crypto:ZZA"]);
+});
+
+/** The pillar 3a form with its figure column and heading letter-spaced, as a scan's text layer has them. */
+function scanned(): PdfText {
+  const base = fixture("ch/pillar3a/fixtures/certificate");
+  return {
+    pages: base.pages,
+    words: base.words.flatMap((x) => {
+      if (x.text === "Jahr - Année - Anno") return [{ ...x, text: "J a h r - A n n a o - A n n o" }];
+      if (x.x0 < 500) return [x];
+      const step = (x.x1 - x.x0) / x.text.length;
+      return [...x.text].map((text, i) => ({ ...x, text, x0: x.x0 + i * step, x1: x.x0 + (i + 1) * step }));
+    }),
+  };
+}
+
+test("9: a scanned 3a certificate with letter-spaced figures can be anonymised", () => {
+  for (let seed = 0; seed < 5; seed++) {
+    const { fixture: out, expected } = anonymise(scanned(), "ch.pillar3a", seed);
+    expect(expected.reconciled).toBe(true);
+    expect(words(out.words)).not.toMatch(/4'000\.00|2'500\.00|6'500\.00|2025/);
+    expect(words(out.words)).toContain("Jahr - Année - Anno");
+  }
+});
+
+test("10: letters spaced wide apart do not get one placeholder per letter of the alphabet", () => {
+  const spelled = [..."ANNANANNA"].map((c, i) => w(c, 60 + i * 30, 500));
+  const out = anonymise(plus(fixture(PARSERS["postfinance.rep"]), ...spelled), "postfinance.rep", 1).fixture.words.filter((x) => x.y1 === 500);
+  expect(out.length).toBe(spelled.length);
+  expect(new Set(out.map((x) => x.text)).size).toBe(spelled.length);
+});
