@@ -40,7 +40,7 @@ The fixtures and tests are synthetic. What still needs real (anonymised) samples
 | Yuh statements | 28 of 28 read: 12 in francs reconcile, 16 in foreign currency wait in review ([#207](https://github.com/orthizar/mysium-finance/issues/207)) |
 | Swissquote and Revolut crypto documents | 8 of 8 reconcile; some assumptions are unverified ([#212](https://github.com/orthizar/mysium-finance/issues/212)) |
 | Salary certificate | A real text-layer certificate reconciled, and real certificates that failed the heading-order check now do; one real scan was rejected by its own checks, and the later shading removal has not been tried on it ([#68](https://github.com/orthizar/mysium-finance/issues/68)) |
-| Health benefit statements | Visana 31 of 31 and SWICA 17 of 17 reconcile; the tiers payant layout is assumed, and a layout with several insured persons is untested ([#21](https://github.com/orthizar/mysium-finance/issues/21)) |
+| Health benefit statements | One real statement each from Visana and SWICA passes all its checks; the tiers payant layout is assumed, and a layout with several insured persons is untested ([#21](https://github.com/orthizar/mysium-finance/issues/21)) |
 | Pillar 3a certificate | 2 of 2 reconcile, one insurer only; no bank foundation's seen ([#217](https://github.com/orthizar/mysium-finance/issues/217)) |
 | eCH-0196 e-tax statement, fund depot numbers | Fixed for real documents that went to review or lost the depot number; no file count reported ([#116](https://github.com/orthizar/mysium-finance/issues/116)) |
 | Booking a scanned account statement; HEIC and WebP photos | Not tried on real scans or photos |
