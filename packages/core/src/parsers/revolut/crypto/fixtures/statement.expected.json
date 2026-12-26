@@ -1,0 +1,114 @@
+{
+ "kind": "evidence",
+ "doc": "revolut_crypto",
+ "fields": {
+  "periodStart": "2025-01-01",
+  "periodEnd": "2025-12-31",
+  "openingValue": 15000,
+  "total": 120000
+ },
+ "trades": [],
+ "holdings": [
+  {
+   "date": "2025-12-31",
+   "isin": "crypto:AAA",
+   "name": "Muster Coin",
+   "currency": "CHF",
+   "units": 2,
+   "price": 600,
+   "value": 120000,
+   "box": {
+    "page": 1,
+    "x0": 60,
+    "y0": 362,
+    "x1": 535,
+    "y1": 370
+   }
+  }
+ ],
+ "boxes": [
+  {
+   "label": "total",
+   "box": {
+    "page": 1,
+    "x0": 60,
+    "y0": 312,
+    "x1": 535,
+    "y1": 320
+   }
+  }
+ ],
+ "date": "2025-12-31",
+ "account": "Revolut Crypto MUSTER ANNA",
+ "checks": [
+  {
+   "name": "closing values of the coins = total",
+   "expected": 120000,
+   "actual": 120000,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "opening values of the coins = total",
+   "expected": 15000,
+   "actual": 15000,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "portfolio values = crypto value",
+   "expected": 120000,
+   "actual": 120000,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "crypto value = closing total",
+   "expected": 120000,
+   "actual": 120000,
+   "unit": "money",
+   "ok": true,
+   "kind": "total"
+  },
+  {
+   "name": "coins where opening − out + in differs from closing",
+   "expected": 0,
+   "actual": 0,
+   "unit": "count",
+   "ok": true
+  },
+  {
+   "name": "portfolio rows that differ from the summary",
+   "expected": 0,
+   "actual": 0,
+   "unit": "count",
+   "ok": true
+  },
+  {
+   "name": "coins still held that are in the portfolio",
+   "expected": 1,
+   "actual": 1,
+   "unit": "count",
+   "ok": true
+  },
+  {
+   "name": "statement period found",
+   "expected": 1,
+   "actual": 1,
+   "unit": "count",
+   "ok": true
+  },
+  {
+   "name": "account holder found",
+   "expected": 1,
+   "actual": 1,
+   "unit": "count",
+   "ok": true
+  }
+ ],
+ "reconciled": true,
+ "txns": []
+}

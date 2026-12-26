@@ -39,12 +39,12 @@ export default async function Investments() {
         </Section>
       ) : (
         <>
-          <Section title="Funds">
+          <Section title="Holdings">
             <p className="text-sm text-muted-foreground">
               Units come from your latest holdings statement. Fund prices come only from statements, manual entry and CSV import.
             </p>
             {data.positions.length === 0 ? (
-              <Empty title="No holdings yet">Upload a depot holdings statement.</Empty>
+              <Empty title="No holdings yet">Upload a depot, portfolio or crypto statement.</Empty>
             ) : (
               <>
                 <p className="mt-2 text-2xl font-semibold tabular-nums">{money(data.total)}</p>
@@ -62,7 +62,7 @@ export default async function Investments() {
                         <span className="tabular-nums">{p.value === null ? "no value" : money(p.value)}</span>
                       </p>
                       <p className="break-all text-xs text-muted-foreground">
-                        {p.instrument.slice("isin:".length)}
+                        {p.instrument.replace(/^(isin|crypto|crypto-value):/, "")}
                         {p.account && ` · depot ${p.account}`} · {p.units} units as of {day(p.statement_date)}
                       </p>
                       <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
