@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/orthizar/mysium-finance/compare/v0.8.0...v0.8.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **core:** read salary certificates with page footers and margin noise ([#201](https://github.com/orthizar/mysium-finance/issues/201)) ([786979a](https://github.com/orthizar/mysium-finance/commit/786979aa9351d81e87fbe7e7bef108939754d086))
+
 ## [0.8.0](https://github.com/orthizar/mysium-finance/compare/v0.7.0...v0.8.0) (2026-12-25)
 
 
