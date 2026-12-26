@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "86a48ada-2cb4-4178-84da-d98ddd540ed7",
+  "id": "0fe1d56c-33fc-4d77-b99b-4f76dca3c3c9",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -138,6 +138,45 @@
         "n|type|public.files",
         "n|rel|public.files_pkey",
         "n|rel|public.files_household_id_sha256_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "fx_history"
+      ],
+      "writes": [
+        "s|tbl|public.fx_history",
+        "n|tbl|public.fx_history",
+        "e|tbl|public.fx_history",
+        "n|rel|public.fx_history",
+        "n|type|public.fx_history",
+        "n|rel|public.fx_history_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "fx_rates"
+      ],
+      "writes": [
+        "s|tbl|public.fx_rates",
+        "n|tbl|public.fx_rates",
+        "e|tbl|public.fx_rates",
+        "n|rel|public.fx_rates",
+        "n|type|public.fx_rates",
+        "n|rel|public.fx_rates_pkey",
+        "n|rel|public.fx_rates_day_key"
       ],
       "reads": [
         "n|sch|public"
@@ -1541,6 +1580,52 @@
       "statementTarget": [
         "table",
         "public",
+        "fx_rates"
+      ],
+      "writes": [
+        "s|fk|public.fx_rates.fx_rates_household_id_fkey",
+        "n|fk|public.fx_rates.fx_rates_household_id_fkey",
+        "e|fk|public.fx_rates.fx_rates_household_id_fkey",
+        "n|con|public.fx_rates.fx_rates_household_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.fx_rates",
+        "n|sch|public",
+        "n|tbl|public.households",
+        "n|sch|public",
+        "n|col|public.fx_rates.household_id",
+        "n|col|public.households.id",
+        "e|uniqueness|public.households.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "fx_rates"
+      ],
+      "writes": [
+        "s|fk|public.fx_rates.fx_rates_private_to_fkey",
+        "n|fk|public.fx_rates.fx_rates_private_to_fkey",
+        "e|fk|public.fx_rates.fx_rates_private_to_fkey",
+        "n|con|public.fx_rates.fx_rates_private_to_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.fx_rates",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.fx_rates.private_to",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
         "goals"
       ],
       "writes": [
@@ -2566,6 +2651,18 @@
     {
       "schema": "public",
       "name": "files",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "fx_history",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "fx_rates",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
@@ -3684,6 +3781,149 @@
       "type": "text",
       "typeSchema": null,
       "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fx_history",
+      "name": "currency",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fx_history",
+      "name": "date",
+      "type": "date",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fx_history",
+      "name": "rate",
+      "type": "numeric(20,10)",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fx_history",
+      "name": "published_on",
+      "type": "date",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fx_history",
+      "name": "provider",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fx_rates",
+      "name": "id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "gen_random_uuid()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fx_rates",
+      "name": "household_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fx_rates",
+      "name": "private_to",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fx_rates",
+      "name": "currency",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fx_rates",
+      "name": "as_of",
+      "type": "date",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "fx_rates",
+      "name": "rate",
+      "type": "numeric(20,10)",
+      "typeSchema": null,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -7169,6 +7409,40 @@
     },
     {
       "schema": "public",
+      "table": "fx_rates",
+      "name": "fx_rates_household_id_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "household_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "households",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "fx_rates",
+      "name": "fx_rates_private_to_fkey",
+      "nameExplicit": true,
+      "columns": [
+        "private_to"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "NO ACTION",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
       "table": "goals",
       "name": "goals_household_id_fkey",
       "nameExplicit": true,
@@ -7924,6 +8198,17 @@
     },
     {
       "schema": "public",
+      "table": "fx_history",
+      "name": "fx_history_pkey",
+      "columns": [
+        "currency",
+        "date"
+      ],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
       "table": "memberships",
       "name": "memberships_pkey",
       "columns": [
@@ -8001,6 +8286,16 @@
       "schema": "public",
       "table": "files",
       "name": "files_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "fx_rates",
+      "name": "fx_rates_pkey",
       "columns": [
         "id"
       ],
@@ -8207,6 +8502,20 @@
     },
     {
       "schema": "public",
+      "table": "fx_rates",
+      "name": "fx_rates_day_key",
+      "nameExplicit": true,
+      "columns": [
+        "household_id",
+        "currency",
+        "as_of",
+        "private_to"
+      ],
+      "nullsNotDistinct": true,
+      "entityType": "uniques"
+    },
+    {
+      "schema": "public",
       "table": "households",
       "name": "households_legacy_owner_key",
       "nameExplicit": true,
@@ -8358,6 +8667,34 @@
       "table": "files",
       "name": "files_state_check",
       "value": "\"state\" in ('queued', 'parsed', 'review', 'unrecognised', 'held', 'archived')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "fx_history",
+      "name": "fx_history_rate_check",
+      "value": "\"rate\" > 0",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "fx_history",
+      "name": "fx_history_published_check",
+      "value": "\"published_on\" <= \"date\"",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "fx_rates",
+      "name": "fx_rates_currency_check",
+      "value": "\"currency\" <> 'CHF'",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "fx_rates",
+      "name": "fx_rates_rate_check",
+      "value": "\"rate\" > 0",
       "entityType": "checks"
     },
     {

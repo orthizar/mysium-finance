@@ -21,6 +21,7 @@ const TABLES: Record<string, Kind> = {
   reparse_carry: "worker", // no member reads or writes it
   booking_sources: "private",
   event_cards: "personal",
+  fx_rates: "private",
 };
 const NAMES = Object.keys(TABLES);
 
@@ -77,6 +78,7 @@ async function seedHousehold(sql: Sql, key: string, members: string[], presets: 
   await sql`insert into categories (id, household_id, name, kind) values (${key + "-cat"}, ${h}, 'Eigene', 'expense')`;
   await sql`insert into prices (household_id, instrument, as_of, price, source) values (${h}, 'crypto:BTC', '2025-01-31', 1, 'manual')`;
   await sql`insert into price_status (household_id, instrument) values (${h}, 'crypto:BTC')`;
+  for (const p of [null, U]) await sql`insert into fx_rates (household_id, private_to, currency, as_of, rate) values (${h}, ${p}, 'EUR', '2025-01-31', 0.9)`;
   return { h, users, ids: { file: f1, account: a1, expense, incomeUsed, incomeFree, cat1: presets[0]!, cat2: presets[1]! } };
 }
 
@@ -96,6 +98,7 @@ function insertInto(q: Scoped, t: string, h: string, p: string | null, ids: Hous
     case "receipts": return q`insert into receipts (household_id, private_to, file_id, total, provider, model, prompt_version) values (${h}, ${p}, ${ids.file}, 1, 'p', 'm', 'v')`;
     case "suggestions": return q`insert into suggestions (household_id, file_id, kind, data, provider, model, prompt_version) values (${h}, ${ids.file}, 'extraction', '{}'::jsonb, 'p', 'm', 'v')`;
     case "booking_sources": return q`insert into booking_sources (household_id, private_to, kind, amount, date) values (${h}, ${p}, 'wallet', -1, '2025-01-01')`;
+    case "fx_rates": return q`insert into fx_rates (household_id, private_to, currency, as_of, rate) values (${h}, ${p}, 'EUR', date '2000-01-01' + (random() * 100000)::int, 0.9)`;
     case "event_cards": return q`insert into event_cards (household_id, user_id, source, card, account_id) values (${h}, ${p}, 'wallet', ${k}, ${ids.account})`;
     case "reparse_carry": return q`insert into reparse_carry (household_id, file_id, data) values (${h}, ${ids.file}, '{}'::jsonb)`;
     case "goals": return q`insert into goals (household_id, name, target) values (${h}, 'x', 1)`;
@@ -565,7 +568,7 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     const file18 = await Bun.file(new URL("../../core/src/db/migrations/018_reparse_keeps_user_data.sql", import.meta.url)).text();
     await db().owner.begin(async (tx) => { await tx.unsafe(file18); });
     // 009 revokes every grant and gives back only its own tables': later migrations that grant run again after it.
-    for (const later of ["023_prices.sql", "024_receipts.sql", "025_suggestions.sql", "026_booking_sources.sql"]) {
+    for (const later of ["023_prices.sql", "024_receipts.sql", "025_suggestions.sql", "026_booking_sources.sql", "029_fx_rates.sql"]) {
       const again = await Bun.file(new URL(`../../core/src/db/migrations/${later}`, import.meta.url)).text();
       await db().owner.begin(async (tx) => { await tx.unsafe(again); });
     }
