@@ -284,6 +284,40 @@ test("a figure on a second line of a recognised row still counts", () => {
   expect(mark(r)).toEqual([]);
 });
 
+test("a numbered footer after Ziffer 15 is not a heading going backwards", () => {
+  const r = parseLohnausweis(
+    placed([
+      P, L1, G, N,
+      [576, [[65, "13."], [78, "Spesenvergütungen"]]],
+      [691, [[65, "14."], [80, "Gehaltsnebenleistungen"]]],
+      [722, [[65, "15."], [83, "Bemerkungen"]]],
+      [760, [[67, "1"], [76, "Ort"], [92, "und"], [110, "Datum"]]],
+    ]),
+  );
+  expect(mark(r)).toEqual([]);
+  expect(r.reconciled).toBe(true);
+});
+
+test("a stray 13 before Ziffer 12 does not silently drop the withholding tax", () => {
+  const r = parseLohnausweis(
+    placed([
+      P, L1, G, N,
+      [545, [[65, "13."], [78, "Monatslohn"], [140, "inbegriffen"]]],
+      [560, [[64, "12."], [77, "Quellensteuerabzug"], [520, "150.00"]]],
+    ]),
+  );
+  expect(r.reconciled).toBe(false);
+  expect(mark(r)).toContain("Ziffer headings in order");
+});
+
+test("scan noise in the margin left of the form is not a heading", () => {
+  const r = parseLohnausweis(
+    placed([P, L1, [396, [[49, "4."], [60, "Kapitalleistungen"]]], [425, [[18, "3"], [26, "(x"]]], G, N]),
+  );
+  expect(mark(r)).toEqual([]);
+  expect(r.reconciled).toBe(true);
+});
+
 test("reclassify changes only unknown files", () => {
   expect(reclassify("unknown", "2025_Lohnausweis.pdf")).toBe("lohnausweis");
   expect(reclassify("unknown", "foo.pdf")).toBe("unknown");
