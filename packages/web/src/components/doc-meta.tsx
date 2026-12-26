@@ -21,6 +21,7 @@ export const KIND: Record<string, string> = {
   tax: "Interest & fees",
   kk_interest: "Card interest",
   cre: "Credit advice",
+  yuh: "Account statement (Yuh)",
   lohnausweis: "Salary certificate",
   visana: "Benefit statement",
   swica: "Benefit statement",
