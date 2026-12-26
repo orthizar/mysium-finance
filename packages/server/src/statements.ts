@@ -33,8 +33,11 @@ export interface Stored extends Period {
   kind: string;
 }
 
-/** Sources whose booking texts differ from every other source's, so the per-booking dedupe key is blind to them. */
-const reworded = (kind: string) => kind === "camt053" || kind === "csv";
+/**
+ * Sources whose booking texts differ from every other source's, so the per-booking dedupe key is blind to
+ * them. Yuh prints the same booking in a monthly statement and in an overview, wrapped differently.
+ */
+const reworded = (kind: string) => kind === "camt053" || kind === "csv" || kind === "yuh";
 
 /**
  * Whether a statement may create bookings given the statements already stored for the same
@@ -47,7 +50,9 @@ const reworded = (kind: string) => kind === "camt053" || kind === "csv";
  * is a camt.053 or a CSV, in either order. PDF against PDF is left to the dedupe key, as before.
  */
 export function coverage(s: Period & { kind: string }, existing: Stored[]): Check {
-  const relevant = existing.filter((e) => (reworded(s.kind) || reworded(e.kind)) && overlaps(s, e) && !chained(e, s) && !chained(s, e));
+  // Yuh prints periods that include both end days, so a day two statements share is in both.
+  const chains = (e: Stored) => s.kind !== "yuh" && e.kind !== "yuh" && (chained(e, s) || chained(s, e));
+  const relevant = existing.filter((e) => (reworded(s.kind) || reworded(e.kind)) && overlaps(s, e) && !chains(e));
   return check("period not already booked from another statement", 0, relevant.length, "count");
 }
 

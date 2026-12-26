@@ -13,6 +13,7 @@ import { parser as kk } from "./postfinance/kk";
 import { parser as kkInterest } from "./postfinance/kk_interest";
 import { parser as rep } from "./postfinance/rep";
 import { parser as tax } from "./postfinance/tax";
+import { parser as yuh } from "./yuh/statement";
 
 const list: Parser[] = [];
 export const registry: readonly Parser[] = list;
@@ -23,7 +24,7 @@ export function register(p: Parser): void {
 }
 
 // ech0196 first: it detects by content, which wins a tie with a file name.
-for (const p of [ech0196, rep, kk, kkInterest, dep, tax, cre, lohnausweis, camt053, csv]) register(p);
+for (const p of [ech0196, rep, kk, kkInterest, dep, tax, cre, lohnausweis, yuh, camt053, csv]) register(p);
 
 export const byKind = (kind: string): Parser | undefined => list.find((p) => p.kind === kind);
 
