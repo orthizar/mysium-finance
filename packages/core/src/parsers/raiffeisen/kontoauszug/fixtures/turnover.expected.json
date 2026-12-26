@@ -1,0 +1,87 @@
+{
+  "kind": "account",
+  "account": "CH9300762011623852957",
+  "periodStart": "2025-01-01",
+  "periodEnd": "2025-12-31",
+  "opening": 400000,
+  "closing": 421000,
+  "txns": [
+    {
+      "date": "2025-03-15",
+      "amount": 20000,
+      "currency": "CHF",
+      "text": "Gutschrift MUSTER ANNA",
+      "details": [
+        "Musterstrasse 1"
+      ],
+      "boxes": [
+        {
+          "page": 1,
+          "x0": 60,
+          "y0": 387,
+          "x1": 552,
+          "y1": 395
+        },
+        {
+          "page": 1,
+          "x0": 102,
+          "y0": 401,
+          "x1": 162,
+          "y1": 409
+        }
+      ]
+    },
+    {
+      "date": "2025-12-31",
+      "amount": 1000,
+      "currency": "CHF",
+      "text": "Abschlussbetreffnis",
+      "details": [
+        "Habenzins CHF 10.00"
+      ],
+      "boxes": [
+        {
+          "page": 1,
+          "x0": 60,
+          "y0": 422,
+          "x1": 552,
+          "y1": 430
+        },
+        {
+          "page": 1,
+          "x0": 102,
+          "y0": 438,
+          "x1": 178,
+          "y1": 446
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "opening + bookings = closing",
+      "expected": 21000,
+      "actual": 21000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "credits = turnover",
+      "expected": 21000,
+      "actual": 21000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "debits = turnover",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    }
+  ],
+  "reconciled": true
+}
