@@ -31,6 +31,23 @@ const SUB = /(?<![\d.])(2\.[123]|10\.[12])(?![\d.])/g;
 const SINGLE = new Set(["8", "9", "10.1", "10.2", "11", "12"]);
 /** The form's heading of Ziffer 1, spaces removed. */
 const SALARY = /^1?[.,]?(?:Lohn(?!art)|Salaire|Salario)/;
+/** The form's printed labels (de, fr, it), spaces removed, by Ziffer. */
+const LABELS: [number, RegExp][] = [
+  [2, /Nebenleistung|accessoir|accessori/i],
+  [3, /Unregelm|nonpériodique|aperiodich/i],
+  [4, /Kapitalleist|encapital|incapitale/i],
+  [5, /Beteiligungs|participation|partecipazion/i],
+  [6, /Verwaltungsrat|d.administration|amministrazione/i],
+  [7, /AndereLeist|Autresprestations|Altreprestazioni/i],
+  [8, /Bruttolohn|Salairebrut|Salariolordo/i],
+  [9, /AHV\/IV|AVS\/AI/i],
+  [10, /BeruflicheVorsorge|Prévoyance|Previdenz/i],
+  [11, /Nettolohn|Salairenet|Salarionetto/i],
+  [12, /Quellensteuer|àlasource|allafonte/i],
+];
+const SALARY_LABEL = /Lohn|Salaire|Salario/i;
+/** A second line of a row is at most this far (points) under the line with its Ziffer. */
+const WRAP = 12;
 const DATES =/(\d{2})\.?(\d{2})\.?(20\d{2})/g;
 
 /** The two dates of the period, from the year row on `page`, else from a "… bis …" line. */
@@ -56,7 +73,27 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
   const page = pages[0]!;
   const width = pdf.pages[0]?.width ?? 595;
   type Z = Record<string, { v: number; n: number; l: Word[] }>;
-  const fresh = () => ({ z: {} as Z, head: 0, key: "", negs: new Set<string>(), order: 0, pages: [] as number[], salary: false });
+  type Figure = { key: string; val: number; words: Word[] };
+  const fresh = () => ({
+    z: {} as Z, head: 0, key: "", negs: new Set<string>(), order: 0, pages: [] as number[], salary: false,
+    /** The last line with the current Ziffer. */
+    at: undefined as Word | undefined,
+    /** Figures away from their row, held until the next Ziffer shows whether one was skipped. */
+    held: [] as Figure[],
+    lost: 0,
+  });
+  const count = (c: ReturnType<typeof fresh>, { key, val, words }: Figure) => {
+    if (val < 0) c.negs.add(key);
+    // A bare heading figure is held apart: it is a subtotal if sub-lines exist.
+    const k = key === "10" ? "10.h" : key === "2" ? "2.h" : key;
+    const e = c.z[k];
+    if (e) {
+      e.v += val;
+      e.n++;
+      e.l.push(...words);
+    } else c.z[k] = { v: val, n: 1, l: words };
+  };
+  const settle = (c: ReturnType<typeof fresh>) => c.held.splice(0).forEach((f) => count(c, f));
   let st = fresh();
   const certs: (typeof st)[] = [];
   for (const pg of pages) {
@@ -72,36 +109,47 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
       // A heading that goes backwards means an earlier line was mistaken for one
       // (a stray "2 Hauptstrasse" before Ziffer 1): ambiguous, so the gate fails.
       if (n >= 1 && n <= 12 && n < st.head && lead) st.order++;
+      let headed = false;
       if (n >= 1 && n <= 15 && n >= st.head && (st.head > 0 || n <= 2)) {
+        // A Ziffer is missing before this one: held figures may belong to its row.
+        if (n > st.head + 1) st.lost += st.held.splice(0).length;
+        else if (n > st.head) settle(st);
+        headed = true;
         st.head = n;
         st.key = String(n);
       }
       if (st.head === 2 || st.head === 10) {
         const subs = [...text(left).matchAll(SUB)].map((m) => m[1]!).filter((k) => k.startsWith(`${st.head}.`));
-        if (subs.length) st.key = subs.at(-1)!;
+        if (subs.length) [st.key, headed] = [subs.at(-1)!, true];
       }
+      if (headed) st.at = l[0];
       if (!st.key || st.head > 12) continue;
       if (st.key === "1" && SALARY.test(text(left).replace(/\s/g, ""))) st.salary = true;
       const right = l.filter((w) => w.x0 >= width * 0.8 && /^[\d\s'’.,-]+$/.test(w.text));
       let val = right.length ? amount(text(right)) : undefined;
       if (val === undefined) continue;
       if (isDeduction(st.key)) val = Math.abs(val);
-      else if (val < 0) st.negs.add(st.key);
-      // A bare heading figure is held apart: it is a subtotal if sub-lines exist.
-      const k = st.key === "10" ? "10.h" : st.key === "2" ? "2.h" : st.key;
-      const e = z[k];
-      if (e) {
-        e.v += val;
-        e.n++;
-        e.l.push(...right);
-      } else z[k] = { v: val, n: 1, l: right };
+      const figure = { key: st.key, val, words: right };
+      if (headed) count(st, figure);
+      else {
+        // No Ziffer read on this line: a second line of the current row, or a row whose Ziffer was lost.
+        const label = text(left).replace(/\s/g, "");
+        const near = st.at?.page === pg && l[0]!.y1 - st.at.y1 <= WRAP;
+        const own = st.head === 1 ? SALARY_LABEL.test(label) : LABELS.some(([z, re]) => z === st.head && re.test(label));
+        if (!own && LABELS.some(([z, re]) => z !== st.head && re.test(label))) st.lost++;
+        else if (own || near) count(st, figure);
+        else st.held.push(figure);
+      }
     }
     // A page that completes Ziffer 8 and 11 ends a certificate; later pages may hold another.
-    if (z["8"] && z["11"]) {
+    const has = (k: string) => z[k] || st.held.some((f) => f.key === k);
+    if (has("8") && has("11")) {
+      settle(st);
       certs.push(st);
       st = fresh();
     }
   }
+  settle(st);
   if (!certs.length) certs.push(st);
   const { z, negs } = certs[0]!;
   // A bare heading figure (2 or 10) is the only figure only when no sub-lines exist;
@@ -124,6 +172,7 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
     check("gross and net found", 1, found("8") && found("11") ? 1 : 0, "count"),
     check("no negative components", 0, negs.size, "count"),
     check("Ziffer headings in order", 0, certs[0]!.order, "count"),
+    check("figures only on recognised Ziffer rows", 0, certs[0]!.lost, "count"),
     // Another certificate on later pages must agree; a different one is ambiguous.
     ...certs.slice(1).flatMap((c, i) => [
       check(`certificate ${i + 2} repeats gross (8)`, v("8"), c.z["8"]!.v, "money"),

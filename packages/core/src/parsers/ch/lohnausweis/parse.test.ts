@@ -243,6 +243,47 @@ test("a stray line starting with 2 before Ziffer 1 fails the gate instead of shi
   expect(parseLohnausweis(placed([P, L1, G, N])).reconciled).toBe(true);
 });
 
+/** Ziffern 1 and 2.3, then `between`, then 4, 8 and 11; the totals agree whatever `between` adds to. */
+const lost = (between: [number, [number, string][]][]) =>
+  parseLohnausweis(
+    placed([
+      P,
+      [302, [[66, "1."], [76, "Lohn"], [520, "1'000.00"]]],
+      [320, [[66, "2."], [76, "Gehaltsnebenleistungen"]]],
+      [365, [[66, "2.3"], [90, "Andere"]]],
+      ...between,
+      [398, [[66, "4."], [76, "Kapitalleistungen"]]],
+      [471, [[67, "8"], [74, "Bruttolohn"], [520, "1'500.00"]]],
+      [533, [[64, "11."], [77, "Nettolohn"], [520, "1'500.00"]]],
+    ]),
+  );
+
+test("a figure on a row whose Ziffer was not read is not counted under the Ziffer before", () => {
+  for (const row of [
+    // the Ziffer "3." dropped, or read as a symbol
+    [382, [[76, "Unregelmässige"], [150, "Leistungen"], [520, "500.00"]]],
+    [382, [[59, "®"], [76, "Unregelmaessige"], [520, "500.00"]]],
+    // the label unreadable too, a row further down with Ziffer 3 missing from the sequence
+    [382, [[76, "Unr3ge1"], [520, "500.00"]]],
+    // the label of another Ziffer counts even right under the heading above
+    [373, [[76, "Unregelmässige"], [520, "500.00"]]],
+  ] as [number, [number, string][]][]) {
+    const r = lost([row]);
+    expect(r.reconciled).toBe(false);
+    expect(mark(r)).toContain("figures only on recognised Ziffer rows");
+    expect(r.fields).toMatchObject({ benefits: 0 });
+  }
+});
+
+test("a figure on a second line of a recognised row still counts", () => {
+  // right under its row
+  expect(lost([[374, [[90, "Naherholung"], [520, "500.00"]]]]).fields).toMatchObject({ benefits: 50_000 });
+  expect(mark(lost([[374, [[90, "Naherholung"], [520, "500.00"]]]]))).toEqual([]);
+  // further down, but no Ziffer is missing before the next one
+  const r = parseLohnausweis(placed([P, L1, [382, [[66, "3."], [76, "Unregelmässige"]]], [397, [[76, "Bonus"]]], [402, [[76, "Gratifikation"], [520, "0.00"]]], [410, [[66, "4."], [76, "Kapitalleistungen"]]], G, N]));
+  expect(mark(r)).toEqual([]);
+});
+
 test("reclassify changes only unknown files", () => {
   expect(reclassify("unknown", "2025_Lohnausweis.pdf")).toBe("lohnausweis");
   expect(reclassify("unknown", "foo.pdf")).toBe("unknown");

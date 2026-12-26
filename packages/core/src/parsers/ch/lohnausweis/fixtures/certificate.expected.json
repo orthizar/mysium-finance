@@ -65,6 +65,13 @@
       "ok": true
     },
     {
+      "name": "figures only on recognised Ziffer rows",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
       "name": "Ziffer 1–7 = gross (8)",
       "expected": 8600000,
       "actual": 8600000,
