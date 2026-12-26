@@ -40,13 +40,13 @@ interface StoredRow extends Period {
   end: string | null;
 }
 
-/** Every statement of the account in the household, private ones included, other than this file's. */
-async function statementsOf(tx: Tx, householdId: string, number: string, exceptFile: string): Promise<StoredRow[]> {
+/** Every statement of the account (number and currency) in the household, private ones included, other than this file's. */
+async function statementsOf(tx: Tx, householdId: string, number: string, currency: string, exceptFile: string): Promise<StoredRow[]> {
   const rows = await tx
     .select({ fileId: statements.fileId, viaOcr: statements.viaOcr, start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing })
     .from(statements)
     .innerJoin(accounts, and(eq(accounts.id, statements.accountId), eq(accounts.householdId, householdId)))
-    .where(and(eq(statements.householdId, householdId), eq(accounts.number, number), ne(statements.fileId, exceptFile)));
+    .where(and(eq(statements.householdId, householdId), eq(accounts.number, number), eq(accounts.currency, currency), ne(statements.fileId, exceptFile)));
   return rows.map((x) => ({ ...x, opening: Number(x.opening), closing: Number(x.closing) }));
 }
 
@@ -72,9 +72,13 @@ export interface Gate {
 export async function scanGate(tx: Tx, file: { id: string; householdId: string; uploadedBy: string | null }, r: ParsedStatement, confirmedBy?: string): Promise<Gate> {
   const hid = file.householdId;
   const number = normaliseAccount(r.account ?? "");
-  await lockStatements(tx, hid, number);
-  const [account] = await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, hid), eq(accounts.number, number)));
-  const taken = !!number && ((await foreignAccount(tx, file, number)) || (!!confirmedBy && !!account?.privateTo && account.privateTo !== confirmedBy));
+  const currency = r.currency ?? "CHF";
+  await lockStatements(tx, hid, number, currency);
+  // Privacy is the number's, whatever the currency; whether the account is new is not.
+  const siblings = await tx.select({ privateTo: accounts.privateTo, currency: accounts.currency }).from(accounts).where(and(eq(accounts.householdId, hid), eq(accounts.number, number)));
+  const account = siblings.find((a) => a.currency === currency);
+  const owner = siblings.find((a) => a.privateTo)?.privateTo;
+  const taken = !!number && ((await foreignAccount(tx, file, number)) || (!!confirmedBy && !!owner && owner !== confirmedBy));
   if (taken) return { checks: [accountRegistered()], bookable: false, taken, newAccount: false };
 
   const { periodStart: start, periodEnd: end } = r;
@@ -87,7 +91,7 @@ export async function scanGate(tx: Tx, file: { id: string; householdId: string; 
   if (period) {
     checks.push(check("every booking is dated inside the period", 0, r.txns.filter((t) => !isoDay(t.date) || t.date < start || t.date > end || (!!t.valueDate && !isoDay(t.valueDate))).length, "count"));
     const own = { start, end, opening: r.opening, closing: r.closing };
-    const stored = await statementsOf(tx, hid, number, file.id);
+    const stored = await statementsOf(tx, hid, number, currency, file.id);
     checks.push(check("no stored statement covers this period", 0, stored.filter((s) => collides(own, s)).length, "count"));
     // A booking on the day shared with a chained neighbour is that neighbour's.
     const shared = new Set([...stored.filter((s) => chained(s, own)).map((s) => `${s.fileId}|${start}`), ...stored.filter((s) => chained(own, s)).map((s) => `${s.fileId}|${end}`)]);
@@ -95,7 +99,7 @@ export async function scanGate(tx: Tx, file: { id: string; householdId: string; 
       .select({ file: transactions.fileId, date: transactions.bookingDate })
       .from(transactions)
       .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), eq(accounts.householdId, hid)))
-      .where(and(eq(transactions.householdId, hid), eq(accounts.number, number), ne(transactions.fileId, file.id), gte(transactions.bookingDate, start), lte(transactions.bookingDate, end)));
+      .where(and(eq(transactions.householdId, hid), eq(accounts.number, number), eq(accounts.currency, currency), ne(transactions.fileId, file.id), gte(transactions.bookingDate, start), lte(transactions.bookingDate, end)));
     checks.push(check("no booking is already dated inside this period", 0, inside.filter((t) => !shared.has(`${t.file}|${t.date}`)).length, "count"));
 
     const prevEnd = stored.flatMap((s) => (s.end && s.end < start ? [s.end] : [])).sort().at(-1);
@@ -141,7 +145,7 @@ export interface Coverage {
  */
 export async function scansUnder(tx: Tx, householdId: string, r: ParsedStatement, exceptFile: string, viewer: string | null): Promise<Coverage> {
   const own = { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing };
-  const hits = (await statementsOf(tx, householdId, normaliseAccount(r.account), exceptFile)).filter((s) => s.viaOcr && collides(own, s));
+  const hits = (await statementsOf(tx, householdId, normaliseAccount(r.account), r.currency ?? "CHF", exceptFile)).filter((s) => s.viaOcr && collides(own, s));
   // Each booking of the original stands for one scanned booking only.
   const left = new Map<string, number>();
   for (const t of r.txns) left.set(`${t.date}|${t.amount}`, (left.get(`${t.date}|${t.amount}`) ?? 0) + 1);

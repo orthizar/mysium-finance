@@ -52,7 +52,8 @@ export function accountRoutes() {
 
   /**
    * Make an account private to the caller (an admin) or shared again (its owner), in the request's
-   * one transaction: the account, its statements and bookings, and the files that feed it. A file
+   * one transaction: the account in every currency of its number (RFC 0012), its statements and
+   * bookings, and the files that feed them. A file
    * becomes private only if EVERY account it feeds is private to the same person (a definer function
    * answers that, since the caller cannot see other members' private accounts); on making shared, a
    * file goes back to shared only when NO account it feeds is still private to anyone. Trades, holdings
@@ -80,22 +81,24 @@ export function accountRoutes() {
     if (want && !admin) return fail(c, "not_admin");
     const to = want ? ctx.userId : null;
 
+    // Privacy is a property of the number: every currency of it moves together.
+    const ids = (await d.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.number, a.number), visible(accounts, ctx))).for("update")).map((x) => x.id);
     {
-      await d.update(accounts).set({ privateTo: to }).where(and(eq(accounts.id, id), visible(accounts, ctx)));
+      await d.update(accounts).set({ privateTo: to }).where(and(inArray(accounts.id, ids), visible(accounts, ctx)));
       // Candidate files: those whose statements or bookings are in this account (rows the caller can see).
-      const fed = await d.select({ f: statements.fileId }).from(statements).where(and(eq(statements.accountId, id), visible(statements, ctx)));
-      const fedT = await d.select({ f: transactions.fileId }).from(transactions).where(and(eq(transactions.accountId, id), isNotNull(transactions.fileId), visible(transactions, ctx)));
+      const fed = await d.select({ f: statements.fileId }).from(statements).where(and(inArray(statements.accountId, ids), visible(statements, ctx)));
+      const fedT = await d.select({ f: transactions.fileId }).from(transactions).where(and(inArray(transactions.accountId, ids), isNotNull(transactions.fileId), visible(transactions, ctx)));
       const candidates = [...new Set([...fed, ...fedT].map((x) => x.f!))];
-      await d.update(statements).set({ privateTo: to }).where(and(eq(statements.accountId, id), visible(statements, ctx)));
+      await d.update(statements).set({ privateTo: to }).where(and(inArray(statements.accountId, ids), visible(statements, ctx)));
       // A phone event's booking stays its sender's, whatever the account is (RFC 0010).
-      await d.update(transactions).set({ privateTo: to }).where(and(eq(transactions.accountId, id), isNotNull(transactions.fileId), visible(transactions, ctx)));
+      await d.update(transactions).set({ privateTo: to }).where(and(inArray(transactions.accountId, ids), isNotNull(transactions.fileId), visible(transactions, ctx)));
       // Receipts applied to this account say what was bought, so they are as private as it, also while
       // their booking is gone (a re-parse that could not place them, a deleted statement).
       const split = await d
         .select({ id: receipts.id, file: receipts.fileId })
         .from(receipts)
         // The receipt on a phone event's booking stays as private as that booking (RFC 0010).
-        .where(and(eq(receipts.accountId, id), eq(receipts.status, "applied"), visible(receipts, ctx), q`not exists (select 1 from ${transactions} where ${transactions.id} = ${receipts.transactionId} and ${transactions.fileId} is null)`));
+        .where(and(inArray(receipts.accountId, ids), eq(receipts.status, "applied"), visible(receipts, ctx), q`not exists (select 1 from ${transactions} where ${transactions.id} = ${receipts.transactionId} and ${transactions.fileId} is null)`));
       if (split.length) {
         await d.update(receipts).set({ privateTo: to }).where(and(inArray(receipts.id, split.map((r) => r.id)), visible(receipts, ctx)));
         await d.update(files).set({ privateTo: to, sharing: null }).where(and(inArray(files.id, split.map((r) => r.file)), visible(files, ctx)));

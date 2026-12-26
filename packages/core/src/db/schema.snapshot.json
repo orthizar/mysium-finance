@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "bc32c56e-3b51-4c7a-acd1-b400a0f3810b",
+  "id": "86a48ada-2cb4-4178-84da-d98ddd540ed7",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -21,7 +21,7 @@
         "n|rel|public.accounts",
         "n|type|public.accounts",
         "n|rel|public.accounts_pkey",
-        "n|rel|public.accounts_household_id_number_key"
+        "n|rel|public.accounts_household_id_number_currency_key"
       ],
       "reads": [
         "n|sch|public"
@@ -2776,6 +2776,19 @@
       "notNull": false,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "accounts",
+      "name": "currency",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'CHF'",
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -8157,11 +8170,12 @@
     {
       "schema": "public",
       "table": "accounts",
-      "name": "accounts_household_id_number_key",
+      "name": "accounts_household_id_number_currency_key",
       "nameExplicit": true,
       "columns": [
         "household_id",
-        "number"
+        "number",
+        "currency"
       ],
       "nullsNotDistinct": false,
       "entityType": "uniques"

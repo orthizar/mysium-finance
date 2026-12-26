@@ -511,8 +511,13 @@ In those spending aggregates a linked payback nets its expense, and unlinked mon
 expense category counts as a refund in that category. Uncategorised money in is neither spending
 nor income until someone categorises or links it.
 
+An account is one number in one currency (RFC 0012; CHF unless a parse says otherwise), and its
+privacy is the number's: a new currency of a known number takes that number's `private_to`, and the
+switch moves all of them. A dedupe key names the account as `<number>`, or `<number>/EUR` outside
+francs.
+
 Writers set `household_id` and copy `private_to`: from the account to its statements and bookings
-(a new account takes the file's), from the file to the evidence rows (trades, holdings, fees). A
+(a new number takes the file's), from the file to the evidence rows (trades, holdings, fees). A
 file records who uploaded it (`files.uploaded_by`: the web upload's user, the ingest token's user,
 inherited by ZIP entries; null for files stored before 008). A file may feed a private account only
 when its uploader is that account's person, and then it becomes private to them; shared accounts

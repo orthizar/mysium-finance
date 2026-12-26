@@ -1,3 +1,4 @@
+import type { Currency } from "../currency";
 import type { Word } from "../pdf";
 
 export interface Box {
@@ -14,7 +15,7 @@ export interface ParsedTxn {
   valueDate?: string;
   purchaseDate?: string;
   amount: number;
-  currency: "CHF";
+  currency: Currency;
   text: string;
   details: string[];
   categoryHint?: string;
@@ -42,6 +43,8 @@ export interface ParsedStatement {
   /** A single-booking confirmation (Buchungsnachweis), not a statement. */
   proof?: boolean;
   account: string;
+  /** What the account and every booking are in; absent means CHF. */
+  currency?: Currency;
   periodStart?: string;
   periodEnd?: string;
   opening: number;

@@ -1,5 +1,5 @@
 import { visibleTo } from "./scope";
-import { check, counterparty, normaliseAccount, orm, schema, type Check, type ParsedStatement, type Tx } from "@finance/core";
+import { accountKey, check, counterparty, isCurrency, normaliseAccount, orm, schema, type Check, type ParsedStatement, type Tx } from "@finance/core";
 import { followAccount } from "./sharing";
 const { and, eq, isNull, isNotNull, ne, notInArray, sql } = orm;
 
@@ -57,25 +57,25 @@ export function coverage(s: Period & { kind: string }, existing: Stored[]): Chec
   return check("period not already booked from another statement", 0, relevant.length, "count");
 }
 
-/** One decision at a time per household and account number (normalised), until the transaction ends. */
-export async function lockStatements(tx: Tx, householdId: string, number: string) {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`statement|${householdId}|${number}`}, 0))`);
+/** One decision at a time per household, account number (normalised) and currency, until the transaction ends. */
+export async function lockStatements(tx: Tx, householdId: string, number: string, currency: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`statement|${householdId}|${accountKey(number, currency)}`}, 0))`);
 }
 
 /**
- * `coverage` against what the database holds for this household and account. Statements of
+ * `coverage` against what the database holds for this household, account number and currency. Statements of
  * `exceptFile` are ignored, and so are statements read from a scan: an original replaces them (scan.ts). The per-account advisory lock serialises parses of the same
  * account, so two files cannot both pass.
  */
-export async function coverageOf(tx: Tx, householdId: string, account: string, s: Period & { kind: string }, exceptFile: string, viewer: string | null): Promise<Check> {
+export async function coverageOf(tx: Tx, householdId: string, account: string, currency: string, s: Period & { kind: string }, exceptFile: string, viewer: string | null): Promise<Check> {
   const number = normaliseAccount(account);
-  await lockStatements(tx, householdId, number);
+  await lockStatements(tx, householdId, number, currency);
   const rows = await tx
     .select({ start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, kind: files.kind })
     .from(statements)
     .innerJoin(accounts, and(eq(accounts.id, statements.accountId), visibleTo(accounts, householdId, viewer)))
     .innerJoin(files, and(eq(files.id, statements.fileId), visibleTo(files, householdId, viewer)))
-    .where(and(visibleTo(statements, householdId, viewer), eq(accounts.number, number), ne(statements.fileId, exceptFile), eq(statements.viaOcr, false)));
+    .where(and(visibleTo(statements, householdId, viewer), eq(accounts.number, number), eq(accounts.currency, currency), ne(statements.fileId, exceptFile), eq(statements.viaOcr, false)));
   return coverage(s, rows.map((x) => ({ ...x, opening: Number(x.opening), closing: Number(x.closing) })));
 }
 
@@ -93,13 +93,14 @@ export const ACCOUNT_REGISTERED = "this account number is already registered in 
 export const accountRegistered = (): Check => check(ACCOUNT_REGISTERED, 0, 1, "count");
 
 /**
- * Whether the account number already exists in the household as another member's private account.
+ * Whether the account number already exists in the household as another member's private account,
+ * in any currency: privacy is a property of the number (RFC 0012).
  * A file may feed a private account only when its uploader is that account's person; any other file
  * (another member's, or one with no recorded uploader) may not touch it (no new rows, no change to the account, no re-tagging).
  */
 export async function foreignAccount(tx: Tx, file: { householdId: string; uploadedBy: string | null }, number: string): Promise<boolean> {
-  const [a] = await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, file.householdId), eq(accounts.number, normaliseAccount(number))));
-  return !!a?.privateTo && a.privateTo !== file.uploadedBy;
+  const rows = await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, file.householdId), eq(accounts.number, normaliseAccount(number))));
+  return rows.some((a) => !!a.privateTo && a.privateTo !== file.uploadedBy);
 }
 
 /**
@@ -129,17 +130,26 @@ export async function privateOwners(tx: Tx, householdId: string, named: string):
 /** `col not in ids`, or nothing to filter when there are none. */
 export const outside = (col: Parameters<typeof notInArray>[0], ids: string[]) => (ids.length ? notInArray(col, ids) : undefined);
 
-/** Insert a statement with its bookings; shared by the PDF, XML and CSV parsers. The account is stored without whitespace, upper case. */
+/**
+ * Insert a statement with its bookings; shared by the PDF, XML and CSV parsers. The account is stored
+ * without whitespace, upper case, once per number and currency. The caller holds the household's
+ * re-parse lock (`lockReparse`), as a privacy change does, so the number's privacy cannot move meanwhile.
+ */
 export async function storeStatement(tx: Tx, file: { id: string; householdId: string; privateTo: string | null; uploadedBy: string | null }, r: ParsedStatement, { viaOcr = false } = {}) {
   const { householdId } = file;
   const fileId = file.id;
   const account = normaliseAccount(r.account);
   if (await foreignAccount(tx, file, account)) throw new Error("account belongs to another member"); // callers check first; never write past it
-  // A new account is private when the file is. An existing account keeps its own privacy.
+  const currency = r.currency ?? "CHF";
+  // The last gate before money is stored: a statement and its bookings are in one supported currency.
+  if (!isCurrency(currency) || r.txns.some((t) => (t.currency ?? "CHF") !== currency)) throw new Error("statement and bookings must share one supported currency");
+  // A new account is private when the file is, unless the number already exists in another currency:
+  // then it is as private (or shared) as that. An existing account keeps its own privacy.
+  const [sibling] = await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, householdId), eq(accounts.number, account))).limit(1);
   const [acct] = await tx
     .insert(accounts)
-    .values({ householdId, kind: r.kind, number: account, privateTo: file.privateTo })
-    .onConflictDoUpdate({ target: [accounts.householdId, accounts.number], set: { kind: r.kind } })
+    .values({ householdId, kind: r.kind, number: account, currency, privateTo: sibling ? sibling.privateTo : file.privateTo })
+    .onConflictDoUpdate({ target: [accounts.householdId, accounts.number, accounts.currency], set: { kind: r.kind } })
     .returning({ id: accounts.id, privateTo: accounts.privateTo });
   // Rows of an account carry THAT account's privacy (null for a shared account), on every parse: never the
   // file's, which can change between a first parse and a reparse. A file that feeds its uploader's private
@@ -160,7 +170,7 @@ export async function storeStatement(tx: Tx, file: { id: string; householdId: st
   });
   const seen = new Map<string, number>();
   for (const t of r.txns) {
-    const base = [account, t.date, t.amount, t.text.toLowerCase().replace(/\s+/g, " ")].join("|");
+    const base = [accountKey(account, currency), t.date, t.amount, t.text.toLowerCase().replace(/\s+/g, " ")].join("|");
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     await tx
@@ -174,6 +184,7 @@ export async function storeStatement(tx: Tx, file: { id: string; householdId: st
         valueDate: t.valueDate ?? null,
         purchaseDate: t.purchaseDate ?? null,
         amount: BigInt(t.amount),
+        currency,
         text: t.text,
         details: t.details,
         counterparty: counterparty(t.text, t.details),

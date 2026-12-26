@@ -158,12 +158,14 @@ export const accounts = pgTable(
     name: text(),
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
+    /** 028 (RFC 0012): one account per number and currency; `private_to` is a property of the number. */
+    currency: text().notNull().default("CHF"),
   },
   (t) => [
     foreignKey({ name: "accounts_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "accounts_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     check("accounts_kind_check", sql`${t.kind} in ('account', 'card')`),
-    unique("accounts_household_id_number_key").on(t.householdId, t.number),
+    unique("accounts_household_id_number_currency_key").on(t.householdId, t.number, t.currency),
   ],
 );
 

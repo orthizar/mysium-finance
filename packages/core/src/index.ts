@@ -1,6 +1,7 @@
 export * from "./pdf";
 export * from "./ocr";
 export * from "./iban";
+export * from "./currency";
 export * from "./strip-metadata";
 export * from "./parsers";
 export * from "./counterparty";

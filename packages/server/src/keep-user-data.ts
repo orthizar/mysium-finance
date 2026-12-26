@@ -94,10 +94,14 @@ export function find(m: Mark, candidates: Row[]): Row | undefined {
   return m.details && m.peerDetails === 1 && byDetails.length === 1 ? byDetails[0] : undefined;
 }
 
+// The account as its dedupe keys name it (`accountKey`): number and currency. A CHF account is its
+// number alone, as in what was set aside before RFC 0012, and in what `forget_held` compares.
+const account = sql<string>`case when ${accounts.currency} = 'CHF' then ${accounts.number} else ${accounts.number} || '/' || ${accounts.currency} end`;
+
 const columns = {
   id: transactions.id,
   file: transactions.fileId,
-  account: accounts.number,
+  account,
   date: transactions.bookingDate,
   amount: sql<string>`${transactions.amount}::text`,
   text: transactions.text,
@@ -162,7 +166,7 @@ async function current(tx: Tx, householdId: string, m: Mark): Promise<Row | unde
     return own && (m.privateTo === null || own.privateTo === null || own.privateTo === m.privateTo) ? own : undefined;
   }
   const candidates = await bookings(tx).where(
-    and(eq(transactions.householdId, householdId), eq(transactions.fileId, m.file), eq(transactions.bookingDate, m.date), sql`${transactions.amount} = ${m.amount}::bigint`, eq(accounts.number, m.account)),
+    and(eq(transactions.householdId, householdId), eq(transactions.fileId, m.file), eq(transactions.bookingDate, m.date), sql`${transactions.amount} = ${m.amount}::bigint`, eq(account, m.account)),
   );
   let hit = find(m, candidates);
   // The same booking now stored from another, overlapping file: the dedupe key is what makes it the same.
@@ -243,7 +247,7 @@ export async function movingUserData(tx: Tx, householdId: string, scanFiles: str
   const resolve = async (m: Mark): Promise<Row | undefined> => {
     if (!scanFiles.includes(m.file!)) return current(tx, householdId, m);
     const hits = await bookings(tx).where(
-      and(eq(transactions.householdId, householdId), eq(transactions.fileId, originalFile), eq(transactions.bookingDate, m.date), sql`${transactions.amount} = ${m.amount}::bigint`, eq(accounts.number, m.account)),
+      and(eq(transactions.householdId, householdId), eq(transactions.fileId, originalFile), eq(transactions.bookingDate, m.date), sql`${transactions.amount} = ${m.amount}::bigint`, eq(account, m.account)),
     );
     const hit = m.peers === 1 && hits.length === 1 ? hits[0] : undefined;
     return hit && (m.privateTo === null || hit.privateTo === null || hit.privateTo === m.privateTo) ? hit : undefined;
@@ -279,7 +283,7 @@ export async function lockReparse(tx: Pick<Tx, "execute">, householdId: string) 
  */
 export async function forgetHeld(d: Db, ctx: Ctx, bookingId: string, side: "booking" | "income") {
   const [t] = await d
-    .select({ file: transactions.fileId, account: transactions.accountId, date: transactions.bookingDate, amount: sql<string>`${transactions.amount}::text`, key: transactions.dedupeKey, number: accounts.number })
+    .select({ file: transactions.fileId, account: transactions.accountId, date: transactions.bookingDate, amount: sql<string>`${transactions.amount}::text`, key: transactions.dedupeKey, number: account })
     .from(transactions)
     .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), visible(accounts, ctx)))
     .where(and(eq(transactions.id, bookingId), visible(transactions, ctx)));
