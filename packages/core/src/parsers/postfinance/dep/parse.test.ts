@@ -49,6 +49,18 @@ test("depotNumber needs a number after the label", () => {
   expect(depotNumber(["Depotauszug per 31.03.2025", "Depotgebühren", "Depotgebühren inkl. MWST 4.68"])).toBeUndefined();
 });
 
+test("depotNumber reads the fund documents' \"Depot 99-999999-9\", without a label", () => {
+  expect(depotNumber(["Depot 12-345678-9"])).toBe("12-345678-9");
+  expect(depotNumber(["Muster Anna Depot 12-345678-9 Datum: 14.01.2026"])).toBe("12-345678-9");
+  // Only that shape: a year, date, amount or other number after the word is none.
+  expect(depotNumber(["Depot 2025", "Depot 14.01.2026", "Depot 1 000.00", "Depot 12-345678", "Depot 12-345678-90", "Depot 12-345678-9.1"])).toBeUndefined();
+  expect(depotNumber(["Depotauszug 12-345678-9", "Depotgebühren 12-345678-9"])).toBeUndefined();
+});
+
+test("a fee bill with an unlabelled depot line names its depot", () => {
+  expect(parseDep(doc(feeLines("4.68", ["Depot", "12-345678-9"])))).toMatchObject({ reconciled: true, account: "12-345678-9" });
+});
+
 test("depotNumber stops at a trailing date, text or number", () => {
   expect(depotNumber(["Depot-Nr. 123.456 14.01.2026"])).toBe("123.456");
   expect(depotNumber(["Depot-Nr.: 123.456 Datum: 14.01.2026"])).toBe("123.456");

@@ -76,15 +76,17 @@ function documents(layout: string, lt: string[]): number {
 
 /**
  * The depot number, when a line says "Depot-Nr.: 123.456" (also "Depotnummer", "Depot Nr"),
- * a token of digits joined by single "." or "-", so a date or number after it is never part of it. "Depotauszug" and "Depotgebühren" never match: a number must follow.
+ * a token of digits joined by single "." or "-", so a date or number after it is never part of it.
+ * The fund documents print "Depot 12-345678-9" without such a label: only that exact shape counts
+ * there. "Depotauszug" and "Depotgebühren" never match.
  */
 export function depotNumber(lines: string[]): string | undefined {
   return depotNumbers(lines)[0];
 }
 
 function depotNumbers(lines: string[]): string[] {
-  const re = /\bDepot[-\s]?(?:Nr\.?|nummer)\s*:?\s*(\d+(?:[.-]\d+)*)(?![\d.-]*\d)/gi;
-  return lines.flatMap((l) => [...l.matchAll(re)].map((m) => m[1]!));
+  const res = [/\bDepot[-\s]?(?:Nr\.?|nummer)\s*:?\s*(\d+(?:[.-]\d+)*)(?![\d.-]*\d)/gi, /\bDepot\s+(\d{2}-\d{6}-\d)(?![\d.-]*\d)/g];
+  return lines.flatMap((l) => res.flatMap((re) => [...l.matchAll(re)].map((m) => m[1]!)));
 }
 
 function parseLayout(pdf: PdfText): ParsedEvidence {
