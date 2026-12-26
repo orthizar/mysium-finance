@@ -108,11 +108,15 @@ export const files = pgTable(
     feeDepots: jsonb("fee_depots").notNull().default(sql`'{}'`),
     // 022_scan_confirm (RFC 0009)
     ocrConfirmed: text("ocr_confirmed"),
+    // 027: who decided private_to. null: a file from before, or not uploaded by a person; "pending":
+    // hidden until read; "auto": decided by what was read; "chosen": the uploader's own switch.
+    sharing: text(),
   },
   (t) => [
     foreignKey({ name: "files_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "files_uploaded_by_fkey", columns: [t.uploadedBy], foreignColumns: [users.id] }),
     foreignKey({ name: "files_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),unique("files_household_id_sha256_key").on(t.householdId, t.sha256),
+    check("files_sharing_check", sql`${t.sharing} in ('pending', 'auto', 'chosen')`),
     check("files_source_check", sql`${t.source} in ('web', 'share', 'zip')`),
     check("files_state_check", sql`${t.state} in ('queued', 'parsed', 'review', 'unrecognised', 'held', 'archived')`),
   ],

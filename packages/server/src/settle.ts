@@ -137,7 +137,7 @@ async function moveReceipt(tx: Tx, hid: string, which: orm.SQL, to: Booking, onl
     // A statement line of a private account narrows a shared receipt; a phone booking changes nothing.
     const privateTo = to.fileId && to.privateTo ? to.privateTo : r.privateTo;
     await tx.update(receipts).set({ transactionId: to.id, accountId: to.accountId, privateTo }).where(mine);
-    if (privateTo !== r.privateTo) await tx.update(files).set({ privateTo }).where(and(eq(files.id, r.file), eq(files.householdId, hid)));
+    if (privateTo !== r.privateTo) await tx.update(files).set({ privateTo, sharing: null }).where(and(eq(files.id, r.file), eq(files.householdId, hid)));
   }
 }
 

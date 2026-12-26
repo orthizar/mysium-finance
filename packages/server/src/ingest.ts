@@ -114,9 +114,11 @@ export async function ingest(sql: Scoped, who: Ctx, input: IngestInput, budget: 
 
   const { sha256 } = await putBlob(sql, bytes, store);
   const kind = found.type === "pdf" ? kindFromName(name) : found.type === "image" ? "receipt" : found.type === "csv" ? "csv" : isCamt053(bytes) ? "camt053" : "xml";
+  // What a PDF or photo holds is not known yet, and it may be a health statement: hidden until read.
+  const held = found.type === "pdf" || found.type === "image" ? { privateTo: who.userId, sharing: "pending" } : {};
   const [row] = await db(sql)
     .insert(schema.files)
-    .values({ householdId: who.householdId, uploadedBy: who.userId, sha256, name, mime: found.mime, size: bytes.length, kind, source: input.source, hint: input.hint, csvMapping: found.type === "csv" ? input.csvMapping : undefined })
+    .values({ householdId: who.householdId, uploadedBy: who.userId, sha256, name, mime: found.mime, size: bytes.length, kind, source: input.source, hint: input.hint, csvMapping: found.type === "csv" ? input.csvMapping : undefined, ...held })
     .onConflictDoNothing({ target: [schema.files.householdId, schema.files.sha256] })
     .returning({ id: schema.files.id });
   // No id of the existing file: it may be private to another member, and the answer must not differ.

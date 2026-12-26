@@ -26,6 +26,8 @@ export const KIND: Record<string, string> = {
   raiffeisen: "Account statement (Raiffeisen)",
   yuh: "Account statement (Yuh)",
   lohnausweis: "Salary certificate",
+  visana: "Benefit statement",
+  swica: "Benefit statement",
   pillar3a: "Pillar 3a certificate",
   camt053: "Account statement (camt.053)",
   ech0196: "E-tax statement",

@@ -1,0 +1,192 @@
+{
+  "kind": "evidence",
+  "doc": "benefit_statement",
+  "fields": {
+    "tiers": "payant",
+    "claims": 1,
+    "treatmentFrom": "2025-05-05",
+    "treatmentTo": "2025-05-05",
+    "billed": 40000,
+    "insurerShare": 36000,
+    "patientShare": 4000,
+    "franchise": 0,
+    "coPay": 4000,
+    "notCovered": 0,
+    "paidToYou": 0,
+    "youOwe": 4000,
+    "costShareYear": 2025,
+    "franchiseUsed": 50000,
+    "franchiseMax": 50000,
+    "coPayUsed": 4000,
+    "coPayMax": 60000
+  },
+  "trades": [],
+  "holdings": [],
+  "boxes": [
+    {
+      "label": "billed",
+      "box": {
+        "page": 1,
+        "x0": 69,
+        "y0": 551,
+        "x1": 578,
+        "y1": 560
+      }
+    }
+  ],
+  "date": "2025-05-05",
+  "checks": [
+    {
+      "name": "claims found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 1: columns, lines and totals found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 1: every amount sits in a column",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 1: invoice total = Total CHF",
+      "expected": 40000,
+      "actual": 40000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 1: totals of amount, insurer and your share printed",
+      "expected": 3,
+      "actual": 3,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "claim 1: sum of lines = Total CHF (billed)",
+      "expected": 40000,
+      "actual": 40000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 1: sum of lines = Total CHF (insurer)",
+      "expected": 36000,
+      "actual": 36000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 1: sum of lines = Total CHF (patient)",
+      "expected": 4000,
+      "actual": 4000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claim 1: invoice = cost share + insurer",
+      "expected": 40000,
+      "actual": 40000,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 1: your share = franchise + co-pay + not covered",
+      "expected": 4000,
+      "actual": 4000,
+      "unit": "money",
+      "ok": true
+    },
+    {
+      "name": "claim 1: payment matches the table",
+      "expected": 4000,
+      "actual": 4000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "summary found",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "summary lists every claim",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "summary rows = Total (to you)",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "summary rows = Total (to the insurer)",
+      "expected": 4000,
+      "actual": 4000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claims = summary (to you)",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "claims = summary (to the insurer)",
+      "expected": 4000,
+      "actual": 4000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "net payment = difference of the totals",
+      "expected": 4000,
+      "actual": 4000,
+      "unit": "money",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "cost share overview read",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "cost share used is within its maximum",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    }
+  ],
+  "reconciled": true,
+  "txns": []
+}

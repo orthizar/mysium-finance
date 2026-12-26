@@ -31,8 +31,9 @@ and investment records on your own hardware.
   are booked; a statement in another currency goes to review.
 - **Any bank by camt.053 or CSV.** For CSV you describe the export once (Settings, CSV mappings); it
   needs opening and closing balances to be accepted.
-- **Swiss documents:** the eCH-0196 e-tax statement, the salary certificate (Lohnausweis) and the
-  Pillar 3a contribution certificate (the federal form). They
+- **Swiss documents:** the eCH-0196 e-tax statement, the salary certificate (Lohnausweis), the Pillar 3a
+  contribution certificate (the federal form) and the benefit statements of two health insurers
+  (Visana, SWICA), with franchise progress where printed. They
   are evidence: they never create bookings.
 - **Scans and photos** of account statements are read locally with Tesseract, and are booked only
   after you have compared them with the image and confirmed.
@@ -51,7 +52,9 @@ and investment records on your own hardware.
 - **Budgets, goals, savings rate and shared costs.** Link the money friends pay you back to the
   dinner it was for.
 - **Households.** Several people in one instance, with shared and private accounts, enforced a
-  second time by Postgres row-level security.
+  second time by Postgres row-level security. Health insurer statements and salary certificates are
+  private to whoever uploaded them unless that person shares them; documents uploaded before this
+  default keep the visibility they had.
 - **Investments:** fund holdings, a fee ledger, and prices from statements, manual entry or CSV
   import. Crypto price quotes can come from Kraken; crypto holdings are not imported yet.
 - **Deleting a document** removes what only it showed, and then the stored original.
