@@ -199,6 +199,15 @@ const lohnausweis: Rule = (lines) => {
   }
 };
 
+/** The form's total is the sum of the contribution lines above it, page by page. */
+const pillar3a: Rule = (lines) => {
+  for (const page of new Set(lines.map((l) => l.page))) {
+    const own = lines.filter((l) => l.page === page);
+    const end = own.findIndex((l) => /(TotalBeiträge|Totaldescotisations).*3a/i.test(l.text.replace(/\s/g, "")));
+    if (end >= 0) set(last(own[end]), sum(own.slice(0, end).map(value)));
+  }
+};
+
 const kontoauszug: Rule = (lines) => {
   let cols: { debit: number; credit: number; saldo: number } | undefined;
   let balance = 0;
@@ -343,6 +352,7 @@ export const RULES: Record<string, Rule> = {
   "postfinance.cre": cre,
   "postfinance.dep": dep,
   "ch.lohnausweis": lohnausweis,
+  "ch.pillar3a": pillar3a,
   "clientis.kontoauszug": kontoauszug,
   "valiant.kontoauszug": kontoauszug,
   "raiffeisen.kontoauszug": kontoauszug,

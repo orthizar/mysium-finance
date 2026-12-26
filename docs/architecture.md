@@ -32,7 +32,7 @@
    waits in `reparse_carry` until a later parse can place it; nothing is guessed.
 
 Documents that only confirm money already shown on a statement (single-booking
-confirmations, fund trade confirmations, interest closings, salary certificates, e-tax
+confirmations, fund trade confirmations, interest closings, salary certificates, Pillar 3a certificates, e-tax
 statements) are kept as **evidence** and never create bookings. Counting them would count the money twice. Fund data goes to `trades`
 and `holdings`. These and `fees` are kept twice when both documents print a depot number and the
 numbers differ, or they are private to different members. Without a number, a trade or fee is the
