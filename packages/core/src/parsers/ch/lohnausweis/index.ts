@@ -65,13 +65,17 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
     for (const l of ls) {
       if (l[0]!.page !== pg) continue;
       const left = l.filter((w) => w.x0 < width * 0.8);
-      const start = text(left.filter((w) => w.x0 < 110));
+      // Words left of the printed form are scan noise (punch holes, edges), never a heading.
+      const start = text(left.filter((w) => w.x0 >= width * 0.06 && w.x0 < 110));
       const sub = /^(2\.[123]|10\.[12])(?:\s|$)/.exec(start)?.[1];
       const lead = sub ? ([, sub.split(".")[0]] as string[]) : HEAD.exec(start);
       const n = lead ? Number(lead[1]!.replace(/\s/g, "")) : 0;
       // A heading that goes backwards means an earlier line was mistaken for one
       // (a stray "2 Hauptstrasse" before Ziffer 1): ambiguous, so the gate fails.
-      if (n >= 1 && n <= 12 && n < st.head && lead) st.order++;
+      // Past Ziffer 12 only a numbered footer is harmless: heading 12, or a line with a
+      // figure, would be skipped silently there, so it still counts.
+      const right = l.filter((w) => w.x0 >= width * 0.8 && /^[\d\s'’.,-]+$/.test(w.text));
+      if (n >= 1 && n <= 12 && n < st.head && (st.head <= 12 || n === 12 || right.length)) st.order++;
       if (n >= 1 && n <= 15 && n >= st.head && (st.head > 0 || n <= 2)) {
         st.head = n;
         st.key = String(n);
@@ -82,7 +86,6 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
       }
       if (!st.key || st.head > 12) continue;
       if (st.key === "1" && SALARY.test(text(left).replace(/\s/g, ""))) st.salary = true;
-      const right = l.filter((w) => w.x0 >= width * 0.8 && /^[\d\s'’.,-]+$/.test(w.text));
       let val = right.length ? amount(text(right)) : undefined;
       if (val === undefined) continue;
       if (isDeduction(st.key)) val = Math.abs(val);
