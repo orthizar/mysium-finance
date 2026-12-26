@@ -1,12 +1,12 @@
 /** Privacy-review findings, as inputs that once leaked. Every name, number and address is invented. */
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PdfText, Word } from "../pdf";
 import { GENERATORS } from "../synth";
 import { drawPdf } from "../synthetic-pdf";
-import { anonymise, AnonymiseError } from "./index";
+import { anonymise, AnonymiseError, scan } from "./index";
 
 const w = (text: string, x0: number, y1: number): Word => ({ page: 1, text, x0, x1: x0 + text.length * 4.8, y0: y1 - 8, y1 });
 const fixture = (path: string): PdfText => JSON.parse(readFileSync(new URL(`../parsers/${path}.words.json`, import.meta.url), "utf8"));
@@ -176,7 +176,8 @@ test("9: a scanned 3a certificate with letter-spaced figures can be anonymised",
   for (let seed = 0; seed < 5; seed++) {
     const { fixture: out, expected } = anonymise(scanned(), "ch.pillar3a", seed);
     expect(expected.reconciled).toBe(true);
-    expect(words(out.words)).not.toMatch(/4'000\.00|2'500\.00|6'500\.00|2025/);
+    expect(words(out.words)).not.toMatch(/4'000\.00|2'500\.00|6'500\.00/);
+    expect(lineAt(out.words, 385)).not.toContain("2025");
     expect(words(out.words)).toContain("Jahr - Année - Anno");
   }
 });
@@ -186,4 +187,38 @@ test("10: letters spaced wide apart do not get one placeholder per letter of the
   const out = anonymise(plus(fixture(PARSERS["postfinance.rep"]), ...spelled), "postfinance.rep", 1).fixture.words.filter((x) => x.y1 === 500);
   expect(out.length).toBe(spelled.length);
   expect(new Set(out.map((x) => x.text)).size).toBe(spelled.length);
+});
+
+test("11: the anonymiser has no debug output that could print the document", () => {
+  const dir = new URL(".", import.meta.url).pathname;
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))) {
+    expect([f, /console\.|process\.(env|stdout|stderr)/.test(readFileSync(join(dir, f), "utf8"))]).toEqual([f, false]);
+  }
+});
+
+test("12: on a 3a form only the year above the amount column moves; other 20xx figures do not survive", () => {
+  const base = fixture("ch/pillar3a/fixtures/certificate");
+  // A postcode, a reference and a year of birth in the right-hand part of the page, away from the column heading.
+  const others = ["2025", "2026", "2027"].map((text, i) => w(text, 505, 320 + i * 20));
+  const below = { ...w("2025", 505, 700), page: 2 };
+  for (let seed = 0; seed < 5; seed++) {
+    const { fixture: out, expected } = anonymise(plus(base, ...others, below), "ch.pillar3a", seed);
+    expect(expected.reconciled).toBe(true);
+    for (const y of [320, 340, 360, 700]) expect(lineAt(out.words, y)).toMatch(/^ID\d{4}$/);
+  }
+});
+
+test("12: a 3a form without any printed date cannot tell its own year, and is refused", () => {
+  const base = fixture("ch/pillar3a/fixtures/certificate");
+  const undated = { pages: base.pages, words: base.words.filter((x) => !/\d\.\d\d\.\d{4}/.test(x.text)) };
+  expect(() => anonymise(undated, "ch.pillar3a", 1)).toThrow(AnonymiseError);
+});
+
+test("13: the final scan sees a whole-number quantity that survived", () => {
+  const none = { words: new Set<string>(), digits: new Set<string>() };
+  const run = (text: string) => () => scan([w(text, 40, 50)], {}, [], new Set(), none, new Set(["1250"]));
+  for (const text of ["1250", "1'250", "1,250 ZZA"]) expect(run(text)).toThrow("original amount");
+  expect(run("1251")).not.toThrow();
+  // A made-up depot number is padded with zeros: no figure is printed like that.
+  expect(run("0001250")).not.toThrow();
 });

@@ -421,6 +421,27 @@ function coinSymbols(pdf: PdfText, parserId: string): Set<string> {
 /** Right edges of the portfolio valuation's figure columns: units, price, own currency, rate, CHF. */
 const PORTFOLIO_COLUMNS = [80, 481, 630, 693, 779];
 
+/**
+ * The lines that may hold the year heading a 3a form's amount column: on the form's page, just above
+ * the column headings. Anywhere else a "20xx" is a postcode or a reference.
+ */
+function yearHeadings(lines: Row[]): Set<Row> {
+  const out = new Set<Row>();
+  const bare = (l: Row) => l.text.replace(/\s/g, "");
+  for (const page of new Set(lines.map((l) => l.page))) {
+    const own = lines.filter((l) => l.page === page);
+    const total = own.findIndex((l) => /(TotalBeiträge|Totaldescotisations).*3a/i.test(bare(l)));
+    const above = own.slice(0, Math.max(total, 0));
+    const heading = above.filter((l) => /Année|Anno/.test(bare(l))).at(-1);
+    if (!heading) continue;
+    for (const l of above) {
+      const gap = heading.words[0]!.y1 - l.words[0]!.y1;
+      if (gap > 0 && gap <= 40) out.add(l);
+    }
+  }
+  return out;
+}
+
 interface Row extends Line {
   words: Word[];
   tokens: Token[];
@@ -539,6 +560,16 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
   }
   RULES[parserId]!(lines);
 
+  const headings = parserId === "ch.pillar3a" ? yearHeadings(lines) : new Set<Row>();
+  /** A title's year ("Zinsabschluss 2025") or the one heading the 3a form's amounts; an older one could be a year of birth. */
+  const titleYear = (l: Row, t: Token, w: Word) =>
+    /^20\d\d$/.test(t.text) &&
+    // Without a date in the document there is no telling which years are its own.
+    maxYear > 0 &&
+    Number(t.text) >= maxYear - 1 &&
+    Number(t.text) <= maxYear + 1 &&
+    (/^(Zinsabschluss|E-Steuerauszug|Kostenbeteiligung|Jahr|Année|Anno)$/.test(l.tokens[l.tokens.indexOf(t) - 1]?.text ?? "") ||
+      (headings.has(l) && w.text === t.text && w.x0 >= (pdf.pages[l.page - 1]?.width ?? 595) * PILLAR3A_EDGE));
   const words: Word[] = [];
   let replaced = 0;
   let kept = 0;
@@ -561,8 +592,7 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
           placeheld ||= !f;
           if (f) value = f.whole ? format(Math.round(f.value / 100), 0, f.trailing, f.separator) : format(f.value, f.dp, f.trailing, f.separator);
           else if (t.type === "iban") value = make.iban(t.text);
-          // A title's year ("Zinsabschluss 2025") or the one heading the 3a form's amounts; an older one could be a year of birth.
-          else if (/^20\d\d$/.test(t.text) && Number(t.text) >= maxYear - 1 && (/^(Zinsabschluss|E-Steuerauszug|Kostenbeteiligung|Jahr|Année|Anno)$/.test(l.tokens[l.tokens.indexOf(t) - 1]?.text ?? "") || (parserId === "ch.pillar3a" && w.x0 >= (pdf.pages[l.page - 1]?.width ?? 595) * PILLAR3A_EDGE))) value = String(Number(t.text) - Math.max(years, 1));
+          else if (titleYear(l, t, w)) value = String(Number(t.text) - Math.max(years, 1));
           else if (/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(t.text)) value = make.isin(t.text);
           else if (symbols.has(t.text)) value = make.symbol(t.text);
           else if (parserId === "swissquote.portfolio" && /^\d+$/.test(t.text) && l.tokens[l.tokens.indexOf(t) - 1]?.text === "Kontonummer") value = make.account(t.text);
@@ -606,7 +636,10 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
   }
   // The scan reads dates as figures; the statement gets them back as it prints them.
   const printedAs = parserId === "revolut.crypto" ? words.map((w) => ({ ...w, text: toEnglish(w.text) })) : words;
-  return { words: printedAs, checked: words, used, sensitive, replaced, kept };
+  // Whole numbers that are figures (coins, francs without Rappen): the scan looks for them by themselves.
+  const wholes = new Set([...figures].filter(([, f]) => f.whole).map(([t]) => String(Math.abs(parseCell(t.text).value))));
+  wholes.delete("0");
+  return { words: printedAs, checked: words, used, wholes, sensitive, replaced, kept };
 }
 
 function fail(message: string): never {
@@ -618,7 +651,7 @@ function fail(message: string): never {
  * a date, a figure the original does not print, or free of the original's replaced values; and the
  * parsed result holds none of the original amounts.
  */
-export function scan(words: Word[], expected: unknown, phrases: string[][], used: Set<string>, sensitive: Sensitive) {
+export function scan(words: Word[], expected: unknown, phrases: string[][], used: Set<string>, sensitive: Sensitive, wholes = new Set<string>()) {
   for (const line of wordLines(words)) {
     const tokens = tokenise(line);
     markKept(tokens, phrases);
@@ -628,9 +661,12 @@ export function scan(words: Word[], expected: unknown, phrases: string[][], used
       if (t.type === "num") {
         const c = parseCell(t.text);
         if (c.value && used.has(key(c.value, c.dp))) fail("an original amount is still in the output");
-      } else rest.push(t.text);
+      } else {
+        // A whole number carries no decimals to be recognised as a figure by.
+        if (/^-?[1-9][\d'’,]*$/.test(t.text) && wholes.has(t.text.replace(/[-'’,]/g, ""))) fail("an original amount is still in the output");
+        rest.push(t.text);
+      }
     }
-    if (process.env.ANON_DEBUG && leaks(rest, sensitive)) console.error("LEAK", rest, [...sensitive.words].filter((v) => leaks(rest, { words: new Set([v]), digits: new Set() })), [...sensitive.digits].filter((v) => leaks(rest, { words: new Set(), digits: new Set([v]) })));
     if (leaks(rest, sensitive)) fail("a replaced value is still in the output");
   }
   const walk = (v: unknown, name = "") => {
@@ -681,7 +717,6 @@ export function anonymise(pdf: PdfText, parserId: string, seed = crypto.getRando
       };
       const input = { pages: fixture.pages, words: fixture.words };
       const expected = run(input);
-      if (process.env.ANON_DEBUG && i === 0) console.error("DBG", expected?.checks.filter((c) => !c.ok), wordLines(out.words).map((l) => l.map((w) => w.text).join(" | ")));
       if (!expected?.reconciled || counts(expected) !== counts(original)) {
         reason = "the anonymised document does not reconcile";
         continue;
@@ -690,7 +725,7 @@ export function anonymise(pdf: PdfText, parserId: string, seed = crypto.getRando
         reason = "the parser no longer recognises the anonymised document (title missing from the boilerplate?)";
         continue;
       }
-      scan(out.checked, expected, phrases, out.used, out.sensitive);
+      scan(out.checked, expected, phrases, out.used, out.sensitive, out.wholes);
       return { fixture, expected, summary: { replaced: out.replaced, kept: out.kept, weeks } };
     } catch (e) {
       if (!(e instanceof AnonymiseError)) fail("internal error while anonymising");
