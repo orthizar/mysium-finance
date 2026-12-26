@@ -2,7 +2,7 @@
  * Swiss e-tax statement eCH-0196 (RFC 0008), from any issuer. It restates balances and income that
  * are already on the account statements, so it is evidence, never bookings.
  *
- * Every total in the XML must equal the sum of its positions, without tolerance. Amounts are exact
+ * Every total in the XML must equal the sum of its positions, without tolerance (expenses excepted). Amounts are exact
  * decimals: they are summed as scaled integers and rounded once, half up (DIN 1333). If anything
  * does not add up or is unknown, the result carries no positions and no totals.
  */
@@ -73,6 +73,28 @@ function sums(name: string, printed: Amount, positions: bigint): Check {
   return { name, expected, actual: ok ? expected : rappen(positions), unit: "money", ok, kind: "total" };
 }
 
+/**
+ * Rounded expense lines may miss a total taken before rounding by half a step each: the step is
+ * 5 Rappen if every line is a multiple of it, else 1 Rappen. Only this total has an allowance, and
+ * it stays below 5 Rappen, so it cannot hide a line of that size.
+ */
+const FIVE_RAPPEN = { halfStep: 2.5, reason: "expense lines rounded to 5 Rappen, up to 2.5 Rappen each" };
+const ONE_RAPPEN = { halfStep: 0.5, reason: "expense lines rounded to the Rappen, up to half a Rappen each" };
+const RAPPEN = 10n ** BigInt(SCALE - 2);
+
+function expenseTotal(printed: Amount, lines: bigint[]): Check {
+  const positions = add(lines);
+  const exact = { ...sums("expenses", printed, positions), actual: rappen(positions) };
+  const count = lines.filter((v) => v !== 0n).length;
+  if (!count) return exact;
+  const { halfStep, reason } = lines.every((v) => v % (5n * RAPPEN) === 0n) ? FIVE_RAPPEN : ONE_RAPPEN;
+  // Never 5 Rappen or more, also as the host sees it: between the two figures in whole Rappen.
+  const max = Math.min(Math.ceil(count * halfStep), 4);
+  const off = positions > printed.v ? positions - printed.v : printed.v - positions;
+  const within = off * 10n <= BigInt(count * halfStep * 10) * RAPPEN && Math.abs(exact.expected - exact.actual) <= max;
+  return { ...exact, ok: exact.ok || within, tolerance: { rappen: max, reason } };
+}
+
 const isoDay = (s: string | undefined) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) && !Number.isNaN(Date.parse(s.slice(0, 10))) ? s.slice(0, 10) : undefined);
 const flag = (n: XmlNode, name: string) => n.attrs[name] === "1" || n.attrs[name] === "true";
 const units = (v: bigint) => Number(round(v, 6)) / 10 ** SCALE;
@@ -141,13 +163,16 @@ function security(n: XmlNode): Income {
 /** A number grouped in thousands by spaces. */
 const GROUPED = /(?<![\d.'’])-?\d{1,3}(?: \d{3})+(?:\.\d{1,3})?(?![\d'’])/g;
 
+/** An amount with every character spaced apart inside one text item, as some issuers typeset it. */
+const LETTER_SPACED = /^(?:- )?\d(?: [\d'’])* \. \d \d$/;
+
 /** The text layer, if there is one, must show the same totals as the XML. */
 function printed(pdf: PdfText, taxValue: number, a: number, b: number): Check[] {
   if (pdf.words.reduce((n, w) => n + w.text.length, 0) < 20) return [];
   const shown = new Set<number>();
   for (const line of wordLines(pdf.words)) {
     // One text item may hold a whole sentence, and "13 456.80" may be grouped by spaces.
-    const s = text(joinThousands(line));
+    const s = text(joinThousands(line.map((w) => (LETTER_SPACED.test(w.text) ? { ...w, text: w.text.replaceAll(" ", "") } : w))));
     for (const t of [...s.split(" "), ...(s.match(GROUPED) ?? [])]) {
       const m = /^(-?)(\d+)(?:\.(\d{1,3}))?$/.exec(t.replace(/['’\s]/g, "").replace(/\.[-–]+$/, ""));
       if (!m) continue;
@@ -207,8 +232,9 @@ function statement(root: XmlNode, pdf: PdfText): ParsedEvidence {
   ])
     checks.push(sums(`${what}: tax value`, required(node, "totalTaxValue"), v), sums(`${what}: interest`, required(node, "totalGrossRevenueB"), b));
   const expenseList = one(root, "listOfExpenses");
-  const expenses = add(all(expenseList, "expense").map((e) => required(e, "expenses").v));
-  if (expenseList) checks.push(sums("expenses", required(expenseList, "totalExpenses"), expenses));
+  const expenseLines = all(expenseList, "expense").map((e) => required(e, "expenses").v);
+  const totalExpenses = expenseList && required(expenseList, "totalExpenses");
+  if (totalExpenses) checks.push(expenseTotal(totalExpenses, expenseLines));
 
   checks.push(...printed(pdf, rappen(all_.value), rappen(all_.a), rappen(all_.b)));
 
@@ -274,7 +300,7 @@ function statement(root: XmlNode, pdf: PdfText): ParsedEvidence {
           withholdingTaxClaim: rappen(all_.wht),
           liabilities: rappen(debt),
           liabilityInterest: rappen(debtInterest),
-          expenses: rappen(expenses),
+          expenses: rappen(totalExpenses?.v ?? 0n),
           bankAccounts: accounts.map((a, i) => `${(a.attrs.iban ?? a.attrs.bankAccountNumber ?? "?").slice(0, 34)} ${francs(rappen(banks[i]!.value))}`).join("; "),
           positionsWithoutIsin: other.join("; "),
           otherAssets: assets.join("; "),
