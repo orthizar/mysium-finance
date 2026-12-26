@@ -70,14 +70,16 @@ applies to all its currencies. `keep-user-data.ts` compares accounts by number a
 
 ### Rate sync
 
-On by default. Two environment settings, both in `.env.example`: `FX_SYNC=off` stops all requests;
+On by default. Three environment settings, all in `.env.example`: `FX_SYNC=off` stops all requests;
 `FX_API_URL` (default `https://api.frankfurter.dev`) points at a self-hosted instance
-(`lineofflight/frankfurter`, port 8080).
+(`lineofflight/frankfurter`, port 8080); `FX_PROVIDER` (default `ECB`) names the rate source
+Frankfurter is asked for.
 
 The worker asks, per currency,
-`GET /v2/rates?providers=ECB&base=EUR&quotes=CHF&from=...&to=...`, which returns
-`[{"date","base","quote","rate"}]` with `rate` in CHF per unit of `base`. `providers=ECB` is
-required: without it v2 blends many sources, with different figures and weekend dates.
+`GET /v2/rates?providers=<FX_PROVIDER>&base=EUR&quotes=CHF&from=...&to=...`, which returns
+`[{"date","base","quote","rate"}]` with `rate` in CHF per unit of `base`. A provider is always
+named: without one v2 blends many sources, with different figures and weekend dates. The history
+records which provider each row came from; changing `FX_PROVIDER` affects only days not yet stored.
 
 - Only the currency and a date range leave the instance (and, as with any request, its address).
 - `fx_history` has one row per **calendar** day. ECB publishes on TARGET working days only, so
