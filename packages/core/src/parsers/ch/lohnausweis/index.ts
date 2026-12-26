@@ -164,7 +164,8 @@ export function parseLohnausweis(pdf: PdfText): ParsedEvidence {
       pension: v("10.1"),
       pensionBuyIn: v("10.2"),
       net: v("11"),
-      withholdingTax: v("12"),
+      // Not gated by any total, and the row is printed also without tax: unread is unset, not 0.
+      ...(found("12") && { withholdingTax: v("12") }),
     },
     boxes: ["8", "11"].filter((k) => found(k)).map((k) => ({ label: k === "8" ? "gross" : "net", box: box(z[k]!.l) })),
   });

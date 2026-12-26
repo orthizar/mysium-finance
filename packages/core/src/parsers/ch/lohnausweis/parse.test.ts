@@ -138,6 +138,12 @@ test("Ziffer 12 is read without gating", () => {
   expect(r.fields).toMatchObject({ withholdingTax: 5_000 });
 });
 
+test("Ziffer 12 without a readable amount states no withholding tax, not zero", () => {
+  const r = parseLohnausweis(placed([P, L1, G, N, [550, [[64, "12."], [77, "Quellensteuer"], [520, "5O.OO"]]]]));
+  expect(r.reconciled).toBe(true);
+  expect(r.fields).not.toHaveProperty("withholdingTax");
+});
+
 test("a certificate spanning pages is read until Ziffer 8 and 11 are found", () => {
   const w = (page: number, y1: number, ws: [number, string][]): Word[] =>
     ws.map(([x0, t]) => ({ page, text: t, x0, x1: x0 + 20, y0: y1 - 8, y1 }));
@@ -225,7 +231,8 @@ test("Ziffer 10 heading subtotal must equal 10.1 + 10.2", () => {
 test("Ziffer 13 and beyond are ignored", () => {
   const r = parseLohnausweis(placed([P, L1, G, N, [550, [[64, "13."], [77, "Spesen"], [520, "999.00"]]]]));
   expect(r.reconciled).toBe(true);
-  expect(r.fields).toMatchObject({ gross: 100_000, net: 100_000, withholdingTax: 0 });
+  expect(r.fields).toMatchObject({ gross: 100_000, net: 100_000 });
+  expect(r.fields).not.toHaveProperty("withholdingTax");
 });
 
 test("a stray line starting with 2 before Ziffer 1 fails the gate instead of shifting fields", () => {
