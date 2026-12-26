@@ -26,6 +26,8 @@ and investment records on your own hardware.
   balance plus bookings equals closing balance). One that does not goes to review and books nothing.
 - **PostFinance PDFs:** account statements, Visa and prepaid card bills, fund savings-plan
   documents, interest and fee closings, and payment confirmations.
+- **Yuh PDFs:** monthly account statements and the overview across currencies. Only Swiss francs
+  are booked; a statement in another currency goes to review.
 - **Any bank by camt.053 or CSV.** For CSV you describe the export once (Settings, CSV mappings); it
   needs opening and closing balances to be accepted.
 - **Swiss documents:** the eCH-0196 e-tax statement and the salary certificate (Lohnausweis). They

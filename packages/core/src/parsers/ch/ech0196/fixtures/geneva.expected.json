@@ -234,7 +234,11 @@
    "actual": 4500,
    "unit": "money",
    "ok": true,
-   "kind": "total"
+   "kind": "total",
+   "tolerance": {
+    "rappen": 3,
+    "reason": "expense lines rounded to 5 Rappen, up to 2.5 Rappen each"
+   }
   },
   {
    "name": "the PDF prints the total tax value",
