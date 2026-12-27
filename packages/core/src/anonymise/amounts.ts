@@ -317,8 +317,10 @@ const yuh: Rule = (lines) => {
           (["debit", "credit"] as const).find((k) => Math.abs(x0 - cols![`${k}Left`]) <= 6));
       if (col) cell[col] = f;
     }
-    if (/^Total [A-Z]{3}\b/.test(l.text)) set(figures.at(-1), balance);
-    else if (/\bNeuer Saldo\b/.test(l.text)) {
+    if (/^Total [A-Z]{3}\b/.test(l.text)) {
+      set(figures.at(-1), balance);
+      closings.set(currency, balance);
+    } else if (/\bNeuer Saldo\b/.test(l.text)) {
       set(cell.debit, debit);
       set(cell.credit, credit);
       set(cell.saldo, balance);
