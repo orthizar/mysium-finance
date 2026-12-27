@@ -37,7 +37,7 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
     linked: Mini[];
     candidates: Mini[];
     sources: SourceRow[];
-    merge: (Mini & { text: string })[];
+    merge: (Mini & { text: string; currency: string })[];
     receipt?: { fileId: string; items: { name: string; amount: number; categoryId: string | null }[] };
   };
   const { categories: cats, label } = await categories();
@@ -81,7 +81,7 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
         </div>
       </Section>
 
-      {(t.unconfirmed || sources.length > 1) && <Sources booking={{ id: t.id, amount: t.amount, date: t.booking_date }} sources={sources} merge={merge} held={t.held} unconfirmed={t.unconfirmed} />}
+      {(t.unconfirmed || sources.length > 1) && <Sources booking={{ id: t.id, amount: t.amount, currency: t.currency, date: t.booking_date }} sources={sources} merge={merge} held={t.held} unconfirmed={t.unconfirmed} />}
 
       {amount < 0 && !t.held && <Reimburse id={t.id} linked={linked} candidates={candidates} />}
 

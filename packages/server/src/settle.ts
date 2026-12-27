@@ -17,7 +17,7 @@ const DAYS_BEFORE = 1;
 
 export type Source = typeof bookingSources.$inferSelect;
 export type Booking = typeof transactions.$inferSelect;
-type Account = { id: string; privateTo: string | null };
+type Account = { id: string; number: string; currency: string; privateTo: string | null };
 
 const day = (iso: string, plus: number) => new Date(Date.parse(iso) + plus * 86_400_000).toISOString().slice(0, 10);
 const flat = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
@@ -208,7 +208,8 @@ export async function detach(tx: Tx, hid: string, event: Source) {
 
 /**
  * Payment confirmations (CRE) name a debit a statement has. One is linked to a booking only when the
- * confirmation holds one payment and exactly one booking has its date and amount.
+ * confirmation holds one payment and exactly one booking has its date, amount and currency. A parse
+ * from before the currency was read is taken as francs.
  */
 async function linkConfirmations(tx: Tx, hid: string) {
   await tx.delete(bookingSources).where(and(eq(bookingSources.householdId, hid), eq(bookingSources.kind, "confirmation")));
@@ -218,18 +219,40 @@ async function linkConfirmations(tx: Tx, hid: string) {
     .innerJoin(files, and(eq(files.id, parses.fileId), eq(files.householdId, hid)))
     .where(and(eq(parses.householdId, hid), eq(parses.current, true), eq(parses.status, "ok"), sql`${parses.summary} ->> 'doc' = 'payment_confirmation'`));
   const claims = docs.flatMap((d) => {
-    const s = d.summary as { date?: string; fields?: { payments?: number; total?: number; recipient?: string } };
-    return s.date && s.fields?.payments === 1 && Number.isSafeInteger(s.fields.total) && s.fields.total! > 0 ? [{ ...d, date: s.date, amount: -BigInt(s.fields.total!), merchant: s.fields.recipient ?? "" }] : [];
+    const s = d.summary as { date?: string; fields?: { payments?: number; total?: number; recipient?: string; currency?: string } };
+    return s.date && s.fields?.payments === 1 && Number.isSafeInteger(s.fields.total) && s.fields.total! > 0 ? [{ ...d, date: s.date, amount: -BigInt(s.fields.total!), currency: s.fields.currency || "CHF", merchant: s.fields.recipient ?? "" }] : [];
   });
   for (const c of claims) {
     const hits = await tx
       .select({ id: transactions.id, privateTo: transactions.privateTo })
       .from(transactions)
-      .where(and(eq(transactions.householdId, hid), isNotNull(transactions.fileId), eq(transactions.amount, c.amount), eq(transactions.bookingDate, c.date)));
+      .where(and(eq(transactions.householdId, hid), isNotNull(transactions.fileId), eq(transactions.amount, c.amount), eq(transactions.currency, c.currency), eq(transactions.bookingDate, c.date)));
     const visible = hits.filter((h) => seenBy(h, c));
     // Two confirmations alike cannot be told apart either.
-    if (visible.length !== 1 || claims.filter((x) => x.date === c.date && x.amount === c.amount).length !== 1) continue;
-    await tx.insert(bookingSources).values({ householdId: hid, privateTo: c.privateTo ?? visible[0]!.privateTo, transactionId: visible[0]!.id, fileId: c.file, kind: "confirmation", amount: c.amount, date: c.date, merchant: c.merchant });
+    if (visible.length !== 1 || claims.filter((x) => x.date === c.date && x.amount === c.amount && x.currency === c.currency).length !== 1) continue;
+    await tx.insert(bookingSources).values({ householdId: hid, privateTo: c.privateTo ?? visible[0]!.privateTo, transactionId: visible[0]!.id, fileId: c.file, kind: "confirmation", amount: c.amount, currency: c.currency, date: c.date, merchant: c.merchant });
+  }
+}
+
+const accountsOf = async (tx: Tx, hid: string): Promise<Map<string, Account>> =>
+  new Map((await tx.select({ id: accounts.id, number: accounts.number, currency: accounts.currency, privateTo: accounts.privateTo }).from(accounts).where(eq(accounts.householdId, hid))).map((a) => [a.id, a]));
+/** The accounts of one number: one per currency (RFC 0012). */
+const siblings = (accts: Map<string, Account>, id: string) => [...accts.values()].filter((a) => a.number === accts.get(id)?.number);
+
+/**
+ * A card is assigned to a number; its payment belongs to that number's account in the payment's
+ * currency. Without one it stays where it is, and is not counted. Events on a statement line stay.
+ */
+async function toCurrency(tx: Tx, hid: string, accts: Map<string, Account>, added?: string) {
+  const open = await tx
+    .select({ source: bookingSources })
+    .from(bookingSources)
+    .leftJoin(transactions, eq(transactions.id, bookingSources.transactionId))
+    .where(and(eq(bookingSources.householdId, hid), inArray(bookingSources.kind, [...PHONE_SOURCES]), isNotNull(bookingSources.accountId), isNull(bookingSources.dismissedAt), isNull(transactions.fileId), added ? eq(bookingSources.id, added) : undefined));
+  for (const { source: e } of open) {
+    if (accts.get(e.accountId!)?.currency === e.currency) continue;
+    const to = siblings(accts, e.accountId!).find((a) => a.currency === e.currency && seenBy(a, e));
+    if (to) await tx.update(bookingSources).set({ accountId: to.id }).where(and(eq(bookingSources.id, e.id), eq(bookingSources.householdId, hid)));
   }
 }
 
@@ -270,17 +293,19 @@ async function around(tx: Tx, hid: string, id: string): Promise<Source[]> {
 export async function settle(tx: Tx, hid: string, added?: string) {
   await lockReparse(tx, hid);
   if (!added) await linkConfirmations(tx, hid);
-  const load = () =>
-    added
+  const accts = await accountsOf(tx, hid);
+  const load = async () => {
+    await toCurrency(tx, hid, accts, added);
+    return added
       ? around(tx, hid, added)
       : tx
           .select()
           .from(bookingSources)
           .where(and(eq(bookingSources.householdId, hid), inArray(bookingSources.kind, [...PHONE_SOURCES])))
           .orderBy(bookingSources.date, bookingSources.occurredAt, bookingSources.createdAt, bookingSources.id);
+  };
   let events = await load();
   if (!events.length) return;
-  const accts = new Map<string, Account>((await tx.select({ id: accounts.id, privateTo: accounts.privateTo }).from(accounts).where(eq(accounts.householdId, hid))).map((a) => [a.id, a]));
   /** An event books only into an account its sender may see. */
   const usable = (e: Source) => !e.dismissedAt && !!e.accountId && !!accts.get(e.accountId) && seenBy(accts.get(e.accountId)!, e);
 
@@ -330,7 +355,7 @@ export async function settle(tx: Tx, hid: string, added?: string) {
   // known by account, date and amount when only one is left there.
   const unsure = new Set<string>();
   for (const e of open.filter((e) => e.chosenKey)) {
-    const near = (await free(and(eq(transactions.accountId, e.accountId!), sql`starts_with(${transactions.dedupeKey}, ${slot(e.chosenKey!)})`))).filter((l) => seenBy(l, e));
+    const near = (await free(and(inArray(transactions.accountId, siblings(accts, e.accountId!).map((a) => a.id)), sql`starts_with(${transactions.dedupeKey}, ${slot(e.chosenKey!)})`))).filter((l) => seenBy(l, e));
     const line = near.find((l) => l.dedupeKey === e.chosenKey) ?? (near.length === 1 ? near[0] : undefined);
     if (line) {
       await attach(tx, hid, e, line.id);
@@ -339,7 +364,7 @@ export async function settle(tx: Tx, hid: string, added?: string) {
     } else if (near.length) unsure.add(e.id);
   }
 
-  const matchable = (e: Source) => !e.separate && e.currency === "CHF" && !unsure.has(e.id);
+  const matchable = (e: Source) => !e.separate && !unsure.has(e.id);
   // The same day first: it is evidence enough to settle what the wider window leaves open.
   const sameDay = (e: Source, l: Booking) => compatible(e, l) && (l.purchaseDate ?? l.bookingDate) === e.date;
   for (const fits of [sameDay, certain]) {
@@ -359,7 +384,7 @@ export async function settle(tx: Tx, hid: string, added?: string) {
   for (const e of open) {
     const own = await materialise(tx, hid, e);
     const held =
-      e.currency !== "CHF" ? "foreign"
+      e.currency !== accts.get(e.accountId!)!.currency ? "foreign"
       : e.separate ? null
       : unsure.has(e.id) || lines.some((l) => compatible(e, l)) ? "duplicate"
       : covered(periods.filter((p) => p.account === e.accountId && seenBy(p, e)), e.date, day(e.date, DAYS_AFTER)) ? "uncovered"

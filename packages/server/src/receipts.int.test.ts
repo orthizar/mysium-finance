@@ -182,6 +182,24 @@ integration("receipts (migration 024)", (database) => {
     expect(again).toBeTruthy();
   });
 
+  test("a receipt splits only a booking of its own currency", async () => {
+    await optIn("euro");
+    await statement("euro", [["2025-01-11", -1000, "Muster Markt"]]);
+    const eur = await addFile(sql(), "euro", "konto-eur.pdf", "rep", "application/pdf", "euro-eur");
+    const inEur = doc([["2025-01-11", -1000, "Muster Markt Paris"]]) as unknown as { txns: object[] };
+    await parseFile(sql(), eur, extract, () => ({ ...inEur, currency: "EUR", txns: inEur.txns.map((t) => ({ ...t, currency: "EUR" })) }) as unknown as ParsedDoc);
+    const id = await scan("euro", { ...RECEIPT, currency: "EUR" });
+    const paris = await booking("euro", "Muster Markt Paris");
+    expect((await view("euro", id)).candidates.map((c: any) => [c.id, c.currency])).toEqual([[paris, "EUR"]]);
+    expect(await apply("euro", id, await booking("euro", "Muster Markt"))).toMatchObject({ status: 409, json: { code: "currency" } });
+    expect((await apply("euro", id, paris)).status).toBe(200);
+    const parts = async () => (await sql()`select count(*)::int as n from receipt_parts where transaction_id = ${paris}`)[0]!.n;
+    expect(await parts()).toBe(2);
+    // A split whose booking is in another currency does not count.
+    await sql()`update receipts set currency = 'CHF' where file_id = ${id}`;
+    expect(await parts()).toBe(0);
+  });
+
   test("household scoping and private bookings", async () => {
     await optIn("dora");
     await asOwner(sql(), "emil");

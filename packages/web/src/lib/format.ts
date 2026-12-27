@@ -8,6 +8,10 @@ const chf0 = new Intl.NumberFormat("de-CH", { style: "currency", currency: "CHF"
 export const money = (rappen: number | string | null | undefined, whole = false) =>
   (whole ? chf0 : chf).format(Number(rappen ?? 0) / 100).replace(/^CHF\s*-\s*/, "CHF -");
 
+/** An amount in its account's currency: francs as `money`, else "EUR -12.50". */
+export const inCurrency = (minor: number | string, currency: string) =>
+  currency === "CHF" ? money(minor) : `${currency} ${(Number(minor) / 100).toFixed(2)}`;
+
 export const day = (iso: string) =>
   new Date(iso).toLocaleDateString("de-CH", { day: "2-digit", month: "2-digit", year: "2-digit", timeZone: "UTC" });
 

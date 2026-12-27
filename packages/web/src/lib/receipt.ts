@@ -27,7 +27,7 @@ export interface Data {
   };
   job: string | null;
   canRead: "yes" | "not_configured" | "unsupported" | "not_parsed" | "parse_failed" | "not_allowed";
-  candidates: { id: string; booking_date: string; amount: string; counterparty: string | null; text: string; private: boolean }[];
+  candidates: { id: string; booking_date: string; amount: string; currency: string; counterparty: string | null; text: string; private: boolean }[];
 }
 
 export const CANNOT_READ: Record<Exclude<Data["canRead"], "yes">, string> = {
@@ -41,7 +41,7 @@ export const CANNOT_READ: Record<Exclude<Data["canRead"], "yes">, string> = {
 const ERRORS: Record<string, string> = {
   items_sum: "The lines do not add up to the total.",
   amount: "The total is not the amount of that booking.",
-  currency: "Only receipts in CHF can be applied.",
+  currency: "That booking is not in the currency of the receipt.",
   not_spending: "That booking is not spending, so it cannot be split.",
   privacy: "The receipt and the booking are not visible to the same people.",
   taken: "That booking already has a receipt.",
