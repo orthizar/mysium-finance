@@ -117,6 +117,15 @@ integration("foreign-currency accounts (RFC 0012 step 1)", (database) => {
     expect((await rows(owner)).map((r) => [r.currency, r.src])).toEqual([["CHF", null], ["EUR", "user"]]);
   });
 
+  test("a reading from a scan that is not in francs says so", async () => {
+    const owner = "c-scan";
+    const id = await file(owner);
+    const scan = async (): Promise<Extracted> => ({ ...(await extract()), ocr: true });
+    await parseFile(sql(), id, scan, () => doc([COFFEE], "EUR"));
+    const [p] = await sql()`select summary from parses where file_id = ${id} and current`;
+    expect(p!.summary).toMatchObject({ ocr: true, currency: "EUR", opening: 100000 });
+  });
+
   test("an existing installation upgrades: accounts become CHF, keys stay, and a re-parse adds nothing", async () => {
     const fresh = await freshDb({ migrate: false });
     try {

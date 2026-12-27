@@ -17,7 +17,7 @@ import { blobs } from "../store";
 export { MAX_UPLOAD };
 
 import type { Env } from "../identity";
-const { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, notInArray, or, sql: q } = orm;
+const { and, asc, desc, eq, ilike, inArray, gt, isNotNull, isNull, notInArray, or, sql: q } = orm;
 const { accounts, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, transactions, transactionsChf, receipts } = schema;
 
 /** The state of a file's latest parse job. */
@@ -400,6 +400,23 @@ export function fileRoutes() {
       .innerJoin(transactions, and(eq(transactions.id, reimbursements.incomeId), visible(transactions, ctx), isNull(transactions.held)))
       .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
       .where(and(visible(reimbursements, ctx), isNull(transactionsChf.amountChf)));
+    // The kind a booking counts as; only an expense is netted with what was paid back to it.
+    const kindOfBooking = and(eq(categories.id, q`coalesce(${transactions.categoryId}, ${UNCATEGORISED})`), categoriesOf(ctx.householdId));
+    // Expenses left out of `spending` for lack of a rate, their own or a payback's.
+    const broken = d
+      .select({ id: transactions.id })
+      .from(transactions)
+      .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
+      .innerJoin(categories, kindOfBooking)
+      .where(
+        and(
+          visible(transactions, ctx),
+          counted(transactions),
+          eq(categories.kind, "expense"),
+          netsSpending(transactions),
+          or(isNull(transactionsChf.amountChf), inArray(transactions.id, unrated)),
+        ),
+      );
     const monthOf = month(transactions.bookingDate);
     const rows = await d
       .select({
@@ -431,20 +448,26 @@ export function fileRoutes() {
       .where(and(visible(reimbursements, ctx), visible(e, ctx), visible(i, ctx), isNull(e.held), isNull(i.held), isNotNull(ec.amountChf), notInArray(e.id, unrated)))
       .groupBy(q`1`);
     const m = new Map(back.map((b) => [b.month, Number(b.amount)]));
-    // What is left out: bookings without a rate, and the whole netted group of an expense with such a payback.
+    // What the figures above omit for lack of a rate, each booking in its own currency: income and
+    // savings without one, the broken expenses, and what was paid back to those.
     const link = alias(reimbursements, "link");
     const left = await d
       .select({ currency: transactions.currency, amount: q<string>`sum(${transactions.amount})::bigint::text`, count: q<number>`count(*)::int` }) // own currency
       .from(transactions)
       .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
+      .leftJoin(categories, kindOfBooking)
       .where(
         and(
-          visible(transactions, ctx), // own currency
+          visible(transactions, ctx),
           counted(transactions),
           or(
-            isNull(transactionsChf.amountChf),
-            inArray(transactions.id, unrated),
-            inArray(transactions.id, d.select({ id: link.incomeId }).from(link).where(and(visible(link, ctx), inArray(link.expenseId, unrated)))),
+            and(
+              isNull(transactionsChf.amountChf),
+              notInArray(transactions.id, visibleIncomeIds(d, ctx)),
+              or(and(eq(categories.kind, "income"), gt(transactions.amount, 0n)), eq(categories.kind, "savings")),
+            ),
+            inArray(transactions.id, broken),
+            inArray(transactions.id, d.select({ id: link.incomeId }).from(link).where(and(visible(link, ctx), inArray(link.expenseId, broken)))),
           ),
         ),
       )
