@@ -11,7 +11,8 @@ while every account is still in CHF.
 
 ## Statements in EUR, USD and GBP are read
 
-camt.053 statements in EUR, USD or GBP are booked, in an account of their own per currency. Parser
+camt.053 statements in EUR, USD or GBP are booked, in an account of their own per currency, and a CSV
+mapping can name its export's currency (Settings, CSV mappings). Parser
 versions change with this: a foreign statement that waits in review needs no new upload, open it and
 press **Read again**.
 

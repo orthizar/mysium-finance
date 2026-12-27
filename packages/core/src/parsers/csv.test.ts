@@ -99,10 +99,19 @@ test("a malformed JSON mapping fails the gate instead of throwing", () => {
   }
 });
 
-test("a non-CHF mapping is rejected", () => {
-  const s = parseCsv(good, { ...mapping, currency: "EUR" as never });
-  expect(failed(s)[0]).toMatch(/only CHF/);
-  expect(parseCsv(good, mapping).txns.every((t) => t.currency === "CHF")).toBe(true);
+test("a mapping names the export's currency; CHF when it names none", () => {
+  const eur = parseCsv(good, { ...mapping, currency: "EUR" });
+  expect(eur.reconciled).toBe(true);
+  expect(eur.currency).toBe("EUR");
+  expect(eur.txns.every((t) => t.currency === "EUR")).toBe(true);
+  const chf = parseCsv(good, mapping);
+  expect(chf.currency).toBeUndefined();
+  expect(chf.txns.every((t) => t.currency === "CHF")).toBe(true);
+  expect(cleanMapping({ ...mapping, currency: "USD" }).currency).toBe("USD");
+});
+
+test("a currency outside the list is rejected", () => {
+  expect(failed(parseCsv(good, { ...mapping, currency: "JPY" as never }))[0]).toMatch(/currency must be one of/);
 });
 
 test("the account anchor must match the file", () => {

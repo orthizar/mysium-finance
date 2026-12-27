@@ -171,6 +171,22 @@ integration("statements", (db) => {
     expect(f!.summary).toMatchObject({ currency: "EUR", opening: 100000, closing: 80525 });
   });
 
+  test("a CSV mapped as EUR books into the EUR account; a second mapping in francs makes the file ambiguous", async () => {
+    const { sql } = db();
+    const owner = "csv-eur";
+    const call = await routes(sql);
+    expect((await call(owner, "PUT", "/csv-mappings", { ...csvMapping, currency: "EUR" })).status).toBe(200);
+    const id = await addFile(sql, owner, "eur.csv", "csv", "text/csv", csvJan);
+    await parseFile(sql, id);
+    const got = await sql`select currency, count(*)::int as n from transactions where household_id = ${hid(sql, owner)} group by currency`;
+    expect(got.map((r) => [r.currency, r.n])).toEqual([["EUR", 3]]);
+    expect((await call(owner, "PUT", "/csv-mappings", { ...csvMapping, name: "Francs" })).status).toBe(200);
+    await parseFile(sql, id);
+    expect((await parseOf(sql, id)).status).toBe("review");
+    // What was booked stays.
+    expect((await counts(sql, owner)).transactions).toBe(3);
+  });
+
   test("camt.053 after the PDF of the same month: evidence only", async () => {
     const { sql } = db();
     const owner = "pdf-then-camt";

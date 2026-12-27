@@ -187,7 +187,7 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
       {(p) => <Pick {...p} value={form[k]} choices={anchors} onChange={(v) => set({ [k]: v })} empty="Choose a cell" />}
     </Field>
   );
-  const select = (k: "dateFormat" | "decimal" | "thousands" | "delimiter", label: string, options: [string, string][]) => (
+  const select = (k: "currency" | "dateFormat" | "decimal" | "thousands" | "delimiter", label: string, options: [string, string][]) => (
     <Field id={k} label={label}>
       {(p) => (
         <select
@@ -389,6 +389,7 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
         {anchor("openingBalance", "Opening balance")}
         {anchor("closingBalance", "Closing balance")}
         {anchor("accountAnchor", "Cell naming the account")}
+        {select("currency", "Currency of the export", ["CHF", "EUR", "USD", "GBP"].map((v) => [v, v]))}
         <Field id="account" label="Account" hint="Must equal that cell, spaces aside, for example the IBAN." error={errors.account}>
           {(p) => <input {...p} name="account" autoComplete="off" spellCheck={false} className={control} value={form.account} onChange={(e) => set({ account: e.target.value })} />}
         </Field>
@@ -412,7 +413,7 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
 
       <div role="status" className="space-y-3">
         {(busy || reading) && <p className="text-sm">{busy ? "Testing…" : "Reading the sample…"}</p>}
-        {result && <Result result={result} />}
+        {result && <Result result={result} currency={form.currency} />}
       </div>
       {problem && (
         <p role="alert" className="text-sm text-critical">
@@ -432,7 +433,7 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
   );
 }
 
-function Result({ result }: { result: TestResult }) {
+function Result({ result, currency }: { result: TestResult; currency: string }) {
   if (result.problem)
     return (
       <p className={`${card} text-sm`}>
@@ -451,7 +452,7 @@ function Result({ result }: { result: TestResult }) {
             <span className={`shrink-0 font-medium ${c.ok ? "" : "text-critical"}`}>{c.ok ? "Pass" : "Fail"}</span>
             <span className="min-w-0 break-words">
               {c.name}
-              {!c.ok && c.unit === "money" && ` (file says ${money(c.expected)}, bookings give ${money(c.actual)})`}
+              {!c.ok && c.unit === "money" && ` (file says ${money(c.expected, false, currency)}, bookings give ${money(c.actual, false, currency)})`}
             </span>
           </li>
         ))}
@@ -464,7 +465,7 @@ function Result({ result }: { result: TestResult }) {
               <li key={i} className="flex gap-3 py-2">
                 <span className="shrink-0 text-muted-foreground tabular">{day(t.date)}</span>
                 <span className="min-w-0 flex-1 break-words">{t.text}</span>
-                <span className="shrink-0 tabular">{money(t.amount)}</span>
+                <span className="shrink-0 tabular">{money(t.amount, false, currency)}</span>
               </li>
             ))}
           </ul>
