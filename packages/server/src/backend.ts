@@ -8,6 +8,7 @@ import { bookingRoutes } from "./routes/bookings";
 import { csvRoutes } from "./routes/csv";
 import { eventDeps, eventRoute, sourceRoutes } from "./routes/events";
 import { fileRoutes, MAX_UPLOAD } from "./routes/files";
+import { fxRoutes } from "./routes/fx";
 import { householdRoutes } from "./routes/household";
 import { jobRoutes } from "./routes/jobs";
 import { money } from "./routes/money";
@@ -54,5 +55,6 @@ app.route("/v1", householdRoutes(llm));
 app.route("/v1", jobRoutes(llm));
 app.route("/v1", accountRoutes());
 app.route("/v1", priceRoutes());
+app.route("/v1", fxRoutes());
 
 export default { port: Number(process.env.PORT ?? 8080), fetch: app.fetch, maxRequestBodySize: MAX_UPLOAD };
