@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.10.0](https://github.com/orthizar/mysium-finance/compare/v0.9.0...v0.10.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **server:** the upgrade is one-way: once upgraded, an older image can no longer import statements. Back up first; going back means restoring the backup. The CSV export has new columns.
+
+### Features
+
+* **core:** anonymise Swissquote, Revolut crypto and scanned 3a documents ([#225](https://github.com/orthizar/mysium-finance/issues/225)) ([7d791e3](https://github.com/orthizar/mysium-finance/commit/7d791e3f221051d85b1934396d4025d4ed302cf5))
+* **server:** foreign-currency accounts ([#249](https://github.com/orthizar/mysium-finance/issues/249)) ([b92a4af](https://github.com/orthizar/mysium-finance/commit/b92a4af5530ecb8efef05baa1997bc054c95a10e))
+
+
+### Bug Fixes
+
+* **core:** name foreign card purchases after the merchant ([#236](https://github.com/orthizar/mysium-finance/issues/236)) ([30ad0a6](https://github.com/orthizar/mysium-finance/commit/30ad0a6272ccd35c9aee4661635d62e8599d0145)), refs [#235](https://github.com/orthizar/mysium-finance/issues/235)
+
 ## [0.9.0](https://github.com/orthizar/mysium-finance/compare/v0.8.0...v0.9.0) (2026-12-26)
 
 
