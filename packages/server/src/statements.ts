@@ -3,7 +3,7 @@ import { accountKey, check, counterparty, isCurrency, normaliseAccount, orm, sch
 import { followAccount } from "./sharing";
 const { and, eq, isNull, isNotNull, ne, notInArray, sql } = orm;
 
-const { accounts, files, statements, transactions } = schema;
+const { accounts, files, parses, statements, transactions } = schema;
 
 /** A statement's period as ISO dates, inclusive; a missing bound is open. */
 export interface Period {
@@ -32,6 +32,8 @@ export const chained = (prev: Period, next: Period) =>
 /** A stored statement's period and the kind of file it came from. */
 export interface Stored extends Period {
   kind: string;
+  /** It holds no booking and both balances are zero, so nothing can be booked twice against it. */
+  empty?: boolean;
 }
 
 /**
@@ -53,7 +55,7 @@ const reworded = (kind: string) => kind === "camt053" || kind === "csv" || kind 
 export function coverage(s: Period & { kind: string }, existing: Stored[]): Check {
   // Yuh prints periods that include both end days, so a day two statements share is in both.
   const chains = (e: Stored) => s.kind !== "yuh" && e.kind !== "yuh" && (chained(e, s) || chained(s, e));
-  const relevant = existing.filter((e) => (reworded(s.kind) || reworded(e.kind)) && overlaps(s, e) && !chains(e));
+  const relevant = existing.filter((e) => !e.empty && (reworded(s.kind) || reworded(e.kind)) && overlaps(s, e) && !chains(e));
   return check("period not already booked from another statement", 0, relevant.length, "count");
 }
 
@@ -71,7 +73,10 @@ export async function coverageOf(tx: Tx, householdId: string, account: string, c
   const number = normaliseAccount(account);
   await lockStatements(tx, householdId, number, currency);
   const rows = await tx
-    .select({ start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, kind: files.kind })
+    .select({
+      start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, kind: files.kind,
+      empty: sql<boolean>`${statements.opening} = 0 and ${statements.closing} = 0 and not exists (select 1 from ${transactions} where ${transactions.fileId} = ${statements.fileId} and ${transactions.accountId} = ${statements.accountId})`,
+    })
     .from(statements)
     .innerJoin(accounts, and(eq(accounts.id, statements.accountId), visibleTo(accounts, householdId, viewer)))
     .innerJoin(files, and(eq(files.id, statements.fileId), visibleTo(files, householdId, viewer)))
@@ -143,6 +148,14 @@ export async function storeStatement(tx: Tx, file: { id: string; householdId: st
   const currency = r.currency ?? "CHF";
   // The last gate before money is stored: a statement and its bookings are in one supported currency.
   if (!isCurrency(currency) || r.txns.some((t) => (t.currency ?? "CHF") !== currency)) throw new Error("statement and bookings must share one supported currency");
+  const [existing] = await tx.select({ id: accounts.id, privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, householdId), eq(accounts.number, account), eq(accounts.currency, currency)));
+  // A currency the document never used opens no account; a known one learns what its days hold.
+  if (r.coverageOnly) {
+    if (!existing) return;
+    if (existing.privateTo && !file.privateTo) await followAccount(tx, file, existing.privateTo);
+    await tx.insert(statements).values({ householdId, privateTo: existing.privateTo, accountId: existing.id, fileId, periodStart: r.periodStart ?? null, periodEnd: r.periodEnd ?? null, opening: 0n, closing: 0n, reconciled: r.reconciled, viaOcr });
+    return;
+  }
   // A new account is private when the file is, unless the number already exists in another currency:
   // then it is as private (or shared) as that. An existing account keeps its own privacy.
   const [sibling] = await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, householdId), eq(accounts.number, account))).limit(1);
@@ -168,6 +181,7 @@ export async function storeStatement(tx: Tx, file: { id: string; householdId: st
     reconciled: r.reconciled,
     viaOcr,
   });
+  if (!existing) await coverEarlier(tx, householdId, { id: acct!.id, privateTo, number: account, currency });
   const seen = new Map<string, number>();
   for (const t of r.txns) {
     const base = [accountKey(account, currency), t.date, t.amount, t.text.toLowerCase().replace(/\s+/g, " ")].join("|");
@@ -194,5 +208,34 @@ export async function storeStatement(tx: Tx, file: { id: string; householdId: st
         dedupeKey: base + "|" + n,
       })
       .onConflictDoNothing({ target: [transactions.householdId, transactions.dedupeKey] });
+  }
+}
+
+/** What `parses.summary.empty` holds: the currencies a document lists and never used. */
+export interface EmptySection {
+  account: string;
+  currency: string;
+  periodStart?: string;
+  periodEnd?: string;
+}
+
+/**
+ * A new account takes over what documents read before it existed said of it (`coverageOnly`), so
+ * that the order of uploads does not decide whether a phone event counts (settle.ts). A file that
+ * may not feed a private account is left out.
+ */
+async function coverEarlier(tx: Tx, householdId: string, account: { id: string; privateTo: string | null; number: string; currency: string }) {
+  const found = await tx
+    .select({ fileId: parses.fileId, summary: parses.summary, filePrivate: files.privateTo, uploadedBy: files.uploadedBy })
+    .from(parses)
+    .innerJoin(files, and(eq(files.id, parses.fileId), eq(files.householdId, householdId)))
+    .where(and(eq(parses.householdId, householdId), eq(parses.current, true), sql`${parses.summary} -> 'empty' @> ${JSON.stringify([{ account: account.number, currency: account.currency }])}::text::jsonb`));
+  for (const d of found) {
+    if (account.privateTo && d.uploadedBy !== account.privateTo) continue;
+    for (const e of (d.summary as { empty: EmptySection[] }).empty) {
+      if (e.account !== account.number || e.currency !== account.currency) continue;
+      await tx.insert(statements).values({ householdId, privateTo: account.privateTo, accountId: account.id, fileId: d.fileId, periodStart: e.periodStart ?? null, periodEnd: e.periodEnd ?? null, opening: 0n, closing: 0n, reconciled: true });
+      if (account.privateTo && !d.filePrivate) await followAccount(tx, { id: d.fileId, householdId }, account.privateTo);
+    }
   }
 }

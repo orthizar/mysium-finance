@@ -27,8 +27,8 @@ and investment records on your own hardware.
 - **PostFinance PDFs:** account statements, Visa and prepaid card bills, fund savings-plan
   documents, interest and fee closings, and payment confirmations.
 - **Year-end account statements** as PDF from Clientis, Valiant and Raiffeisen.
-- **Yuh PDFs:** monthly account statements and the overview across currencies. Only Swiss francs
-  are booked; a statement in another currency goes to review.
+- **Yuh PDFs:** monthly account statements and the overview across currencies, each currency in an
+  account of its own.
 - **Any bank by camt.053 or CSV.** For CSV you describe the export once (Settings, CSV mappings); it
   needs opening and closing balances to be accepted.
 - **Swiss documents:** the eCH-0196 e-tax statement, the salary certificate (Lohnausweis), the Pillar 3a

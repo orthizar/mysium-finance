@@ -50,7 +50,7 @@
   ],
   "checks": [
     {
-      "name": "account is in CHF (other currencies are not supported)",
+      "name": "each currency section in its own supported currency",
       "expected": 1,
       "actual": 1,
       "unit": "count",
@@ -264,5 +264,31 @@
       "ok": true
     }
   ],
-  "reconciled": true
+  "reconciled": true,
+  "others": [
+    {
+      "kind": "account",
+      "account": "CH9300762011623852957",
+      "currency": "USD",
+      "periodStart": "2026-03-01",
+      "periodEnd": "2026-03-31",
+      "opening": 300,
+      "closing": 300,
+      "txns": [],
+      "checks": [],
+      "reconciled": true
+    },
+    {
+      "kind": "account",
+      "account": "CH9300762011623852957",
+      "currency": "EUR",
+      "periodStart": "2026-03-01",
+      "periodEnd": "2026-03-31",
+      "opening": 100,
+      "closing": 100,
+      "txns": [],
+      "checks": [],
+      "reconciled": true
+    }
+  ]
 }

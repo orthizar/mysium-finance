@@ -546,7 +546,8 @@ In those spending aggregates a linked payback nets its expense, and unlinked mon
 expense category counts as a refund in that category. Uncategorised money in is neither spending
 nor income until someone categorises or links it.
 
-An account is one number in one currency (RFC 0012; CHF unless a parse says otherwise), and its
+An account is one number in one currency (RFC 0012; CHF unless a parse says otherwise; a currency a
+document lists and never used opens none, but covers an existing or later one for that period), and its
 privacy is the number's: a new currency of a known number takes that number's `private_to`, and the
 switch moves all of them. A dedupe key names the account as `<number>`, or `<number>/EUR` outside
 francs.

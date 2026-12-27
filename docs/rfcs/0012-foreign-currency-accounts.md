@@ -55,7 +55,9 @@ requires the two to agree. Printed-total checks are unchanged and run in the sta
   supported currency.
 - **CSV:** `CsvMapping.currency` accepts the allow-list. One mapping, one currency.
 - **Yuh:** one `ParsedStatement` per currency section, each with its own checks; one failing
-  section still fails the whole file. A section with no movement and zero balances is skipped.
+  section still fails the whole file. A section with no movement and zero balances
+  opens no account; an existing account of that number and currency records it as covering its period,
+  also when the account is opened later.
 - **OCR/model suggestions:** same allow-list instead of "currency is CHF".
 - **PostFinance card:** unchanged. The bill is in francs; `fx` already keeps the foreign amount.
 
@@ -214,7 +216,9 @@ back means restoring the backup. Steps 2-5 are read paths.
 A booking's currency is not always its account's: a phone event can already create a booking in
 another currency on a CHF account. No step may assume the two are equal.
 
-## Open questions
+## Decided
 
-1. Does a zero-movement Yuh section deserve an account of its own, to show a zero balance?
-2. Should exchange spread and fees ever be reported as `finance.fees`?
+1. A Yuh section with no movement and zero balances gets no account of its own. Where the account
+   exists it still records the period, or a EUR card payment the bank booked in francs would count
+   twice beside its phone event.
+2. No spread is estimated from an exchange and reported as a fee.

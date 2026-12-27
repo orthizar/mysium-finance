@@ -53,8 +53,16 @@ test("securities, income, currency exchanges and transfers to one's own accounts
   expect(labels.slice(4)).toEqual(["transfer.own", "income.interest", "income.interest"]);
 });
 
-test("another currency is read but never booked", () => {
-  expect(failing(monthly({ currency: "EUR", opening: "1000.00", pages: [PAGE_1] }))).toEqual(["account is in CHF (other currencies are not supported)"]);
+test("a monthly statement in another currency is read in it", () => {
+  const pdf = monthly({ currency: "EUR", opening: "1000.00", pages: [PAGE_1] });
+  expect(failing(pdf)).toEqual([]);
+  const s = run(pdf);
+  expect(s.currency).toBe("EUR");
+  expect(s.txns.map((t) => t.currency)).toEqual(["EUR", "EUR", "EUR"]);
+});
+
+test("a currency outside the list does not reconcile", () => {
+  expect(failing(monthly({ currency: "JPY", opening: "1000.00", pages: [PAGE_1] }))).toEqual(["each currency section in its own supported currency"]);
 });
 
 test("a missing row, page or balance fails", () => {
@@ -78,10 +86,12 @@ const SECTIONS = [
   { currency: "USD", opening: "0.00", bookings: [{ date: "05.03.2026", desc: ["Transfer"], amount: "25.00" }] },
 ];
 
-test("an overview books its francs and checks the other currencies", () => {
+test("an overview gives one statement per currency, and any failing section fails it", () => {
   const s = run(overview(SECTIONS));
   expect(failing(overview(SECTIONS))).toEqual([]);
   expect(s.txns.map((t) => t.amount)).toEqual([-4550, 120000, -30000]);
+  expect(s.others!.map((o) => [o.currency, o.opening, o.closing, o.txns.map((t) => [t.currency, t.amount, t.categoryHint])])).toEqual([["USD", 0, 2500, [["USD", 2500, "Yuh Währungstausch"]]]]);
+  expect(run(change(overview(SECTIONS), "25.00 05.03.2026", "26.00 05.03.2026", 3)).reconciled).toBe(false);
   expect(s.txns[0]!.text).toBe("Pizzeria Roma Musterstrasse 1 8000 Zürich");
   expect(failing(change(overview(SECTIONS), "25.00 05.03.2026", "26.00 05.03.2026", 3))).toContain("USD: credits = Total Gutschrift");
 });
@@ -153,4 +163,20 @@ test("a count among the checks is not mistaken for one of the document's amounts
 
 test.each(["Zahlung Miete","Gutschrift Muster AG", "TWINT booking id 123456789012 -"])("the counterparty of a transfer %p is not the word Transfer", (who) => {
   expect(filed(`Transfer - ${who}`, "-10.00").counterparty).toBe(who);
+});
+
+test("a section with no movement and zero balances is only coverage", () => {
+  const s = run(overview([SECTIONS[0]!, { currency: "EUR", opening: "0.00", bookings: [] }, { currency: "USD", opening: "3.00", bookings: [] }]));
+  expect(s.reconciled).toBe(true);
+  expect(s.coverageOnly).toBeUndefined();
+  expect(s.others!.map((o) => [o.currency, o.coverageOnly])).toEqual([["EUR", true], ["USD", undefined]]);
+});
+
+test("the anonymiser rewrites page 1's balances of an overview that ends its sections with a total", () => {
+  const pdf = overview(SECTIONS);
+  pdf.words.push({ page: 1, text: "Endsaldo aufgeteilt auf alle Währungen", x0: 32, x1: 180, y0: 312, y1: 320 });
+  ["1'354.50", "CHF", "25.00", "USD"].forEach((text, i) => pdf.words.push({ page: 1, text, x0: 32 + 60 * i, x1: 70 + 60 * i, y0: 352, y1: 360 }));
+  expect(failing(pdf)).toEqual([]);
+  const out = anonymise(pdf, "yuh.statement", 3);
+  expect(parse("yuh", out.fixture)?.reconciled).toBe(true);
 });
