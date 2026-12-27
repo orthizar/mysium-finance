@@ -79,7 +79,7 @@
   ],
   "checks": [
     {
-      "name": "account is in CHF (other currencies are not supported)",
+      "name": "each currency section in its own supported currency",
       "expected": 1,
       "actual": 1,
       "unit": "count",
@@ -230,5 +230,38 @@
       "ok": true
     }
   ],
-  "reconciled": true
+  "reconciled": true,
+  "others": [
+    {
+      "kind": "account",
+      "account": "CH9300762011623852957",
+      "currency": "EUR",
+      "periodStart": "2026-03-01",
+      "periodEnd": "2026-03-31",
+      "opening": 0,
+      "closing": 6310,
+      "txns": [
+        {
+          "date": "2026-03-18",
+          "valueDate": "2026-03-18",
+          "amount": 6310,
+          "currency": "EUR",
+          "text": "Transfer",
+          "details": [],
+          "categoryHint": "Yuh Währungstausch",
+          "boxes": [
+            {
+              "page": 3,
+              "x0": 31,
+              "y0": 234,
+              "x1": 559,
+              "y1": 242
+            }
+          ]
+        }
+      ],
+      "checks": [],
+      "reconciled": true
+    }
+  ]
 }

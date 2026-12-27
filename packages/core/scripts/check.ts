@@ -16,7 +16,7 @@ for (const f of (await readdir(dir)).sort()) {
   if (!r) continue;
   const key = r.kind === "evidence" ? r.doc : kind;
   const s = (stats[key] ??= { ok: 0, bad: 0, txns: 0, trades: 0, holdings: 0 });
-  s.txns += r.txns.length;
+  s.txns += r.txns.length + (r.kind === "evidence" ? 0 : (r.others ?? []).reduce((n, o) => n + o.txns.length, 0));
   if (r.kind === "evidence") {
     s.trades += r.trades.length;
     s.holdings += r.holdings.length;
@@ -33,7 +33,7 @@ for (const f of (await readdir(dir)).sort()) {
     for (const t of r.trades) console.log("   ", t.kind, t.date, t.isin, t.units, t.price, t.gross, t.commission, t.tax, t.total);
     for (const h of r.holdings) console.log("   ", "holding", h.date, h.isin, h.units, h.price, h.value);
   } else {
-    for (const t of r.txns) console.log(" ", t.date, (t.amount / 100).toFixed(2), t.text, t.categoryHint ?? "");
+    for (const t of [r, ...(r.others ?? [])].flatMap((s) => s.txns)) console.log(" ", t.date, (t.amount / 100).toFixed(2), t.currency, t.text, t.categoryHint ?? "");
   }
 }
 console.log(stats);

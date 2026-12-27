@@ -7,7 +7,7 @@ const sameDepot = (column: (typeof schema.holdings)["account"] | (typeof schema.
   q`regexp_replace(${column}, '[^0-9A-Za-z]', '', 'g') = ${depot.replace(/[^0-9A-Za-z]/g, "")}`;
 import { parseCsvFile } from "./csv-job";
 import { feeRows, tradeKey } from "./fee-key";
-import { keepingUserData } from "./keep-user-data";
+import { keepingUserData, type Unmoved } from "./keep-user-data";
 import { detectAll, docTypeFor, route, type Route } from "./route";
 import { readConfirmation, replaceScans, SCAN_BLOCKED, SCAN_CHANGED, SCAN_CONFIRM, SCAN_REPLACE, SCAN_REPLACED, scanGate, scanHash, scanLines, scansUnder } from "./scan";
 import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, privateOwners, storeStatement } from "./statements";
@@ -197,7 +197,9 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       const confirmed = readConfirmation(confirmedAs);
       const hash = scanHash(r);
       const same = confirmed?.hash === hash;
-      const gate = await scanGate(tx, file, r, booked || !same ? undefined : confirmed!.userId);
+      // A scan books one statement. Several currencies on it would be left out without a word.
+      const more = (r.others ?? []).filter((o) => !o.coverageOnly).length;
+      const gate = await scanGate(tx, file, more ? { ...r, reconciled: false, checks: [...r.checks, check("a scan with one currency (upload the original to book several)", 0, more, "count")] } : r, booked || !same ? undefined : confirmed!.userId);
       // Booked before and read the same: the bookings stay, whatever has arrived since.
       const rebooks = !!booked && same && !gate.taken;
       const books = rebooks || (gate.bookable && same && (!gate.newAccount || confirmed!.newAccount));
@@ -248,38 +250,62 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     // A bank account may arrive twice (PDF and camt.053); card bills have one source.
     // A number that is another member's private account stores nothing and says only that it is taken.
     const taken = books && (await foreignAccount(tx, file, r.account));
-    const cover = taken
-      ? accountRegistered()
-      : books && r.kind === "account"
-        ? await coverageOf(tx, file.householdId, r.account, r.currency ?? "CHF", { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId, viewerOf(file))
-        : undefined;
-    // Scans of the period are replaced by this original, or keep it in review (RFC 0009).
-    const scans = books && !taken && r.kind === "account" ? await scansUnder(tx, hid, r, fileId, viewerOf(file)) : undefined;
-    // A text PDF may be a scan with a text layer of its own: it takes a scan's place only when a person says so.
+    // One statement per currency of the document; the first's checks and verdict are the whole file's.
+    const parts: ParsedStatement[] = [r, ...(r.others ?? []).map((o) => ({ ...o, reconciled: r.reconciled }))];
+    const label = (p: ParsedStatement, c: Check) => (parts.length > 1 ? { ...c, name: `${p.currency ?? "CHF"}: ${c.name}` } : c);
+    const added: Check[] = [];
+    if (taken) added.push(accountRegistered());
+    const blockedBy: string[] = [];
     let held: string[] = [];
-    if (scans?.check.ok && (cover?.ok ?? true) && scans.covered.length) {
-      const [own] = await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, hid), eq(accounts.number, normaliseAccount(r.account))));
-      const allowed = !!replace && scans.covered.every((id) => replace.scans.includes(id)) && (!own?.privateTo || own.privateTo === replace.userId);
-      if (!allowed) {
-        held = scans.covered;
-        if (own?.privateTo) await followAccount(tx, file, own.privateTo);
+    const storable: { part: ParsedStatement; covered: string[] }[] = [];
+    for (const part of books && !taken ? parts : []) {
+      // Nothing to count twice and no scan to replace.
+      if (part.coverageOnly) {
+        storable.push({ part, covered: [] });
+        continue;
       }
+      const cover = part.kind === "account"
+        ? await coverageOf(tx, file.householdId, part.account, part.currency ?? "CHF", { start: part.periodStart, end: part.periodEnd, opening: part.opening, closing: part.closing, kind: file.kind }, fileId, viewerOf(file))
+        : undefined;
+      // Scans of the period are replaced by this original, or keep it in review (RFC 0009).
+      const scans = part.kind === "account" ? await scansUnder(tx, hid, part, fileId, viewerOf(file)) : undefined;
+      // A text PDF may be a scan with a text layer of its own: it takes a scan's place only when a person says so.
+      let waits: string[] = [];
+      if (scans?.check.ok && (cover?.ok ?? true) && scans.covered.length) {
+        const [own] = await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, hid), eq(accounts.number, normaliseAccount(part.account))));
+        const allowed = !!replace && scans.covered.every((id) => replace.scans.includes(id)) && (!own?.privateTo || own.privateTo === replace.userId);
+        if (!allowed) {
+          waits = scans.covered;
+          held = [...new Set([...held, ...waits])];
+          if (own?.privateTo) await followAccount(tx, file, own.privateTo);
+        }
+      }
+      if (cover) added.push(label(part, cover));
+      if (scans && !scans.check.ok) added.push(label(part, scans.check));
+      blockedBy.push(...(scans?.partial ?? []));
+      if ((cover?.ok ?? true) && (scans?.check.ok ?? true) && !waits.length) storable.push({ part, covered: scans?.covered ?? [] });
     }
-    const checks = [...r.checks, ...(cover ? [cover] : []), ...(scans && !scans.check.ok ? [scans.check] : []), ...(held.length ? [check("replacing the bookings from a scan is confirmed", 1, 0, "count")] : [])];
-    const stores = books && !taken && (cover?.ok ?? true) && (scans?.check.ok ?? true) && !held.length;
-    const unmoved = stores ? await replaceScans(tx, hid, scans?.covered ?? [], fileId, () => storeStatement(tx, file, r)) : [];
+    if (held.length) added.push(check("replacing the bookings from a scan is confirmed", 1, 0, "count"));
+    const unmoved: Unmoved[] = [];
+    for (const { part, covered } of storable) unmoved.push(...(await replaceScans(tx, hid, covered, fileId, () => storeStatement(tx, file, part))));
+    const checks = [...r.checks, ...added];
     const listed = [...((last?.summary as { unmoved?: unknown[] } | undefined)?.unmoved ?? []), ...unmoved];
-    await mark(r.reconciled && checks.slice(r.checks.length).every((c) => c.ok) ? "parsed" : "review");
+    const addedOk = added.every((c) => c.ok);
+    await mark(r.reconciled && addedOk ? "parsed" : "review");
+    const shown = parts.find((p) => !p.coverageOnly) ?? r;
+    // Kept for an account of that number and currency that is only opened later (statements.ts).
+    const empty = books && !taken && r.kind === "account" ? parts.filter((p) => p.coverageOnly).map((p) => ({ account: normaliseAccount(p.account), currency: p.currency ?? "CHF", periodStart: p.periodStart, periodEnd: p.periodEnd })) : [];
     await tx.insert(parses).values({
       ...base,
-      status: checks.slice(r.checks.length).every((c) => c.ok) ? status : "review",
+      status: addedOk ? status : "review",
       checks,
       pages: pdf.pages,
       error: held.length ? SCAN_REPLACE : null,
       summary: {
         ...(held.length ? { replaces: held } : {}),
-        account: r.account, ...currencyOf(r), kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length,
-        ...(scans?.partial.length ? { blockedBy: scans.partial } : {}),
+        account: r.account, ...currencyOf(shown), kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: shown.opening, closing: shown.closing, count: parts.reduce((n, p) => n + p.txns.length, 0),
+        ...(empty.length ? { empty } : {}),
+        ...(blockedBy.length ? { blockedBy } : {}),
         ...(listed.length ? { unmoved: listed } : {}),
       },
     });

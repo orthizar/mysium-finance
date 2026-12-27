@@ -52,6 +52,16 @@ export interface ParsedStatement {
   txns: ParsedTxn[];
   checks: Check[];
   reconciled: boolean;
+  /**
+   * No movement and zero balances (a currency an overview lists but never used): no account is
+   * opened for it; where the account exists, the statement still says what its days hold.
+   */
+  coverageOnly?: true;
+  /**
+   * The same document's statements in other currencies. The first statement's checks and verdict
+   * are the whole document's: these carry none of their own and book only when it reconciles.
+   */
+  others?: ParsedStatement[];
 }
 
 export const DATE = /^(\d{2})\.(\d{2})\.(\d{2}|\d{4})$/;

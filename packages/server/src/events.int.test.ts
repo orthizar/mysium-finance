@@ -737,4 +737,22 @@ integration("events: across currencies (RFC 0012 step 5)", (database) => {
     await w.upload(o, inCurrency("EUR", statement([[1, -8000, "Zahlung EUR"]])), "eur.pdf");
     expect(await linked()).toEqual([{ currency: "EUR", booking: "EUR" }]);
   });
+
+  // A EUR card payment the bank booked in francs counts once, from the franc line: the euro section
+  // says nothing left that account on those days.
+  const withUnused = () => ({ ...statement([[1, -970, "KAUF PARIS", 0]]), others: [{ ...statement([]), currency: "EUR", opening: 0, closing: 0, coverageOnly: true }] }) as unknown as ParsedDoc;
+
+  test.each([["before", "y-before"], ["after", "y-after"]])("an unused currency section covers its account, read %s the account exists", async (order, o) => {
+    const w = world(database());
+    await w.setup(o);
+    const account = () => w.upload(o, inCurrency("EUR", statement([], -30, -10)), "eur.pdf");
+    if (order === "after") await account();
+    await w.upload(o, withUnused(), "year.pdf");
+    if (order === "before") await account();
+    await w.pay(o, "10.00", "Cafe Paris", 0, "12:00:00", "Muster Card", "EUR");
+    expect(await held(w, o)).toEqual([
+      { currency: "EUR", account: "EUR", held: "uncovered", phone: true, amount: -1000 },
+      { currency: "CHF", account: "CHF", held: null, phone: false, amount: -970 },
+    ]);
+  });
 });

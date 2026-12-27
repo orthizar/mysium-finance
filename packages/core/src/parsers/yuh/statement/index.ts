@@ -1,3 +1,4 @@
+import { isCurrency } from "../../../currency";
 import { wordLines, type PdfText, type Word } from "../../../pdf";
 import { box, check, isoDate, sum, text, total, type Box, type Check, type ParsedStatement, type ParsedTxn } from "../../common";
 import type { DocInput, Parser } from "../../contract";
@@ -12,9 +13,9 @@ import type { DocInput, Parser } from "../../contract";
  * - the overview's other print ("Dein Kontoauszug"), with headings in mixed case, a column header in
  *   capitals, left-aligned debits and credits, and a row each for the opening and closing balance.
  *
- * Only Swiss francs are booked: the data model has no other currency. A monthly statement in another
- * currency fails a check; the other sections of an overview are checked and left out. Anything on a
- * table page that is not understood fails the statement.
+ * Each currency section is a statement of its own, in its currency (CHF, EUR, USD or GBP), with its
+ * own printed totals; one that does not add up fails the whole document. Anything on a table page
+ * that is not understood fails it too.
  */
 
 /** "1'234.50" in the table, "1,234.50" in an overview's summary. */
@@ -338,7 +339,7 @@ export function parseYuh(pdf: PdfText): ParsedStatement {
       if (running === undefined || num.saldo !== running + amount) s.balanceBreaks++;
       running = num.saldo;
       const boxes: Box[] = lines.includes(num) ? lines.map((l) => box(l.words)) : [box(num.words), ...lines.map((l) => box(l.words))];
-      s.txns.push({ date: num.date!, valueDate: num.valuta, amount, currency: "CHF", ...describe(lines.map((l) => l.desc)), boxes });
+      s.txns.push({ date: num.date!, valueDate: num.valuta, amount, currency: isCurrency(s.currency) ? s.currency : "CHF", ...describe(lines.map((l) => l.desc)), boxes });
     }
     s.running = running;
     s.carried = carryOut;
@@ -347,13 +348,18 @@ export function parseYuh(pdf: PdfText): ParsedStatement {
     ends?.();
   }
 
-  const chf = sections.filter((s) => s.currency === "CHF");
-  const main = chf[0] ?? sections[0] ?? section("");
+  // The francs come first: their figures are the ones shown for the document.
+  const main = sections.find((s) => s.currency === "CHF") ?? sections[0] ?? section("");
+  const rest = sections.filter((s) => s !== main);
+  const codes = sections.map((s) => s.currency);
+  const oneEach = codes.every(isCurrency) && new Set(codes).size === codes.length;
+  // A monthly statement is one currency, named on its cover and above its balance column.
+  const named = overview ? codes.length > 0 : codes.length === 1 && codes[0] === currency;
   const checks = [
-    check("account is in CHF (other currencies are not supported)", 1, chf.length === 1 && (overview || currency === "CHF") ? 1 : 0, "count"),
+    check("each currency section in its own supported currency", 1, oneEach && named ? 1 : 0, "count"),
     ...checksOf(main, overview),
-    // The other currencies of an overview are not booked, but a gap in them means a misread document.
-    ...sections.filter((s) => s !== main).flatMap((s) => checksOf(s, overview).map((k): Check => ({ ...k, kind: "field", name: `${s.currency}: ${k.name}` }))),
+    // Named by currency; a gap in any section means a misread document.
+    ...rest.flatMap((s) => checksOf(s, overview).map((k): Check => ({ ...k, kind: "field", name: `${s.currency}: ${k.name}` }))),
     ...(listed
       ? [check("closing balances that differ from page 1", 0, sections.filter((s) => listed.get(s.currency) !== s.closing).length + Math.abs(listed.size - sections.length), "count")]
       : []),
@@ -361,19 +367,24 @@ export function parseYuh(pdf: PdfText): ParsedStatement {
     check("one account per document", 1, accounts.size, "count"),
     check("one period per document", 1, periods.size === 1 && periodStart && periodEnd ? 1 : 0, "count"),
     check("lines that could not be read", 0, unread, "count"),
-    check("bookings outside the period", 0, main.txns.filter((t) => !periodStart || !periodEnd || t.date < periodStart || t.date > periodEnd).length, "count"),
+    check("bookings outside the period", 0, sections.flatMap((s) => s.txns).filter((t) => !periodStart || !periodEnd || t.date < periodStart || t.date > periodEnd).length, "count"),
   ];
-  return {
+  const reconciled = checks.every((k) => k.ok);
+  const statementOf = (s: Section): ParsedStatement => ({
     kind: "account",
     account,
+    // Absent means CHF.
+    ...(isCurrency(s.currency) && s.currency !== "CHF" ? { currency: s.currency } : {}),
     periodStart,
     periodEnd,
-    opening: main.opening ?? 0,
-    closing: main.closing ?? 0,
-    txns: main.txns,
-    checks,
-    reconciled: checks.every((k) => k.ok),
-  };
+    opening: s.opening ?? 0,
+    closing: s.closing ?? 0,
+    txns: s.txns,
+    checks: [],
+    reconciled,
+    ...(!s.txns.length && s.opening === 0 && s.closing === 0 ? { coverageOnly: true } : {}),
+  });
+  return { ...statementOf(main), checks, ...(rest.length ? { others: rest.map(statementOf) } : {}) };
 }
 
 export const parser: Parser = {
