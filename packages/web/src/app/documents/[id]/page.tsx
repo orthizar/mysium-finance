@@ -180,7 +180,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
                 </ul>
               </Section>
             )}
-            {s && scan && !reading && <Scan fileId={d.file.id} scan={scan} account={s.account ?? ""} period={[s.periodStart, s.periodEnd]} opening={s.opening ?? 0} closing={s.closing ?? 0} />}
+            {s && scan && !reading && <Scan fileId={d.file.id} scan={scan} account={s.account ?? ""} period={[s.periodStart, s.periodEnd]} opening={s.opening ?? 0} closing={s.closing ?? 0} currency={s.currency} />}
             {!!s?.replaces?.length && !reading && <Replace fileId={d.file.id} scans={s.replaces} />}
             {receipt && <Receipt fileId={d.file.id} data={receipt[0]} categories={receipt[1].categories} />}
             {extraction && <Extraction fileId={d.file.id} data={extraction} />}

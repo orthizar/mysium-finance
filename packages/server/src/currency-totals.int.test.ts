@@ -103,6 +103,39 @@ integration("franc totals with foreign-currency bookings", (database) => {
     ]);
   });
 
+  test("a booking a receipt splits over categories is counted once in what is left out", async () => {
+    const h = await setup();
+    const id = await h.book("2025-03-25", -3000, "EUR", "food.groceries");
+    const [f] = await sql()`insert into files (household_id, sha256, name, mime, size, kind) values (${h.householdId}, ${"r-" + h.owner}, 'r.jpg', 'image/jpeg', 1, 'receipt') returning id`;
+    const items = [{ name: "Brot", amount: 1000, categoryId: "food.groceries" }, { name: "Seife", amount: 2000, categoryId: "health.pharmacy" }];
+    await sql()`insert into receipts (household_id, file_id, transaction_id, status, currency, total, items, provider, model, prompt_version) values (${h.householdId}, ${f!.id}, ${id}, 'applied', 'EUR', 3000, ${sql().json(items)}, 'p', 'm', 'v')`;
+    const call = make(sql());
+    const s = (await call(h.owner, "/spending?from=2025-03&to=2025-03")).json;
+    expect(s.missing.map((m: any) => [m.category, m.amount])).toEqual([["food.groceries", "-1000"], ["health.pharmacy", "-2000"]]);
+    const once = [{ currency: "EUR", amount: "-3000", count: 1 }];
+    expect(s.unconverted).toEqual(once);
+    expect(s.missing.reduce((a: number, m: any) => a + m.count, 0)).toBe(1); // what the web adds up
+    expect((await call(h.owner, "/insights?month=2025-03")).json.unconverted).toEqual(once);
+  });
+
+  test("the monthly summary's left out is what its figures omit", async () => {
+    const h = await setup();
+    // A euro expense without a rate, paid back in francs: neither is in a figure.
+    const dear = await h.book("2025-03-25", -10000, "EUR", "food.restaurants");
+    await h.payback(dear, await h.book("2025-03-26", 4000, "CHF", null));
+    // A saving counts whatever was paid back to it: the unrated payback never was in a figure.
+    const saving = await h.book("2025-03-11", -5000, "CHF", "savings.funds");
+    await h.payback(saving, await h.book("2025-03-27", 1000, "EUR", null));
+    // Neither would a move between one's own accounts be, with or without a rate.
+    await h.book("2025-03-25", -700, "EUR", "transfer.own");
+    const r = (await make(sql())(h.owner, "/summary/monthly")).json;
+    expect(r.months).toEqual([{ month: "2025-03", income: null, spending: "0", saved: "5000" }]);
+    expect(r.unconverted).toEqual([
+      { currency: "CHF", amount: "4000", count: 1 },
+      { currency: "EUR", amount: "-10000", count: 1 },
+    ]);
+  });
+
   test("the booking list shows its own currency, totals in francs, filters and sorts by the franc value", async () => {
     const h = await month();
     const call = make(sql());

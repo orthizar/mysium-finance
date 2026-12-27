@@ -38,7 +38,7 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
     linked: Mini[];
     candidates: Mini[];
     sources: SourceRow[];
-    merge: (Mini & { text: string })[];
+    merge: (Mini & { text: string; currency: string })[];
     receipt?: { fileId: string; items: { name: string; amount: number; categoryId: string | null }[] };
   };
   const { categories: cats, label } = await categories();

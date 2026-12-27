@@ -127,17 +127,17 @@ function Split({ fileId, data, categories, busy, send }: { fileId: string; data:
             className={`${field} w-44`}
           />
         </label>
-        {!adds && <p role="status" className="text-sm text-critical">Lines add up to {money(sum)}{totalRappen !== null && `, the total is ${money(totalRappen)}`}.</p>}
+        {!adds && <p role="status" className="text-sm text-critical">Lines add up to {money(sum, false, r.currency)}{totalRappen !== null && `, the total is ${money(totalRappen, false, r.currency)}`}.</p>}
         {!applied && (
           <div className="space-y-1">
             <p id="booking-label" className="text-sm font-medium">Booking</p>
-            {candidates.length === 0 && <p className="text-sm text-muted-foreground">No booking of this amount around that date. Upload the statement it is on, or correct the total or the date (an empty date shows every booking of this amount).</p>}
+            {candidates.length === 0 && <p className="text-sm text-muted-foreground">No booking of this amount{r.currency !== "CHF" && ` in ${r.currency}`} around that date. Upload the statement it is on, or correct the total or the date (an empty date shows every booking of this amount).</p>}
             <div role="radiogroup" aria-labelledby="booking-label">
               {candidates.map((c) => (
                 <label key={c.id} className="flex min-h-11 items-center gap-3 text-sm">
                   <input type="radio" name="booking" checked={chosen === c.id} onChange={() => setChosen(c.id)} className="size-4" />
                   <span className="min-w-0 flex-1 truncate">{day(c.booking_date)} · {c.counterparty || c.text}{c.private && " · private"}</span>
-                  <span className="tabular-nums">{money(c.amount)}</span>
+                  <span className="tabular-nums">{money(c.amount, false, c.currency)}</span>
                 </label>
               ))}
             </div>
@@ -165,14 +165,13 @@ function Split({ fileId, data, categories, busy, send }: { fileId: string; data:
       ) : (
         <button
           type="button"
-          disabled={busy || !adds || !match || r.currency !== "CHF"}
+          disabled={busy || !adds || !match}
           onClick={() => send("PUT", "/split", { transactionId: match!.id, total: totalRappen, date, items: lines.map((l) => ({ name: l.name, amount: toRappen(l.amount), categoryId: l.categoryId || null })) })}
           className={buttonClass({ variant: "primary" })}
         >
           Apply split
         </button>
       )}
-      {r.currency !== "CHF" && <p className="text-sm text-muted-foreground">Only receipts in CHF can be applied.</p>}
     </div>
   );
 }

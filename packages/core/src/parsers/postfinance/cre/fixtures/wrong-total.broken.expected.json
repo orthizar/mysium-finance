@@ -4,6 +4,7 @@
   "fields": {
     "payments": 2,
     "total": 8000,
+    "currency": "CHF",
     "fee": 0,
     "recipient": "Pizzeria Roma"
   },

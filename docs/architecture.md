@@ -157,7 +157,12 @@ any order:
 - It pairs one event with one line only when that is certain: one of each, or events and lines that
   cannot be told apart.
 - A row with `held` set is listed and not counted: `duplicate` (lines could be it, not guessed),
-  `uncovered` (statements cover its days up to 7 after and do not contain it), `foreign` (not CHF).
+  `uncovered` (statements cover its days up to 7 after and do not contain it), `foreign` (not in
+  the currency of its account).
+- A card is assigned to a number. The event goes to that number's account in the event's currency
+  ([RFC 0012](rfcs/0012-foreign-currency-accounts.md)); the person may still merge it into a line
+  of the same number in another currency. Receipts and payment confirmations are matched only with
+  bookings of their own currency.
 - A line dated before the purchase is never taken without the person.
 - The person merges, splits, keeps or deletes. Splitting or keeping ends automatic matching; a
   merged line is remembered by its dedupe key and taken again when its file is read again.

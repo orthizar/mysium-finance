@@ -210,7 +210,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
         // The number is kept aside (never shown as booked): its owner is asked before this goes to a model.
         ? { kind: r.kind, ocr: true, count: 0, ...readAccount(r), ...(replaced ? { replacedBy: replaced } : {}) }
         : {
-            account: r.account, kind: r.kind, ocr: true, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing,
+            account: r.account, ...currencyOf(r), kind: r.kind, ocr: true, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing,
             count: books ? r.txns.length : 0,
             scan: { hash, bookable: books || gate.bookable, booked: books, newAccount: gate.newAccount, gapBefore: gate.gapBefore, gapAfter: gate.gapAfter, lines: scanLines(r) },
           };

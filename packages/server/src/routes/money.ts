@@ -79,7 +79,9 @@ function missingParts(d: Db, ctx: Ctx, net: ReturnType<typeof netSpending>) {
       category: q<string>`coalesce(${net.category_id}, 'other.uncategorised')`,
       currency: m.currency,
       amount: q<string>`sum(case when ${net.total} is null then ${m.amount} else ${part(net.upto)} - ${part(net.before)} end)::bigint::text`, // own currency
-      count: q<number>`count(distinct ${m.id})::int`,
+      // A booking a receipt splits is in several categories and counted in its first, so that adding the
+      // entries up counts it once.
+      count: q<number>`(count(distinct ${m.id}) filter (where ${net.total} is null or ${net.before} = 0))::int`,
     })
     .from(net)
     .innerJoin(m, and(visible(m, ctx), counted(m), or(eq(m.id, net.id), inArray(m.id, paybacks))))
