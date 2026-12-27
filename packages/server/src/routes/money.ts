@@ -4,6 +4,7 @@ import { DEPOT_NUMBER, depotId, depotLabels, depotLists, resolveFees, totalFees 
 import { forgetHeld } from "../keep-user-data";
 import { bookingCounts } from "./booking-counts";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
+import { inFrancs } from "../balances";
 import { unconvertedOf } from "../unconverted";
 import { categoriesOf, counted, ctxOf, dbOf, netsSpending, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
 import { sourcesOf } from "./events";
@@ -317,18 +318,32 @@ export function money() {
   });
 
   /**
-   * Closing balances of the bank accounts (not cards: theirs are debts), one per reconciled statement.
-   * `account` is an opaque id, only there to tell the accounts apart.
+   * Closing balances of the bank accounts (not cards: theirs are debts), one per reconciled statement,
+   * in the account's currency and in francs at its closing day's rate (null without one). `account` is
+   * an opaque id; `accounts` says what each one is, to name it.
    */
   app.get("/balances", async (c) => {
     const ctx = ctxOf(c);
-    const balances = await dbOf(c)
-      .select({ account: statements.accountId, period_end: q<string>`${statements.periodEnd}::text`, closing: q<string>`${statements.closing}::text` })
+    const rows = await dbOf(c)
+      .select({
+        account: statements.accountId,
+        period_end: q<string>`${statements.periodEnd}::text`,
+        closing: q<string>`${statements.closing}::text`,
+        currency: schema.accounts.currency,
+        privateTo: schema.accounts.privateTo,
+        number: schema.accounts.number,
+        name: schema.accounts.name,
+      })
       .from(statements)
       .innerJoin(schema.accounts, and(eq(schema.accounts.id, statements.accountId), visible(schema.accounts, ctx)))
       .where(and(visible(statements, ctx), eq(schema.accounts.kind, "account"), eq(statements.reconciled, true), isNotNull(statements.periodEnd)))
       .orderBy(statements.periodEnd);
-    return c.json({ balances });
+    const chf = await inFrancs(txOf(c), ctx.householdId, rows.map((r) => ({ currency: r.currency, day: r.period_end, privateTo: r.privateTo, balance: BigInt(r.closing) })));
+    const accounts = new Map(rows.map((r) => [r.account, { id: r.account, number: r.number, name: r.name, currency: r.currency }]));
+    return c.json({
+      balances: rows.map((r, i) => ({ account: r.account, period_end: r.period_end, closing: r.closing, chf: chf[i] === null ? null : String(chf[i]) })),
+      accounts: [...accounts.values()],
+    });
   });
 
   /** How many bookings the figures of `month` rest on (`bookingCounts`). */

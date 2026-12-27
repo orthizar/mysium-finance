@@ -153,7 +153,7 @@ integration("every total of one month agrees with the hand arithmetic", (db) => 
     expect([march.income, march.spending, march.saved]).toEqual(["600000", String(SPENT), "60000"]);
 
     const { balances } = await get<{ balances: Balance[] }>("/balances");
-    expect(balanceSeries(balances, "2026-03").at(-1)).toEqual({ month: "2026-03", value: 750000 });
+    expect(balanceSeries(balances, "2026-03").series.at(-1)).toEqual({ month: "2026-03", value: 750000 });
     const daily = await get<{ days: { day: string; balance: string }[] }>("/bookings/balance?month=2026-03");
     expect(daily.days.length).toBe(0); // the invented statements do not add up to their bookings: nothing is drawn
   });

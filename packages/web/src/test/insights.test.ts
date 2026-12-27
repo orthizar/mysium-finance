@@ -62,16 +62,21 @@ test("a month without documents is a gap, not zero", () => {
   expect(y.previous.every((v) => v === null)).toBeTrue();
 });
 
-const balance = (account: string, period_end: string, closing: number) => ({ account, period_end, closing: String(closing) });
+const balance = (account: string, period_end: string, closing: number, chf: string | null = String(closing)) => ({ account, period_end, closing: String(closing), chf });
 
 test("the balance line never jumps when an account's first statement appears", () => {
-  const series = balanceSeries([balance("a", "2026-09-30", 100), balance("a", "2026-10-31", 200), balance("a", "2026-11-30", 300), balance("b", "2026-10-31", 5000), balance("b", "2026-11-30", 5000)], "2026-11");
+  const { series } = balanceSeries([balance("a", "2026-09-30", 100), balance("a", "2026-10-31", 200), balance("a", "2026-11-30", 300), balance("b", "2026-10-31", 5000), balance("b", "2026-11-30", 5000)], "2026-11");
   expect(series.slice(-3).map((p) => p.value)).toEqual([null, 5200, 5300]);
 });
 
 test("a mid-month closing is not a month-end balance; an account closed at zero stays at zero", () => {
-  const series = balanceSeries([balance("a", "2026-09-30", 100), balance("a", "2026-10-30", 200), balance("a", "2026-11-30", 300), balance("b", "2026-09-15", 0)], "2026-11");
+  const { series } = balanceSeries([balance("a", "2026-09-30", 100), balance("a", "2026-10-30", 200), balance("a", "2026-11-30", 300), balance("b", "2026-09-15", 0)], "2026-11");
   expect(series.slice(-3).map((p) => p.value)).toEqual([100, null, 300]);
+});
+
+test("an account with a month-end that has no rate is left out of every month, and named", () => {
+  const { series, leftOut } = balanceSeries([balance("a", "2026-10-31", 100), balance("a", "2026-11-30", 300), balance("e", "2026-10-31", 900, "800"), balance("e", "2026-11-30", 900, null)], "2026-11");
+  expect([series.slice(-2).map((p) => p.value), leftOut]).toEqual([[100, 300], ["e"]]);
 });
 
 test("facts compare with the same months as the panel and cite each booking once", () => {

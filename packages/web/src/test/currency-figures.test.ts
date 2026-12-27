@@ -3,6 +3,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { money } from "../lib/format";
+import { noBalance, noMonthEnd } from "../lib/balance-gap";
 
 // Module mocks outlive their file, so the other exports stay real.
 const navigation = await import("next/navigation");
@@ -29,5 +30,24 @@ describe("figures of a statement", () => {
   test("what is not a currency code is written as a bare figure, not as francs", () => {
     expect(money(-500, false, "")).toBe("-5.00");
     expect(money(123456, false, "E1")).toBe("1'234.56");
+  });
+});
+
+describe("why there is no balance", () => {
+  const eur = { currency: "EUR", chf: null };
+  const chf = { currency: "CHF", chf: "100" };
+
+  test("a missing rate is not called a missing statement", () => {
+    expect(noBalance("May 2026", [eur]).text).toContain("exchange rate");
+    expect(noBalance("May 2026", [eur]).text).not.toContain("statement");
+    expect(noBalance("May 2026", []).text).toContain("statement");
+    expect(noBalance("May 2026", [chf]).text).toContain("statement");
+  });
+
+  test("the month-end line says which of the two it lacks", () => {
+    expect(noMonthEnd(2, 2)).toContain("exchange rate");
+    expect(noMonthEnd(2, 2)).not.toContain("statement");
+    expect(noMonthEnd(1, 2)).toContain("statement");
+    expect(noMonthEnd(0, 0)).toContain("statement");
   });
 });

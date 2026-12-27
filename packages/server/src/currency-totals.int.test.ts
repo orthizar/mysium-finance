@@ -193,6 +193,55 @@ integration("franc totals with foreign-currency bookings", (database) => {
     for (const path of ["/spending?from=2025-03&to=2025-03", "/insights?month=2025-03", "/summary/monthly", "/bookings?month=2025-03"]) expect((await call(h.owner, path)).json.unconverted).toEqual([]);
   });
 
+  test("balances stay in their currency; the total converts each at its day's rate and names what it left out", async () => {
+    const h = await setup();
+    await h.book("2025-03-11", -10000, "CHF", null);
+    await h.book("2025-03-12", -5000, "EUR", null);
+    const [file] = await sql()`select id from files where household_id = ${h.householdId}`;
+    for (const a of await sql()`select id, currency from accounts where household_id = ${h.householdId}`) {
+      const [opening, closing] = a.currency === "CHF" ? [100000, 90000] : [20000, 15000];
+      await sql()`insert into statements (household_id, account_id, file_id, period_start, period_end, opening, closing, reconciled) values (${h.householdId}, ${a.id}, ${file!.id}, '2025-03-01', '2025-03-31', ${opening}, ${closing}, true)`;
+    }
+    const call = make(sql());
+    const daily = async () => (await call(h.owner, "/bookings/balance?month=2025-03")).json;
+    const own = (r: any) => r.each.map((a: any) => [a.currency, a.balance, a.chf]).sort();
+
+    // The one rate covers the 10th to the 19th: the EUR account is in no day of the month.
+    const partial = await daily();
+    expect(partial.days.length).toBe(31);
+    expect([partial.days[0].balance, partial.days.at(-1).balance]).toEqual(["100000", "90000"]);
+    expect(own(partial)).toEqual([["CHF", "90000", "90000"], ["EUR", "15000", null]]);
+    expect(partial.unrated.length).toBe(1);
+    expect(partial.unconverted).toEqual([{ currency: "EUR", amount: "15000", count: 1 }]);
+    const unrated = (await call(h.owner, "/balances")).json;
+    expect(unrated.balances.map((b: any) => [b.closing, b.chf]).sort()).toEqual([["15000", null], ["90000", "90000"]]);
+
+    for (const [day, rate] of [["2025-03-01", "1"], ["2025-03-20", "0.8"], ["2025-03-28", "0.90005"]])
+      await sql()`insert into fx_rates (household_id, currency, as_of, rate) values (${h.householdId}, 'EUR', ${day!}, ${rate!})`;
+    const whole = await daily();
+    const on = (d: string) => whole.days.find((x: any) => x.day === d).balance;
+    // 200.00 at 1, then 200.00 and 150.00 at 0.9; a balance is converted as one figure, half away from zero.
+    expect([on("2025-03-01"), on("2025-03-11"), on("2025-03-12"), on("2025-03-20"), on("2025-03-31")]).toEqual(["120000", "108000", "103500", "102000", "103501"]);
+    expect([whole.unrated, whole.unconverted]).toEqual([[], []]);
+    const month = (await call(h.owner, "/balances")).json;
+    expect(month.balances.map((b: any) => [b.closing, b.chf]).sort()).toEqual([["15000", "13501"], ["90000", "90000"]]);
+    expect(month.accounts.map((a: any) => a.currency).sort()).toEqual(["CHF", "EUR"]);
+  });
+
+  test("an empty foreign account needs no rate and is not named as left out", async () => {
+    const h = await setup();
+    const [file] = await sql()`select id from files where household_id = ${h.householdId}`;
+    for (const a of await sql()`select id, currency from accounts where household_id = ${h.householdId}`) {
+      const amount = a.currency === "CHF" ? 100000 : 0;
+      await sql()`insert into statements (household_id, account_id, file_id, period_start, period_end, opening, closing, reconciled) values (${h.householdId}, ${a.id}, ${file!.id}, '2025-05-01', '2025-05-31', ${amount}, ${amount}, true)`;
+    }
+    const call = make(sql());
+    const daily = (await call(h.owner, "/bookings/balance?month=2025-05")).json;
+    expect([daily.unrated, daily.unconverted, daily.days.length]).toEqual([[], [], 31]);
+    expect(daily.each.map((a: any) => [a.currency, a.chf]).sort()).toEqual([["CHF", "100000"], ["EUR", "0"]]);
+    expect((await call(h.owner, "/balances")).json.balances.map((b: any) => b.chf).sort()).toEqual(["0", "100000"]);
+  });
+
   test("the rates page is told the last sync error, as a code, when there is foreign money", async () => {
     const h = await month();
     await asOwner(sql(), "tot-chf");

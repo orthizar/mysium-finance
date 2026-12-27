@@ -3,8 +3,10 @@
 import { alias, bigintsToStrings, orm, schema, UNCATEGORISED, VALID } from "@finance/core";
 import { Hono, type Context } from "hono";
 import type { Env } from "../identity";
+import { inFrancs } from "../balances";
 import { forgetHeld } from "../keep-user-data";
-import { categoriesOf, counted, ctxOf, dbOf, visible } from "../scope";
+import { unconvertedOf } from "../unconverted";
+import { categoriesOf, counted, ctxOf, dbOf, txOf, visible } from "../scope";
 
 const { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql: q } = orm;
 const { accounts, bookingSources, categories, receiptParts, statements, transactions, transactionsChf } = schema;
@@ -280,9 +282,12 @@ export function bookingRoutes() {
 
   /**
    * End-of-day balance of the bank accounts in `month`, from their reconciled statements: the
-   * opening balance plus that statement's bookings. A day is only reported when every account
-   * with a statement in the month is covered, so the line never jumps because one is missing.
-   * `left` counts the accounts with statements in other months only.
+   * opening balance plus that statement's bookings, in the account's own currency. A day is only
+   * reported when every account with a statement in the month is covered, so the line never jumps
+   * because one is missing. `left` counts the accounts with statements in other months only.
+   * `days` is the total in francs, each balance at that day's rate (RFC 0012). An account without a
+   * rate on any of those days is in no day of it, and is named in `unrated`. `each`: every account's
+   * own balance at the last day.
    */
   app.get("/bookings/balance", async (c) => {
     const month = c.req.query("month") ?? "";
@@ -293,14 +298,14 @@ export function bookingRoutes() {
     const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
     const s = alias(statements, "s");
     const all = await d
-      .select({ account: s.accountId, file: s.fileId, start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing })
+      .select({ account: s.accountId, file: s.fileId, start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, currency: accounts.currency, privateTo: accounts.privateTo, number: accounts.number, name: accounts.name })
       .from(s)
       .innerJoin(accounts, and(eq(accounts.id, s.accountId), visible(accounts, ctx), eq(accounts.kind, "account")))
       .where(and(visible(s, ctx), eq(s.reconciled, true)));
     const inMonth = all.filter((x) => x.start && x.end && x.start <= last && x.end >= first);
     const ids = [...new Set(inMonth.map((x) => x.account))];
     const left = new Set(all.map((x) => x.account).filter((a) => !ids.includes(a))).size;
-    if (!ids.length) return c.json({ days: [], accounts: 0, left });
+    if (!ids.length) return c.json({ days: [], accounts: 0, left, each: [], unrated: [], unconverted: [] });
     const from = inMonth.map((x) => x.start!).sort()[0]!;
     const rows = await d
       // A balance is in its account's own currency.
@@ -318,20 +323,33 @@ export function bookingRoutes() {
       const booked = [period, own].find((b) => b.reduce((a, r) => a + BigInt(r.amount), st.opening) === st.closing);
       return booked ? [{ ...st, booked }] : [];
     });
-    const days: { day: string; balance: string }[] = [];
+    const whole: { day: string; own: bigint[] }[] = [];
     for (let day = first; day <= last; day = new Date(Date.parse(day) + 864e5).toISOString().slice(0, 10)) {
-      let balance = 0n;
-      let covered = 0;
-      for (const id of ids) {
+      const own = ids.flatMap((id) => {
         // On a shared day the later statement has the end of it.
         const st = ledgers.filter((l) => l.account === id && l.start! <= day && l.end! >= day).sort((a, b) => b.start!.localeCompare(a.start!))[0];
-        if (!st) break;
-        covered++;
-        balance += st.booked.filter((r) => r.day <= day).reduce((a, r) => a + BigInt(r.amount), st.opening);
-      }
-      if (covered === ids.length) days.push({ day, balance: String(balance) });
+        return st ? [st.booked.filter((r) => r.day <= day).reduce((a, r) => a + BigInt(r.amount), st.opening)] : [];
+      });
+      if (own.length === ids.length) whole.push({ day, own });
     }
-    return c.json({ days, accounts: ids.length, left });
+    const info = ids.map((id) => inMonth.find((x) => x.account === id)!);
+    const chf = await inFrancs(txOf(c), ctx.householdId, whole.flatMap((w) => w.own.map((balance, i) => ({ currency: info[i]!.currency, day: w.day, privateTo: info[i]!.privateTo, balance }))));
+    const at = (day: number, account: number) => chf[day * ids.length + account]!;
+    const without = new Set(ids.flatMap((_, i) => (whole.some((__, d) => at(d, i) === null) ? [i] : [])));
+    const days = without.size === ids.length ? [] : whole.map((w, d) => ({ day: w.day, balance: String(ids.reduce((a, _, i) => (without.has(i) ? a : a + at(d, i)!), 0n)) }));
+    const end = whole.at(-1);
+    const each = end
+      ? info.map((a, i) => ({ id: a.account, number: a.number, name: a.name, currency: a.currency, balance: String(end.own[i]), chf: without.has(i) ? null : String(at(whole.length - 1, i)) }))
+      : [];
+    return c.json({
+      days,
+      accounts: ids.length,
+      left,
+      each,
+      unrated: each.filter((a) => a.chf === null).map((a) => a.id),
+      // Per currency, the balances at the last day that the total leaves out.
+      unconverted: unconvertedOf(each.filter((a) => a.chf === null).map((a) => ({ currency: a.currency, amount: a.balance!, count: 1 }))),
+    });
   });
 
   return app;

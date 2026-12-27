@@ -16,7 +16,7 @@ import { call, saveError } from "@/lib/call";
 import type { Category } from "@/lib/categories";
 import { cx } from "@/lib/cx";
 import { day, money } from "@/lib/format";
-import { kindLabel } from "@/lib/household";
+import { accountName } from "@/lib/household";
 import { useFlip } from "@/lib/use-flip";
 
 const UNCATEGORISED = "other.uncategorised";
@@ -39,8 +39,6 @@ const figure = new Intl.NumberFormat("de-CH", { minimumFractionDigits: 2, maximu
 const signed = (v: number | string) => figure.format(Number(v) / 100);
 const longDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const nameOf = (r: BookingRow) => r.counterparty || r.text;
-const accountName = (a: { kind: string; number: string; name: string | null; currency?: string }) =>
-  (a.name || `${kindLabel(a.kind)} ${a.number.replace(/\s+/g, "").slice(-4)}`) + (a.currency && a.currency !== "CHF" ? ` ${a.currency}` : "");
 
 /** The search words, marked where they appear. */
 function Marked({ text, words }: { text: string; words: string[] }) {
