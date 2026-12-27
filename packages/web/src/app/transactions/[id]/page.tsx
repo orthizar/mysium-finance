@@ -7,7 +7,7 @@ import { Section } from "@/components/ui/section";
 import { Stat, Stats } from "@/components/ui/stat";
 import { backend, backendJson } from "@/lib/api";
 import { categories } from "@/lib/categories";
-import { day, money } from "@/lib/format";
+import { day, inCurrency } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
 import { monthHref, todayZurich } from "@/lib/period";
 import { PrivateBadge } from "@/components/private-badge";
@@ -66,7 +66,7 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
 
       <Section>
         <Stats className="grid-cols-2">
-          <Stat size="hero" className="col-span-2" label="Amount" value={<span className={amount > 0 ? "text-good-ink" : ""}>{money(amount)}</span>} hint={back > 0 ? `Your share after paybacks: ${money(amount + back)}` : undefined} />
+          <Stat size="hero" className="col-span-2" label="Amount" value={<span className={amount > 0 ? "text-good-ink" : ""}>{inCurrency(amount, t.currency)}</span>} hint={back > 0 ? `Your share after paybacks: ${inCurrency(amount + back, t.currency)}` : undefined} />
           <Stat label="Date" value={day(t.booking_date)} />
           <Stat label="Paid with" value={t.account_kind === "card" ? "Card" : "Account"} />
         </Stats>
@@ -90,7 +90,7 @@ export default async function Transaction({ params }: { params: Promise<{ id: st
           <p className="text-sm text-muted-foreground">Spending counts these lines under their categories.</p>
           <RowList>
             {receipt.items.map((i, n) => (
-              <Row key={n} trailing={<span className="shrink-0 tabular-nums">{money(i.amount)}</span>}>
+              <Row key={n} trailing={<span className="shrink-0 tabular-nums">{inCurrency(i.amount, t.currency)}</span>}>
                 <p className="truncate">{i.name}</p>
                 <p className="text-sm text-muted-foreground">{label(i.categoryId ?? t.category_id)}</p>
               </Row>

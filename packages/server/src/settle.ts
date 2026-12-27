@@ -119,18 +119,19 @@ async function restore(tx: Tx, hid: string, kept: KeptInput, to: Booking) {
 
 /**
  * Link an applied receipt to `to`, unless `to` has one. A receipt is never published this way: a
- * private one whose new line others see goes back to review, for the person to apply or not.
+ * private one whose new line others see goes back to review, for the person to apply or not. So does
+ * one whose new line is in another currency, where its split could not count.
  */
 async function moveReceipt(tx: Tx, hid: string, which: orm.SQL, to: Booking, onlyUnlinked = false) {
   const [taken] = await tx.select({ id: receipts.id }).from(receipts).where(and(eq(receipts.householdId, hid), eq(receipts.transactionId, to.id), eq(receipts.status, "applied")));
   if (taken) return;
   const found = await tx
-    .select({ id: receipts.id, file: receipts.fileId, privateTo: receipts.privateTo })
+    .select({ id: receipts.id, file: receipts.fileId, privateTo: receipts.privateTo, currency: receipts.currency })
     .from(receipts)
     .where(and(eq(receipts.householdId, hid), which, eq(receipts.status, "applied"), onlyUnlinked ? isNull(receipts.transactionId) : undefined));
   for (const r of found) {
     const mine = and(eq(receipts.id, r.id), eq(receipts.householdId, hid));
-    if (r.privateTo !== null && r.privateTo !== to.privateTo) {
+    if ((r.privateTo !== null && r.privateTo !== to.privateTo) || r.currency !== to.currency) {
       await tx.update(receipts).set({ status: "review", transactionId: null, accountId: null }).where(mine);
       continue;
     }

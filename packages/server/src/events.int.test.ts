@@ -705,6 +705,26 @@ integration("events: across currencies (RFC 0012 step 5)", (database) => {
     expect((await held(w, o)).length).toBe(1);
   });
 
+  test("a receipt goes back to review when its payment is merged into a line of another currency", async () => {
+    const w = world(database());
+    const o = "x-receipt";
+    await w.setup(o);
+    await w.upload(o, inCurrency("EUR", statement([], -30, -10)), "eur.pdf");
+    const { householdId, userId } = await asOwner(w.sql, o);
+    // Private accounts, so that privacy is not what sends the receipt back.
+    await w.sql`update accounts set private_to = ${userId} where household_id = ${householdId}`;
+    await w.pay(o, "10.00", "Cafe Paris", 0, "12:00:00", "Muster Card", "EUR");
+    const own = await w.idOf(o, "Cafe Paris");
+    const photo = await w.file(o, "beleg.jpg");
+    await w.sql`insert into receipts (household_id, private_to, file_id, transaction_id, account_id, status, total, currency, merchant, provider, model, prompt_version, items)
+      select ${householdId}, ${userId}, ${photo}, t.id, t.account_id, 'applied', 1000, 'EUR', 'Cafe Paris', 'p', 'm', 'v', '[{"name":"Cafe","amount":1000,"categoryId":null}]'::jsonb from transactions t where t.id = ${own}`;
+    const konto = await w.file(o, "chf.pdf");
+    await w.sql`update files set uploaded_by = ${userId} where id = ${konto}`;
+    await w.parse(konto, statement([[1, -970, "KAUF PARIS", 0]]));
+    await w.ok(o, "POST", `/sources/${await w.eventOf(o, "Cafe Paris")}/merge`, { transactionId: await w.idOf(o, "KAUF PARIS") });
+    expect({ ...(await w.sql`select status, transaction_id from receipts where file_id = ${photo}`)[0] }).toEqual({ status: "review", transaction_id: null });
+  });
+
   test("a payment confirmation links only to a booking in its currency", async () => {
     const w = world(database());
     const o = "x-conf";
