@@ -1,3 +1,4 @@
+import { CURRENCIES, isCurrency, type Currency } from "../currency";
 import { check, total, type Check, type ParsedStatement, type ParsedTxn } from "./common";
 import type { Parser } from "./contract";
 
@@ -20,8 +21,11 @@ export interface CsvMapping {
   account: string;
   /** Cell outside the booking rows holding the account label (compared without whitespace). */
   accountAnchor?: { line: number; column: number };
-  /** Currency of the export. Only CHF until multi-currency exists. Default "CHF". */
-  currency?: "CHF";
+  /**
+   * Currency of the export, which the file is taken to be in: one mapping, one currency. Default
+   * "CHF". Two mappings that differ only in this both match the same file, so the upload has to pick.
+   */
+  currency?: Currency;
   delimiter?: string; // default ","
   /**
    * Records to skip before the header row. A record is one CSV record: a
@@ -252,7 +256,7 @@ export function validateMapping(input: unknown): string | undefined {
   if (n.thousands !== undefined && typeof n.thousands !== "string") return "number.thousands must be a string";
   if (/\d/.test(n.decimal) || /\d/.test(n.thousands ?? "")) return "number separators must not be digits";
   if (n.thousands === n.decimal) return "number.thousands and number.decimal must differ";
-  if (m.currency !== undefined && m.currency !== "CHF") return "only CHF is supported until multi-currency exists";
+  if (m.currency !== undefined && !isCurrency(m.currency)) return `currency must be one of ${CURRENCIES.join(", ")}`;
   if (!isCell(m.openingBalance) || !isCell(m.closingBalance)) return "openingBalance and closingBalance are both required ({line, column} integers): one anchor only catches truncation on its own side";
   if (m.accountAnchor !== undefined && !isCell(m.accountAnchor)) return "accountAnchor must be {line, column} integers";
   const skip = m.skipLines ?? 0;
@@ -294,7 +298,7 @@ export function parseCsv(src: string, mapping: CsvMapping): ParsedStatement {
 function parseCsvUnsafe(src: string, mapping: CsvMapping): ParsedStatement {
   const bad = validateMapping(mapping);
   if (bad) return fail(`valid mapping: ${bad}`, mapping?.account);
-  const currency = "CHF" as const; // validateMapping rejects anything else
+  const currency = mapping.currency ?? "CHF";
 
   const all = parseCsvRows(src, mapping.delimiter ?? ",");
   const anchorCell = (a: { line: number; column: number }): string | undefined =>
@@ -383,6 +387,8 @@ function parseCsvUnsafe(src: string, mapping: CsvMapping): ParsedStatement {
   return {
     kind: "account",
     account: normaliseAccount(mapping.account),
+    // Absent means CHF, so franc statements read as before.
+    ...(currency === "CHF" ? {} : { currency }),
     periodStart: dates[0],
     periodEnd: dates.at(-1),
     opening,

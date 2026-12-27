@@ -9,6 +9,8 @@ export interface Cell {
 export interface Mapping {
   name: string;
   account: string;
+  /** Absent means CHF. */
+  currency?: string;
   accountAnchor?: Cell;
   delimiter?: string;
   skipLines?: number;
@@ -48,6 +50,7 @@ export interface Preview {
 export interface Form {
   name: string;
   account: string;
+  currency: string;
   delimiter: string;
   skipLines: string;
   footerLines: string;
@@ -72,6 +75,7 @@ export interface Form {
 export const emptyForm: Form = {
   name: "",
   account: "",
+  currency: "CHF",
   delimiter: ";",
   skipLines: "0",
   footerLines: "0",
@@ -96,6 +100,7 @@ export const emptyForm: Form = {
 export const toForm = (m: Mapping): Form => ({
   name: m.name,
   account: m.account,
+  currency: m.currency ?? "CHF",
   delimiter: m.delimiter ?? ",",
   skipLines: String(m.skipLines ?? 0),
   footerLines: String(m.footerLines ?? 0),
@@ -144,6 +149,7 @@ export function toMapping(f: Form): Mapping {
   return {
     name: f.name.trim(),
     account: f.account,
+    currency: f.currency === "CHF" ? undefined : f.currency,
     accountAnchor: f.accountAnchor ?? undefined,
     delimiter: f.delimiter,
     skipLines: count(f.skipLines),
