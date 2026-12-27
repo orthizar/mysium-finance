@@ -15,6 +15,8 @@ export interface Cell {
   x1: number;
   dp: number;
   value: number;
+  /** Printed without decimals; `dp` is then 2. A rule that sets another precision clears it. */
+  whole?: boolean;
 }
 
 export interface Line {
@@ -206,7 +208,12 @@ const pillar3a: Rule = (lines) => {
   for (const page of new Set(lines.map((l) => l.page))) {
     const own = lines.filter((l) => l.page === page);
     const end = own.findIndex((l) => /(TotalBeiträge|Totaldescotisations).*3a/i.test(l.text.replace(/\s/g, "")));
-    if (end >= 0) set(last(own[end]), sum(own.slice(0, end).map(value)));
+    const total = last(own[end]);
+    if (!total) continue;
+    // As the parser reads them: the rows below the last column heading, in the total's column.
+    let head = -1;
+    for (let i = 0; i < end; i++) if (/Année|Anno/.test(own[i]!.text.replace(/\s/g, ""))) head = i;
+    total.value = sum(own.slice(head + 1, end).map((l) => amounts(l).find((c) => Math.abs(c.x1 - total.x1) <= 10)?.value ?? 0));
   }
 };
 
@@ -438,6 +445,168 @@ const swica: Rule = (lines) => {
   set(last(balance), sum(claims.map((c) => c.insurer)));
 };
 
+/** A derived figure, printed with `dp` decimals. */
+const put = (c: Cell | undefined, value: number, dp = 2) => {
+  if (c) Object.assign(c, { value, dp, whole: false });
+};
+/** The cell whose right edge is that of the column at `x1`. */
+const column = (l: Line, x1: number) => l.cells.find((c) => Math.abs(c.x1 - x1) <= 4);
+/** The cell of the word that starts in `from`…`to`. */
+const startingIn = (l: Line | undefined, from: number, to = Infinity) =>
+  l?.cells.find((c) => l.words.some((w) => w.x1 === c.x1 && w.x0 >= from && w.x0 < to));
+const float = (c: Cell | undefined) => (c ? num(c) : 0);
+
+/** Each entry: gross − tax − costs = net; a foreign one converts to CHF on the next line. */
+const sqDividends: Rule = (lines) => {
+  let tax = 0;
+  let net = 0;
+  /** Tax and costs stay small beside the gross, so that no net turns negative. */
+  const settle = (l: Line) => {
+    const [gross, withheld, costs, paid] = [617, 678, 732, 798].map((x) => column(l, x));
+    if (withheld?.value) withheld.value = Math.round((gross?.value ?? 0) * 0.35);
+    if (costs?.value) costs.value = Math.round((gross?.value ?? 0) / 100);
+    set(paid, (gross?.value ?? 0) - (withheld?.value ?? 0) - (costs?.value ?? 0));
+    return { tax: withheld?.value ?? 0, net: paid?.value ?? 0 };
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (/^Gesamteinträge in CHF/.test(l.text)) {
+      set(column(l, 678), tax);
+      set(column(l, 798), net);
+      continue;
+    }
+    const currency = l.words.find((w) => w.x0 > 470 && w.x0 < 505 && /^[A-Z]{3}$/.test(w.text))?.text;
+    if (!currency || !l.words.some((w) => w.x0 > 420 && w.x0 < 470 && /^\d{2}\.\d{2}\.\d{2}(\d{2})?$/.test(w.text))) continue;
+    let entry = settle(l);
+    if (currency !== "CHF") {
+      const chf = lines[++i] ?? l;
+      set(column(chf, 617), Math.round((column(l, 617)?.value ?? 0) * float(column(chf, 561))));
+      entry = settle(chf);
+    }
+    tax += entry.tax;
+    net += entry.net;
+  }
+};
+
+/** One page per currency: each row nets and converts, the "Total" line sums the columns. */
+const sqInterest: Rule = (lines) => {
+  for (const page of new Set(lines.map((l) => l.page))) {
+    const own = lines.filter((l) => l.page === page);
+    const currency = own.map((l) => /Währung\s*:\s*([A-Z]{3})/.exec(l.text)?.[1]).find(Boolean);
+    const columns = [162, 228, 293, 359, 424, 548];
+    const totals = columns.map(() => 0);
+    for (const l of own) {
+      if (/^\d{2}\.\d{2}\.\d{4}\b/.test(l.text)) {
+        const [credit, debit, net, tax, after, chf] = columns.map((x) => column(l, x));
+        if (credit && debit && debit.value > credit.value) [credit.value, debit.value] = [debit.value, credit.value];
+        set(net, (credit?.value ?? 0) - (debit?.value ?? 0));
+        if (tax?.value) tax.value = Math.round((net?.value ?? 0) * 0.35);
+        const rest = (net?.value ?? 0) - (tax?.value ?? 0);
+        set(after, rest);
+        set(chf, currency === "CHF" ? rest : Math.round(rest * float(column(l, 490))));
+        columns.forEach((x, i) => (totals[i]! += column(l, x)?.value ?? 0));
+      } else if (/^Total\b/.test(l.text)) columns.forEach((x, i) => set(column(l, x), totals[i]!));
+    }
+  }
+};
+
+/** Positions are units × price, converted at their section's rate; sections and the total sum them. */
+const sqPortfolio: Rule = (lines) => {
+  const start = lines.findIndex((l) => /Asset-Allokation/.test(l.text) && l.words.some((w) => w.x0 > 45 && w.x0 < 60));
+  if (start < 0) return;
+  const rest = lines.slice(start + 1);
+  let currency = "CHF";
+  let section = 0;
+  let sectionOwn = 0;
+  let all = 0;
+  for (let i = 0; i < rest.length; i++) {
+    const l = rest[i]!;
+    if (/^Gesamtvermögen/.test(l.text)) {
+      put(l.cells.at(-1), all);
+      break;
+    }
+    const chf = column(l, 779);
+    if (!chf) {
+      currency = /^\S.* in ([A-Z]{3})$/.exec(l.text)?.[1] ?? currency;
+      continue;
+    }
+    const own = column(l, 630);
+    if (/^Total\b/.test(l.text)) {
+      put(chf, section);
+      put(own, sectionOwn);
+      section = sectionOwn = 0;
+      continue;
+    }
+    if (l.words.some((w) => /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(w.text))) {
+      const worthOwn = Math.round(float(column(l, 80)) * float(column(l, 481)) * 100);
+      if (currency === "CHF") put(chf, worthOwn);
+      else {
+        const rate = column(rest.slice(i).find((x) => /^Total\b/.test(x.text)) ?? l, 693);
+        put(own, worthOwn);
+        put(chf, Math.round(worthOwn * float(rate)));
+        sectionOwn += worthOwn;
+      }
+    } else if (/\bPosition in [A-Z0-9]{2,10}\b/.test(l.text)) put(chf, Math.round(float(own) * float(column(l, 693)) * 100));
+    else {
+      // Cash prints its own rate.
+      const rate = column(l, 693);
+      if (own && rate) put(chf, Math.round(float(own) * float(rate) * 100));
+    }
+    section += chf.value;
+    all += chf.value;
+  }
+};
+
+/** Coins: opening − out + in = closing, exactly; the portfolio repeats the summary; the totals sum the values. */
+const revolutCrypto: Rule = (lines) => {
+  const coins = new Map<string, { close: Cell; value: number }>();
+  const big = (c: Cell) => BigInt(c.value) * 10n ** BigInt(10 - c.dp);
+  let section: "summary" | "portfolio" | undefined;
+  let opening = 0;
+  let closing = 0;
+  let held = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (l.text === "Account summary") section = "summary";
+    else if (l.text === "Portfolio breakdown") section = "portfolio";
+    const symbol = l.words[0]!.x0 < 70 ? l.words[0]!.text : "";
+    if (section === "summary") {
+      if (/^Total\b/.test(l.text)) {
+        const [first, second] = amounts(l);
+        set(first, opening);
+        set(second, closing);
+        section = undefined;
+        continue;
+      }
+      const out = startingIn(l, 259, 323);
+      const into = startingIn(l, 352, 416);
+      const open = startingIn(lines[i - 1], 177, 241);
+      const close = startingIn(lines[i - 1], 450);
+      if (!symbol || !out || !into || !open || !close) continue;
+      const dp = Math.max(open.dp, out.dp, into.dp);
+      const fit = (q: bigint) => Number(q / 10n ** BigInt(10 - dp));
+      if (!close.value) put(out, fit(big(open) + big(into)), dp);
+      else if (big(out) >= big(open) + big(into)) put(out, fit((big(open) + big(into)) / 2n), dp);
+      put(close, fit(big(open) - big(out) + big(into)), dp);
+      const value = startingIn(lines[i + 1], 450)?.value ?? 0;
+      opening += startingIn(lines[i + 1], 177, 241)?.value ?? 0;
+      closing += value;
+      coins.set(symbol, { close, value });
+    } else if (section === "portfolio") {
+      if (/^Crypto value\b/.test(l.text)) {
+        set(last(l), held);
+        section = undefined;
+        continue;
+      }
+      const coin = coins.get(symbol);
+      if (!coin) continue;
+      put(startingIn(l, 221, 295), coin.close.value, coin.close.dp);
+      set(startingIn(l, 362, 446), coin.value);
+      held += coin.value;
+    }
+  }
+};
+
 /** Parsers the anonymiser supports. Documents without derived figures need no rule. */
 export const RULES: Record<string, Rule> = {
   "postfinance.rep": rep,
@@ -454,4 +623,8 @@ export const RULES: Record<string, Rule> = {
   "valiant.kontoauszug": kontoauszug,
   "raiffeisen.kontoauszug": kontoauszug,
   "yuh.statement": yuh,
+  "swissquote.dividends": sqDividends,
+  "swissquote.interest": sqInterest,
+  "swissquote.portfolio": sqPortfolio,
+  "revolut.crypto": revolutCrypto,
 };

@@ -1,3 +1,14 @@
+---
+boilerplate:
+  - "Crypto Account Statement"
+  - "^ Revolut Ltd $"
+  - "^ Period {d} - {d} $"
+  - "Account name"
+  - "Account summary"
+  - "Portfolio breakdown"
+  - "^ Total {*} $"
+  - "^ Crypto value"
+---
 # revolut.crypto
 
 Revolut "Crypto Account Statement". Evidence only: closing positions become holdings (`crypto:SYMBOL`).
@@ -10,7 +21,5 @@ The transaction and reward lists are not read: their quantities do not add up to
 ## Tolerances
 
 None.
-
-The anonymiser has no rule for this layout yet: do not share a real document; write fixtures by hand with invented values.
 
 Fixtures in `fixtures/` are synthetic and dedicated to the public domain under CC0-1.0.
