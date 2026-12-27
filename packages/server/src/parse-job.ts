@@ -248,7 +248,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     const cover = taken
       ? accountRegistered()
       : books && r.kind === "account"
-        ? await coverageOf(tx, file.householdId, r.account, { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId, viewerOf(file))
+        ? await coverageOf(tx, file.householdId, r.account, r.currency ?? "CHF", { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: file.kind }, fileId, viewerOf(file))
         : undefined;
     // Scans of the period are replaced by this original, or keep it in review (RFC 0009).
     const scans = books && !taken && r.kind === "account" ? await scansUnder(tx, hid, r, fileId, viewerOf(file)) : undefined;
@@ -424,7 +424,7 @@ async function parseCamtFile(run: Run, file: FileRow) {
     for (const s of stmts) {
       // A statement that fails its own balances, or whose period is already booked, creates no bookings.
       const taken = !!s.account && (await foreignAccount(tx, file, s.account));
-      const cover = taken ? accountRegistered() : s.account ? await coverageOf(tx, file.householdId, s.account, { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId, viewerOf(file)) : undefined;
+      const cover = taken ? accountRegistered() : s.account ? await coverageOf(tx, file.householdId, s.account, s.currency ?? "CHF", { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId, viewerOf(file)) : undefined;
       const scans = s.reconciled && !taken && s.account ? await scansUnder(tx, hid, s, fileId, viewerOf(file)) : undefined;
       perStmt.push([...s.checks, ...(cover ? [cover] : []), ...(scans && !scans.check.ok ? [scans.check] : [])]);
       blockedBy.push(...(scans?.partial ?? []));

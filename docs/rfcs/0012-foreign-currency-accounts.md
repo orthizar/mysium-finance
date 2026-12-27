@@ -201,13 +201,18 @@ Each step is a PR; `main` never sums mixed currencies, because parsers open last
 3. All totals read the view and return `unconverted`; web formatting by currency, the notice and
    the rates page.
 4. Balances and balance chart.
-5. Receipts and phone events across currencies.
+5. Receipts and phone events across currencies. Linking a payment confirmation to its booking
+   compares the currency too, not only date and amount.
 6. Open the sources, one PR each: camt.053, CSV, Yuh (after #208), OCR.
 
 After step 6, parser versions change and a member re-parses the files waiting in review; the
-release note says so. Rollback: steps 2-5 are read paths. After a foreign statement is booked, an
-older image would add its currency to francs, so this is a breaking upgrade: note it in
-`docs/upgrading.md`, and rolling back means restoring the backup.
+release note says so. Rollback: the upgrade is breaking from step 1 on. Its migration replaces the
+unique key on `accounts`, so an older image can no longer import statements; and after a foreign
+statement is booked, it would add that currency to francs. Note it in `docs/upgrading.md`; rolling
+back means restoring the backup. Steps 2-5 are read paths.
+
+A booking's currency is not always its account's: a phone event can already create a booking in
+another currency on a CHF account. No step may assume the two are equal.
 
 ## Open questions
 
