@@ -26,3 +26,16 @@ test("counterparty across wrapped labels", () => {
   expect(counterparty("TWINT KAUF/DIENSTLEISTUNG", ["VOM 24.03.2026", "SBB EASYRIDE", "BERN (CH)"])).toBe("SBB EASYRIDE");
   expect(counterparty("TWINT GELD EMPFANGEN", ["VOM 13.06.2024", "VON TELEFON-NR. +41000", "AN TELEFON-NR. +41000", "MUSTER, ANNA"])).toBe("MUSTER, ANNA");
 });
+
+test("counterparty of a foreign card purchase is the merchant after the card line", () => {
+  const tail = ["KARTEN NR. XXXX0000", "EXAMPLE* MEMBERSHIP", "INTERNET"];
+  const details = ["SHOPPING VOM 01.01.2026", "USD 10.00 ZUM KURS VON 0.8000", "BETRAG IN KONTOWÄHRUNG 8.00", "1.5% BEARBEITUNGSZUSCHLAG", "CHF 0.12", ...tail];
+  expect(counterparty("APPLE PAY KAUF/ONLINE-", details)).toBe("EXAMPLE* MEMBERSHIP");
+  expect(counterparty("KAUF/ONLINE-SHOPPING VOM", ["01.01.2026", ...details.slice(1)])).toBe("EXAMPLE* MEMBERSHIP");
+  // The same lines wrapped apart.
+  expect(
+    counterparty("KAUF/ONLINE-SHOPPING VOM", ["01.01.2026", "USD 10.00", "ZUM KURS VON 0.8000", "BETRAG IN KONTOWÄHRUNG", "8.00", "1.5%", "BEARBEITUNGSZUSCHLAG", "CHF 0.12", ...tail]),
+  ).toBe("EXAMPLE* MEMBERSHIP");
+  // Names with digits and percent signs stay names.
+  expect(counterparty("100% Natur GmbH", [])).toBe("100% Natur GmbH");
+});

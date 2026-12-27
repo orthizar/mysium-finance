@@ -11,7 +11,12 @@ const SKIP = [
   /^(KAUF|BEZUG|GUTSCHRIFT|LASTSCHRIFT|ZAHLUNG|E-FINANCE|KONTOÜBERTRAG|ÜBERWEISUNG|GIRO|ESR|QR|BARGELD|GELD|DAUERAUFTRAG|AUFTRAG)\b/i,
   /^[A-Z]{3}\s+[\d'.]+\s+ZUM KURS VON/i,
   /^(ONLINE-)?SHOPPING VOM/i,
-  /^BETRAG KONTOWÄHRUNG/i,
+  // A foreign card purchase: the converted amount and the surcharge, whole or wrapped apart.
+  /^BETRAG (IN )?KONTOWÄHRUNG/i,
+  /^(\d{1,2}([.,]\d{1,2})? ?% ?)?BEARBEITUNGSZUSCHLAG/i,
+  /^\d{1,2}([.,]\d{1,2})? ?%$/,
+  /^([A-Z]{3} )?\d[\d']*\.\d{2}$/,
+  /^ZUM KURS/i,
   /^[A-Z]{3}\s+ZUM KURS/i,
   /^(VOM|VON|AN) (\d{2}\.|TELEFON)/i,
   /^VOM$/i,
