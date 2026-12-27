@@ -138,6 +138,10 @@ export function numberLabel(raw: string): string {
 export const KIND_LABEL: Record<string, string> = { account: "Bank account", card: "Credit card" };
 export const kindLabel = (k: string): string => KIND_LABEL[k] ?? k.charAt(0).toUpperCase() + k.slice(1);
 
+/** An account as lists write it: its name, else its kind and last four characters; with its currency when not CHF. */
+export const accountName = (a: { kind: string; number: string; name: string | null; currency?: string }) =>
+  (a.name || `${kindLabel(a.kind)} ${a.number.replace(/\s+/g, "").slice(-4)}`) + (a.currency && a.currency !== "CHF" ? ` ${a.currency}` : "");
+
 export type PrivacyAction = "make-private" | "make-shared" | null;
 /** Which privacy toggle to offer. The server decides; the page only shows what the flags allow. */
 export function privacyAction(a: Pick<Account, "private" | "canMakePrivate" | "canMakeShared">): PrivacyAction {

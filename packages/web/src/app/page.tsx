@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense, ViewTransition } from "react";
+import { AccountBalances, type OwnBalance } from "@/components/account-balances";
 import { BalanceChart } from "@/components/balance-chart";
 import { CountUp } from "@/components/count-up";
 import { IncomeParts } from "@/components/income-parts";
@@ -84,7 +85,7 @@ async function Month({ month, today, months }: { month: string; today: string; m
   const [{ rows, missing }, balance, { categories: cats }, counts] = await Promise.all([
     // Three months either side: what "usual" may rest on.
     backendJson<{ rows: SpendRow[]; missing: Missing[] }>(`/v1/spending?from=${addMonths(month, -3)}&to=${addMonths(month, 3)}`),
-    backendJson<{ days: { day: string; balance: string }[]; accounts: number; left: number }>(`/v1/bookings/balance?month=${month}`),
+    backendJson<{ days: { day: string; balance: string }[]; accounts: number; left: number; each: OwnBalance[] }>(`/v1/bookings/balance?month=${month}`),
     categories(),
     backendJson<BookingCounts>(`/v1/booking-counts?month=${month}`),
   ]);
@@ -141,6 +142,7 @@ async function Month({ month, today, months }: { month: string; today: string; m
             note={
               <>
                 The scale does not start at zero. Bank accounts only{balance.left > 0 && `; ${balance.left} without a statement for this month left out`}.
+                {balance.each.some((a) => a.currency !== "CHF") && " In CHF, each balance at that day’s rate, so it does not add up from the bookings."}
               </>
             }
             table={
@@ -160,8 +162,9 @@ async function Month({ month, today, months }: { month: string; today: string; m
             <BalanceChart days={balance.days.map((d) => ({ day: d.day, balance: Number(d.balance) }))} label={`Balance per day in ${name}`} />
           </ChartFrame>
         ) : (
-          <Empty title="No balance for this month">A reconciled account statement covering {name} is needed.</Empty>
+          <Empty title={balance.each.length && !balance.days.length ? "No total for this month" : "No balance for this month"}>A reconciled account statement covering {name} is needed.</Empty>
         )}
+        <AccountBalances accounts={balance.each} />
       </Section>
 
       <Section className="lg:col-span-12" title="Worth a look" inset="list">

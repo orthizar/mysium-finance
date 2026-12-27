@@ -41,7 +41,7 @@ integration("savings goal and balances", (db) => {
     }
     const { balances } = (await a.req("GET", "/balances")).json;
     expect(balances.map((r: any) => [r.period_end, r.closing])).toEqual([["2025-01-31", "123450"]]);
-    expect((await b.req("GET", "/balances")).json).toEqual({ balances: [] });
+    expect((await b.req("GET", "/balances")).json).toEqual({ balances: [], accounts: [] });
 
     const [t] = await sql`select account_id, file_id from statements where household_id = ${h} limit 1`;
     await sql`insert into transactions (household_id, account_id, file_id, booking_date, amount, text, category_id, dedupe_key) values (${h}, ${t!.account_id}, ${t!.file_id}, '2025-01-05', -100, 'x', 'food.groceries', 'k1')`;

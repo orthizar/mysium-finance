@@ -74,7 +74,7 @@ integration("bookings routes", (db) => {
     ]);
     const balance = await get("/bookings/balance?month=2025-03");
     expect([balance.accounts, balance.days.length, balance.days[0].balance, balance.days[2].balance, balance.days.at(-1).balance]).toEqual([1, 31, "100000", "92080", "572080"]);
-    expect(await get("/bookings/balance?month=2025-02")).toEqual({ days: [], accounts: 0, left: 1 });
+    expect(await get("/bookings/balance?month=2025-02")).toEqual({ days: [], accounts: 0, left: 1, each: [], unrated: [], unconverted: [] });
 
     // Another household sees and changes nothing.
     await asOwner(sql, "book-b");

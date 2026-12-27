@@ -268,7 +268,7 @@ async function violations(db: Db, A: Household, B: Household): Promise<string[]>
   const fns = await sql`
     select p.proname, has_function_privilege('finance_app', p.oid, 'execute') app, has_function_privilege('public', p.oid, 'execute') pub
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'`;
-  const callable = new Set(["resolve_identity", "find_ingest_token", "find_event_token", "app_household", "app_user", "forget_held", "price_households_due", "fx_needs", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS, ...INFERENCE_FUNCTIONS]);
+  const callable = new Set(["resolve_identity", "find_ingest_token", "find_event_token", "app_household", "app_user", "forget_held", "price_households_due", "fx_needs", "fx_rate_on", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS, ...INFERENCE_FUNCTIONS]);
   for (const f of fns) if ((f.app || f.pub) && !callable.has(f.proname as string)) out.push(`function ${f.proname} is executable by ${f.pub ? "PUBLIC" : "finance_app"}`);
   for (const n of callable) if (!fns.some((f) => f.proname === n && f.app)) out.push(`function ${n} is not executable by finance_app`);
   for (const n of ["resolve_identity", "find_ingest_token", "find_event_token", "forget_held", "price_households_due", "fx_needs", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS, ...INFERENCE_FUNCTIONS]) if (fns.some((f) => f.proname === n && f.pub)) out.push(`function ${n} is executable by PUBLIC`);

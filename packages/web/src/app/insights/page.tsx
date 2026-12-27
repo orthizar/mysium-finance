@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AccountBalances, type OwnBalance } from "@/components/account-balances";
 import { Goals, type Goal } from "@/components/goals";
 import { LeftOut } from "@/components/left-out";
 import { buttonClass } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import { backendJson } from "@/lib/api";
 import { short, ticks } from "@/lib/chart";
 import { categories } from "@/lib/categories";
 import { money } from "@/lib/format";
+import { accountName } from "@/lib/household";
 import { balanceSeries, factsWithEvidence, incomeSources, yearLines, type Balance, type Fact } from "@/lib/insights";
 import { addMonths } from "@/lib/month";
 import { missingIn, type Missing } from "@/lib/unconverted";
@@ -67,7 +69,7 @@ export default async function Insights({ searchParams }: { searchParams: Promise
   const now = today.slice(0, 7);
   // One query for the usual months, the six before for the saving average, and last year's line.
   const from = `${Number(month.slice(0, 4)) - 1}-01`;
-  const [{ categories: cats, label }, { rows, missing }, { merchants }, { months }, facts, { budgets }, { goals }, review, { percent }, { balances }, counts] = await Promise.all([
+  const [{ categories: cats, label }, { rows, missing }, { merchants }, { months }, facts, { budgets }, { goals }, review, { percent }, { balances, accounts }, counts] = await Promise.all([
     categories(),
     backendJson<Spending>(`/v1/spending?from=${from}&to=${now}`),
     backendJson<Spending>(`/v1/spending?from=${month}&to=${month}`),
@@ -77,7 +79,7 @@ export default async function Insights({ searchParams }: { searchParams: Promise
     backendJson<{ goals: Goal[] }>("/v1/goals"),
     backendJson<{ transactions: { booking_date: string }[] }>("/v1/review"),
     backendJson<{ percent: number | null }>("/v1/savings-goal"),
-    backendJson<{ balances: Balance[] }>("/v1/balances"),
+    backendJson<{ balances: Balance[]; accounts: Omit<OwnBalance, "balance" | "chf">[] }>("/v1/balances"),
     backendJson<BookingCounts>(`/v1/booking-counts?month=${month}`),
   ]);
   const have = new Set(months.map((x) => x.month));
@@ -128,7 +130,12 @@ export default async function Insights({ searchParams }: { searchParams: Promise
   const parts = incomeParts(l, month);
   const rate = savingsRate(parts.income, parts.spending);
   const year = yearLines(l, month, have);
-  const balance = balanceSeries(balances, month);
+  const { series: balance, leftOut: unrated } = balanceSeries(balances, month);
+  // Each account at its latest closing up to the month shown, in its own currency.
+  const own: OwnBalance[] = accounts.flatMap((a) => {
+    const last = balances.findLast((b) => b.account === a.id && b.period_end.slice(0, 7) <= month);
+    return last ? [{ ...a, balance: last.closing, chf: last.chf }] : [];
+  });
   const known = balance.flatMap((b) => (b.value === null ? [] : [b.value]));
   const floor = known.length ? ticks(Math.min(...known), Math.max(...known))[0]! : 0;
   const sources = incomeSources(rows, cats, month);
@@ -199,6 +206,12 @@ export default async function Insights({ searchParams }: { searchParams: Promise
         ) : (
           <p className="py-4 text-sm text-muted-foreground">No month-end balance yet. It needs, for every bank account, a statement ending on the last day of the same month.</p>
         )}
+        {unrated.length > 0 && (
+          <p className="text-sm text-warning-ink">
+            The line leaves out {accounts.filter((a) => unrated.includes(a.id)).map((a) => accountName({ ...a, kind: "account" })).join(", ")}: a month-end without a rate.
+          </p>
+        )}
+        <AccountBalances accounts={own} />
       </Section>
 
       {/* One panel: a route holds ten glass panels at most. */}
