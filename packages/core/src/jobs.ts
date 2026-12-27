@@ -15,14 +15,15 @@ export async function enqueue(sql: Runner, kind: string, payload: object, requir
 
 const LEASE = "10 minutes";
 
-/** Claim one due job, returning lapsed leases to the queue first. */
-export async function claim(sql: Sql, requires: "cpu" | "llm"): Promise<Job | undefined> {
+/** Claim one due job, of `only` these kinds or of any `except` those, returning lapsed leases to the queue first. */
+export async function claim(sql: Sql, requires: "cpu" | "llm", { only, except }: { only?: string[]; except?: string[] } = {}): Promise<Job | undefined> {
   await sql`update jobs set status = 'queued', lease_until = null
             where status = 'running' and lease_until < now()`;
   const [job] = await sql<Job[]>`
     update jobs set status = 'running', attempts = attempts + 1,
       lease_until = now() + ${LEASE}::interval, updated_at = now()
     where id = (select id from jobs where status = 'queued' and requires = ${requires} and run_after <= now()
+                ${only ? sql`and kind in ${sql(only)}` : sql``} ${except ? sql`and kind not in ${sql(except)}` : sql``}
                 order by id for update skip locked limit 1)
     returning id, kind, payload, attempts, household_id as "householdId"`;
   return job;

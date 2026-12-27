@@ -268,10 +268,10 @@ async function violations(db: Db, A: Household, B: Household): Promise<string[]>
   const fns = await sql`
     select p.proname, has_function_privilege('finance_app', p.oid, 'execute') app, has_function_privilege('public', p.oid, 'execute') pub
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'`;
-  const callable = new Set(["resolve_identity", "find_ingest_token", "find_event_token", "app_household", "app_user", "forget_held", "price_households_due", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS, ...INFERENCE_FUNCTIONS]);
+  const callable = new Set(["resolve_identity", "find_ingest_token", "find_event_token", "app_household", "app_user", "forget_held", "price_households_due", "fx_needs", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS, ...INFERENCE_FUNCTIONS]);
   for (const f of fns) if ((f.app || f.pub) && !callable.has(f.proname as string)) out.push(`function ${f.proname} is executable by ${f.pub ? "PUBLIC" : "finance_app"}`);
   for (const n of callable) if (!fns.some((f) => f.proname === n && f.app)) out.push(`function ${n} is not executable by finance_app`);
-  for (const n of ["resolve_identity", "find_ingest_token", "find_event_token", "forget_held", "price_households_due", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS, ...INFERENCE_FUNCTIONS]) if (fns.some((f) => f.proname === n && f.pub)) out.push(`function ${n} is executable by PUBLIC`);
+  for (const n of ["resolve_identity", "find_ingest_token", "find_event_token", "forget_held", "price_households_due", "fx_needs", ...HOUSEHOLD_FUNCTIONS, ...DELETION_FUNCTIONS, ...INFERENCE_FUNCTIONS]) if (fns.some((f) => f.proname === n && f.pub)) out.push(`function ${n} is executable by PUBLIC`);
   return out;
 }
 
@@ -517,7 +517,7 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     const fns = await db().sql`
       select p.proname, pg_get_userbyid(p.proowner) owner, p.proconfig, has_function_privilege('public', p.oid, 'execute') public_exec, has_function_privilege('finance_app', p.oid, 'execute') app_exec
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prosecdef order by 1`;
-    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "blob_hashes", "blob_referenced", "booking_source_gone", "booking_source_of_line", "booking_source_of_receipt", "booking_source_privacy", "file_has_foreign_private_rows", "files_private_to_only", "files_supporting", "find_event_token", "find_ingest_token", "forget_held", "list_household_members", "llm_file_allowed", "price_households_due", "remove_household_member", "requeue_held", "resolve_identity", "set_household_llm", "set_household_member_role", "set_member_llm"]);
+    expect(fns.map((f) => f.proname)).toEqual(["add_household_member", "blob_hashes", "blob_referenced", "booking_source_gone", "booking_source_of_line", "booking_source_of_receipt", "booking_source_privacy", "file_has_foreign_private_rows", "files_private_to_only", "files_supporting", "find_event_token", "find_ingest_token", "forget_held", "fx_needs", "list_household_members", "llm_file_allowed", "price_households_due", "remove_household_member", "requeue_held", "resolve_identity", "set_household_llm", "set_household_member_role", "set_member_llm"]);
     for (const f of fns) {
       expect(f.owner).toBe("finance_owner");
       expect(f.proconfig).toEqual(["search_path=pg_catalog, public, pg_temp"]);

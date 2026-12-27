@@ -14,6 +14,7 @@ const PROBLEMS = [
   [/^the photo's metadata cannot be removed/, "photo_metadata"],
   [/^(the model (refused|answered)|the answer |no positive total)/, "bad_answer"],
   [/^blob [0-9a-f]+ is not in the store$/, "missing_original"],
+  [/^exchange rates: /, "rates_unavailable"],
 ] as const;
 
 export type JobProblem = (typeof PROBLEMS)[number][1] | "unknown";

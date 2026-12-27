@@ -9,6 +9,16 @@ Once migration 028 has run, an older image can no longer import statements: it e
 per number, and the constraint it relies on is gone. Going back means restoring the backup, also
 while every account is still in CHF.
 
+## Exchange rates are fetched by default
+
+From the release that adds exchange rates (RFC 0012), the worker makes a new outbound request: while
+there is money in a currency other than CHF, it asks `https://api.frankfurter.dev` once a day, and
+after an import with older dates, for daily reference rates. The request carries a currency, a date
+range and the rate source, no amounts, accounts or identifiers. Set `FX_SYNC=off` in `.env` to stop
+it (entered rates still apply), or `FX_API_URL` to use a self-hosted instance
+(`lineofflight/frankfurter`, port 8080). With your own `compose.yaml`, pass the three `FX_*`
+settings to `backend` and `worker`.
+
 ## From 0.4.0
 
 The first release after 0.4.0 adds two database roles, row-level security (migrations 008 to 010) and further migrations up to 024,
