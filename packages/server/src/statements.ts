@@ -29,6 +29,9 @@ export const chained = (prev: Period, next: Period) =>
   prev.end === next.start &&
   prev.closing !== undefined && prev.closing === next.opening;
 
+/** Whether a stored statement holds no booking and no balance: it only says what its days hold. */
+export const emptyStatement = sql<boolean>`${statements.opening} = 0 and ${statements.closing} = 0 and not exists (select 1 from ${transactions} where ${transactions.fileId} = ${statements.fileId} and ${transactions.accountId} = ${statements.accountId})`;
+
 /** A stored statement's period and the kind of file it came from. */
 export interface Stored extends Period {
   kind: string;
@@ -75,7 +78,7 @@ export async function coverageOf(tx: Tx, householdId: string, account: string, c
   const rows = await tx
     .select({
       start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, kind: files.kind,
-      empty: sql<boolean>`${statements.opening} = 0 and ${statements.closing} = 0 and not exists (select 1 from ${transactions} where ${transactions.fileId} = ${statements.fileId} and ${transactions.accountId} = ${statements.accountId})`,
+      empty: emptyStatement,
     })
     .from(statements)
     .innerJoin(accounts, and(eq(accounts.id, statements.accountId), visibleTo(accounts, householdId, viewer)))
@@ -234,7 +237,7 @@ async function coverEarlier(tx: Tx, householdId: string, account: { id: string; 
     if (account.privateTo && d.uploadedBy !== account.privateTo) continue;
     for (const e of (d.summary as { empty: EmptySection[] }).empty) {
       if (e.account !== account.number || e.currency !== account.currency) continue;
-      await tx.insert(statements).values({ householdId, privateTo: account.privateTo, accountId: account.id, fileId: d.fileId, periodStart: e.periodStart ?? null, periodEnd: e.periodEnd ?? null, opening: 0n, closing: 0n, reconciled: true });
+      await tx.insert(statements).values({ householdId, privateTo: account.privateTo, accountId: account.id, fileId: d.fileId, periodStart: e.periodStart ?? null, periodEnd: e.periodEnd ?? null, opening: 0n, closing: 0n, reconciled: true, viaOcr: !!(d.summary as { ocr?: boolean }).ocr });
       if (account.privateTo && !d.filePrivate) await followAccount(tx, { id: d.fileId, householdId }, account.privateTo);
     }
   }

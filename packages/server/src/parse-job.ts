@@ -10,7 +10,7 @@ import { feeRows, tradeKey } from "./fee-key";
 import { keepingUserData, type Unmoved } from "./keep-user-data";
 import { detectAll, docTypeFor, route, type Route } from "./route";
 import { readConfirmation, replaceScans, SCAN_BLOCKED, SCAN_CHANGED, SCAN_CONFIRM, SCAN_REPLACE, SCAN_REPLACED, scanGate, scanHash, scanLines, scansUnder } from "./scan";
-import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, privateOwners, storeStatement } from "./statements";
+import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, privateOwners, storeStatement, type EmptySection } from "./statements";
 import { visibleTo, type Run } from "./scope";
 import { settle } from "./settle";
 import { applySharing, followAccount, heldInDoubt, isPersonal, maybePersonal } from "./sharing";
@@ -20,6 +20,10 @@ const { accounts, files, fees, holdings, parses, statements, trades, transaction
 
 /** A reading in another currency than CHF says so, for the figures shown from it. */
 export const currencyOf = (r: { currency?: string } | undefined) => (r?.currency && r.currency !== "CHF" ? { currency: r.currency } : {});
+
+/** For `parses.summary.empty`: the currencies the document lists and never used (statements.ts, `coverEarlier`). */
+const emptySections = (parts: ParsedStatement[]): EmptySection[] =>
+  parts.filter((p) => p.coverageOnly).map((p) => ({ account: normaliseAccount(p.account), currency: p.currency ?? "CHF", periodStart: p.periodStart, periodEnd: p.periodEnd }));
 
 /** Note on a parse of an OCR'd document that is not an account statement: it is never booked. */
 export const OCR_NOT_BOOKED = "read by OCR; bookings from scans are not created automatically, check against the original";
@@ -194,31 +198,39 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     }
     if (ocr && r.kind === "account") {
       // A scanned statement books only when it fills a gap and a person confirmed this very reading (scan.ts).
+      // A scan books one statement: that of the only currency the document uses, under the document's checks.
+      const parts = [r, ...(r.others ?? [])];
+      const used = parts.filter((p) => !p.coverageOnly);
+      const own1 = used.length === 1 ? used[0]! : r;
+      const one: ParsedStatement = { ...own1, checks: r.checks, reconciled: r.reconciled, others: undefined };
+      const unused = parts.filter((p) => p.coverageOnly && p !== own1).map((p) => ({ ...p, reconciled: r.reconciled }));
       const confirmed = readConfirmation(confirmedAs);
-      const hash = scanHash(r);
+      const hash = scanHash(one);
       const same = confirmed?.hash === hash;
-      // A scan books one statement. Several currencies on it would be left out without a word.
-      const more = (r.others ?? []).filter((o) => !o.coverageOnly).length;
-      const gate = await scanGate(tx, file, more ? { ...r, reconciled: false, checks: [...r.checks, check("a scan with one currency (upload the original to book several)", 0, more, "count")] } : r, booked || !same ? undefined : confirmed!.userId);
+      // Several currencies on one scan would be left out without a word.
+      const gate = await scanGate(tx, file, used.length > 1 ? { ...one, reconciled: false, checks: [...r.checks, check("a scan with one currency (upload the original to book several)", 1, used.length, "count")] } : one, booked || !same ? undefined : confirmed!.userId);
       // Booked before and read the same: the bookings stay, whatever has arrived since.
       const rebooks = !!booked && same && !gate.taken;
       const books = rebooks || (gate.bookable && same && (!gate.newAccount || confirmed!.newAccount));
-      if (books) await storeStatement(tx, file, r, { viaOcr: true });
+      // What the document says of currencies it never used counts once the reading is confirmed.
+      if (books) for (const part of [one, ...unused]) await storeStatement(tx, file, part, { viaOcr: true });
+      const empty = books ? emptySections([one, ...unused]) : [];
       // A reading of the uploader's own private account is private from the start.
-      const [own] = gate.taken ? [] : await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, hid), eq(accounts.number, normaliseAccount(r.account))));
+      const [own] = gate.taken ? [] : await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, hid), eq(accounts.number, normaliseAccount(one.account))));
       if (own?.privateTo) await followAccount(tx, file, own.privateTo);
       const replaced = !books && replacedBy ? replacedBy : undefined;
       const summary = gate.taken || replaced
         // The number is kept aside (never shown as booked): its owner is asked before this goes to a model.
         ? { kind: r.kind, ocr: true, count: 0, ...readAccount(r), ...(replaced ? { replacedBy: replaced } : {}) }
         : {
-            account: r.account, ...currencyOf(r), kind: r.kind, ocr: true, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing,
-            count: books ? r.txns.length : 0,
-            scan: { hash, bookable: books || gate.bookable, booked: books, newAccount: gate.newAccount, gapBefore: gate.gapBefore, gapAfter: gate.gapAfter, lines: scanLines(r) },
+            account: one.account, ...currencyOf(one), kind: one.kind, ocr: true, proof: false, periodStart: one.periodStart, periodEnd: one.periodEnd, opening: one.opening, closing: one.closing,
+            count: books ? one.txns.length : 0,
+            ...(empty.length ? { empty } : {}),
+            scan: { hash, bookable: books || gate.bookable, booked: books, newAccount: gate.newAccount, gapBefore: gate.gapBefore, gapAfter: gate.gapAfter, lines: scanLines(one) },
           };
       await mark(books ? "parsed" : "review");
       const error = books ? null : replaced ? SCAN_REPLACED : !gate.bookable ? SCAN_BLOCKED : confirmed && !same ? SCAN_CHANGED : SCAN_CONFIRM;
-      await tx.insert(parses).values({ ...base, status: books ? "ok" : "review", checks: rebooks ? r.checks : gate.checks, pages: pdf.pages, summary, error });
+      await tx.insert(parses).values({ ...base, status: books ? "ok" : "review", checks: rebooks ? one.checks : gate.checks, pages: pdf.pages, summary, error });
       return;
     }
     const status = r.reconciled ? "ok" : "review";
@@ -294,7 +306,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     await mark(r.reconciled && addedOk ? "parsed" : "review");
     const shown = parts.find((p) => !p.coverageOnly) ?? r;
     // Kept for an account of that number and currency that is only opened later (statements.ts).
-    const empty = books && !taken && r.kind === "account" ? parts.filter((p) => p.coverageOnly).map((p) => ({ account: normaliseAccount(p.account), currency: p.currency ?? "CHF", periodStart: p.periodStart, periodEnd: p.periodEnd })) : [];
+    const empty = books && !taken && r.kind === "account" ? emptySections(parts) : [];
     await tx.insert(parses).values({
       ...base,
       status: addedOk ? status : "review",

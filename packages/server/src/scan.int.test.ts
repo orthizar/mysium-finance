@@ -131,6 +131,51 @@ integration("statements from scans", (database) => {
     expect(await rows("s-multi")).toEqual([]);
   });
 
+  const inCurrency = (currency: string, d: ParsedDoc) => {
+    const x = d as unknown as { txns: object[] };
+    return { ...x, currency, txns: x.txns.map((t) => ({ ...t, currency })) } as unknown as ParsedDoc;
+  };
+  /** A section the document lists and never used. */
+  const unused = (currency: string) => ({ ...(doc([], { opening: 0 }) as object), currency, coverageOnly: true });
+  const accountsOf = async (owner: string) => (await sql()`select currency from accounts where household_id = ${hid(sql(), owner)} order by currency`).map((r) => r.currency as string);
+  const coverageRows = async (owner: string, currency: string) =>
+    (await sql()`select s.via_ocr from statements s join accounts a on a.id = s.account_id where s.household_id = ${hid(sql(), owner)} and a.currency = ${currency} and s.opening = 0 and s.closing = 0`).map((r) => r.via_ocr as boolean);
+
+  test("an empty coverage statement does not block a scan of its period", async () => {
+    const owner = "s-cover";
+    await original(await file(owner, "eur-old.pdf"), inCurrency("EUR", doc([], { start: "2024-12-01", end: "2024-12-31" })));
+    await original(await file(owner, "year.pdf"), { ...(doc(JAN) as object), others: [unused("EUR")] } as unknown as ParsedDoc);
+    expect(await coverageRows(owner, "EUR")).toEqual([false]);
+    const id = await file(owner, "scan.pdf");
+    await book(owner, id, inCurrency("EUR", doc([COFFEE])));
+    expect((await current(id)).status).toBe("ok");
+  });
+
+  test("a confirmed scan records its unused currencies, on an account opened before or after", async () => {
+    const owner = "s-empty";
+    const d = { ...(doc(JAN) as object), others: [unused("EUR")] } as unknown as ParsedDoc;
+    const id = await file(owner, "scan.pdf");
+    await scan(id, d);
+    expect((await current(id)).summary.empty).toBeUndefined();
+    await book(owner, id, d);
+    expect((await current(id)).summary.empty).toMatchObject([{ currency: "EUR" }]);
+    expect(await accountsOf(owner)).toEqual(["CHF"]);
+    await original(await file(owner, "eur.pdf"), inCurrency("EUR", doc([], { start: "2024-12-01", end: "2024-12-31" })));
+    expect(await coverageRows(owner, "EUR")).toEqual([true]);
+    await scan(id, d);
+    expect(await coverageRows(owner, "EUR")).toEqual([true]);
+  });
+
+  test("a scan whose only used currency is not the franc section books that one", async () => {
+    const owner = "s-only-eur";
+    const d = { ...unused("CHF"), currency: undefined, checks: (doc(JAN) as unknown as { checks: object[] }).checks, others: [{ ...(inCurrency("EUR", doc(JAN)) as object), checks: [] }] } as unknown as ParsedDoc;
+    const id = await file(owner, "scan.pdf");
+    await book(owner, id, d);
+    expect(await rows(owner)).toEqual(once(JAN));
+    expect(await accountsOf(owner)).toEqual(["EUR"]);
+    expect((await current(id)).summary).toMatchObject({ currency: "EUR", opening: 100000 });
+  });
+
   test("a changed reading (amount errors that cancel) returns to review and books nothing", async () => {
     const id = await file("s-changed", "scan.pdf");
     await book("s-changed", id, doc(JAN));
