@@ -7,7 +7,7 @@ import { Section } from "@/components/ui/section";
 import { Stat, Stats } from "@/components/ui/stat";
 import { backend, backendJson } from "@/lib/api";
 import { categories } from "@/lib/categories";
-import { checkFigure, countingNote, fieldItems, type Fields } from "@/lib/document-page";
+import { checkCurrency, checkFigure, countingNote, fieldItems, type Fields } from "@/lib/document-page";
 import { fileSize } from "@/lib/documents-table";
 import { day, money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
@@ -161,7 +161,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
                       <span className="min-w-0 break-words">
                         <span className="sr-only">{c.ok ? "Passed: " : "Failed: "}</span>
                         {c.name}
-                        {!c.ok && <span className="block text-critical-ink">{`expected ${checkFigure(c, c.expected, s?.currency)}, read ${checkFigure(c, c.actual, s?.currency)}`}</span>}
+                        {!c.ok && <span className="block text-critical-ink">{`expected ${checkFigure(c, c.expected, checkCurrency(c.name, s?.currency))}, read ${checkFigure(c, c.actual, checkCurrency(c.name, s?.currency))}`}</span>}
                       </span>
                     </li>
                   ))}
