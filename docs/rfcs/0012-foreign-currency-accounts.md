@@ -1,6 +1,6 @@
 # RFC 0012: Foreign-currency accounts
 
-- Status: Draft
+- Status: Accepted (2026-12-27). Implemented: steps 1 to 6.
 - Author: @orthizar
 - Date: 2026-12-26
 - Roadmap issue: #207
