@@ -177,14 +177,14 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
   const columns = columnChoices(preview, skip, form.header);
   const anchors = anchorChoices(preview, skip, footer);
 
-  const column = (k: "date" | "valueDate" | "amount" | "debit" | "credit" | "balance", label: string, hint?: string, optional = false) => (
+  const column = (k: "date" | "valueDate" | "amount" | "debit" | "credit" | "balance" | "currencyColumn", label: string, hint?: string, optional = false) => (
     <Field id={k} label={label} hint={hint} error={errors[k]}>
       {(p) => <Pick {...p} value={form[k]} choices={columns} onChange={(v) => set({ [k]: v })} empty={optional ? "None" : "Choose a column"} />}
     </Field>
   );
-  const anchor = (k: "openingBalance" | "closingBalance" | "accountAnchor", label: string) => (
-    <Field id={k} label={label} error={errors[k]}>
-      {(p) => <Pick {...p} value={form[k]} choices={anchors} onChange={(v) => set({ [k]: v })} empty="Choose a cell" />}
+  const anchor = (k: "openingBalance" | "closingBalance" | "accountAnchor" | "currencyAnchor", label: string, hint?: string, empty = "Choose a cell") => (
+    <Field id={k} label={label} hint={hint} error={errors[k]}>
+      {(p) => <Pick {...p} value={form[k]} choices={anchors} onChange={(v) => set({ [k]: v })} empty={empty} />}
     </Field>
   );
   const select = (k: "currency" | "dateFormat" | "decimal" | "thousands" | "delimiter", label: string, options: [string, string][]) => (
@@ -305,7 +305,7 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
           {number("footerLines", "Lines after the bookings", "Totals or closing balance at the end.")}
         </div>
         <label className="flex min-h-11 items-center gap-3 text-sm">
-          <input type="checkbox" checked={form.header} onChange={(e) => set({ header: e.target.checked, date: null, valueDate: null, text: [], amount: null, debit: null, credit: null, balance: null })} className="size-5 shrink-0" />
+          <input type="checkbox" checked={form.header} onChange={(e) => set({ header: e.target.checked, date: null, valueDate: null, text: [], amount: null, debit: null, credit: null, balance: null, currencyColumn: null })} className="size-5 shrink-0" />
           The first line after those holds the column names
         </label>
       </section>
@@ -390,6 +390,9 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
         {anchor("closingBalance", "Closing balance")}
         {anchor("accountAnchor", "Cell naming the account")}
         {select("currency", "Currency of the export", ["CHF", "EUR", "USD", "GBP"].map((v) => [v, v]))}
+        <p className="text-sm text-muted-foreground">If the file states its currency, say where: a file in another one is then not booked.</p>
+        {anchor("currencyAnchor", "Cell stating the currency (optional)", undefined, "None")}
+        {column("currencyColumn", "Column stating the currency (optional)", undefined, true)}
         <Field id="account" label="Account" hint="Must equal that cell, spaces aside, for example the IBAN." error={errors.account}>
           {(p) => <input {...p} name="account" autoComplete="off" spellCheck={false} className={control} value={form.account} onChange={(e) => set({ account: e.target.value })} />}
         </Field>

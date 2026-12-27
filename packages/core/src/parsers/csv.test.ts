@@ -278,3 +278,20 @@ test("formula-looking text is kept as plain text, never evaluated or altered", (
   const s = parseCsv(csv([`02.03.2025;03.03.2025;=HYPERLINK("x");Coop;12.30;;1'000.00`], "1'012.30", "1'000.00"), mapping);
   expect(s.txns[0]!.text).toBe('=HYPERLINK("x") Coop');
 });
+
+test("a mapping may read the currency from a cell or a column; a mismatch fails", () => {
+  const cell = { ...mapping, currencyAnchor: { line: 0, column: 3 } };
+  const stating = (code: string) => good.replace("CH00 0000 0000 0000 0000 0", `CH00 0000 0000 0000 0000 0;Currency: ${code}`);
+  const name = "the file states the mapping's currency";
+  expect(parseCsv(stating("CHF"), cell).reconciled).toBe(true);
+  expect(failed(parseCsv(stating("EUR"), cell))).toEqual([name]);
+  expect(failed(parseCsv(good, cell))).toEqual([name]);
+  expect(parseCsv(stating("EUR"), { ...cell, currency: "EUR" }).reconciled).toBe(true);
+  const column: CsvMapping = { ...mapping, columns: { ...mapping.columns, currency: "Details" } };
+  const all = good.replace(/"Dinner; MUSTER ANNA"|Muster AG|Coop/g, "CHF");
+  expect(parseCsv(all, column).reconciled).toBe(true);
+  expect(failed(parseCsv(all.replace(";CHF;", ";EUR;"), column))).toEqual([name]);
+  expect(cleanMapping(column).columns.currency).toBe("Details");
+  expect(cleanMapping(cell).currencyAnchor).toEqual(cell.currencyAnchor);
+  expect(failed(parseCsv(good, { ...mapping, currencyAnchor: { line: 3, column: 0 } }))[0]).toMatch(/^valid mapping: currencyAnchor/);
+});
