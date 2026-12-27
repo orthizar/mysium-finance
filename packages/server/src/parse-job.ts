@@ -436,6 +436,8 @@ async function parseCamtFile(run: Run, file: FileRow) {
     const checks = labelChecks(stmts, perStmt);
     const ok = !error && stmts.length > 0 && stmts.every((s) => s.reconciled) && checks.every((c) => c.ok);
     const first = stmts[0];
+    // The figures shown are one account's: balances of another account or currency would not belong together.
+    const last1 = stmts.findLast((s) => s.account === first?.account && s.currency === first?.currency);
     await setState(tx, file, ok ? "parsed" : "review");
     await tx.insert(parses).values({
       fileId,
@@ -446,7 +448,7 @@ async function parseCamtFile(run: Run, file: FileRow) {
       status: ok ? "ok" : error ? "failed" : "review",
       checks,
       pages: [],
-      summary: { account: first?.account ?? "", ...currencyOf(first), kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length, accounts: stmts.flatMap((s) => (s.account ? [s.account] : [])), ...(blockedBy.length ? { blockedBy } : {}), ...(unmoved.length ? { unmoved } : {}) },
+      summary: { account: first?.account ?? "", ...currencyOf(first), kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: last1?.periodEnd, opening: first?.opening ?? 0, closing: last1?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length, accounts: stmts.flatMap((s) => (s.account ? [s.account] : [])), ...(blockedBy.length ? { blockedBy } : {}), ...(unmoved.length ? { unmoved } : {}) },
       error,
     });
     });

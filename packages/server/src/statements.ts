@@ -80,10 +80,10 @@ export async function coverageOf(tx: Tx, householdId: string, account: string, c
 }
 
 /** Check names of a file with several statements, made unique by position and period. */
-export function labelChecks(stmts: { account: string; periodStart?: string; periodEnd?: string }[], checks: Check[][]): Check[] {
+export function labelChecks(stmts: { account: string; currency?: string; periodStart?: string; periodEnd?: string }[], checks: Check[][]): Check[] {
   if (stmts.length < 2) return checks.flat();
   return stmts.flatMap((s, i) => {
-    const label = `statement ${i + 1} (${s.account || "no account"}, ${s.periodStart ?? "?"} to ${s.periodEnd ?? "?"})`;
+    const label = `statement ${i + 1} (${s.account || "no account"}${s.currency && s.currency !== "CHF" ? ` ${s.currency}` : ""}, ${s.periodStart ?? "?"} to ${s.periodEnd ?? "?"})`;
     return (checks[i] ?? []).map((c) => ({ ...c, name: `${label}: ${c.name}` }));
   });
 }

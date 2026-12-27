@@ -156,6 +156,21 @@ integration("statements", (db) => {
     expect(await counts(sql, owner)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
   });
 
+  test("a EUR camt.053 books into its own account beside the franc one, and only its own currency covers it", async () => {
+    const { sql } = db();
+    const owner = "o-eur";
+    const chf = await addFile(sql, owner, "chf.xml", "camt053", "application/xml", camtJan);
+    const eur = await addFile(sql, owner, "eur.xml", "camt053", "application/xml", camtJan.replaceAll('Ccy="CHF"', 'Ccy="EUR"'));
+    const again = await addFile(sql, owner, "eur2.xml", "camt053", "application/xml", camtJan.replaceAll('Ccy="CHF"', 'Ccy="EUR"').replace("M1", "M2"));
+    for (const id of [chf, eur, again]) await parseFile(sql, id);
+    const got = await sql`select currency, count(*)::int as n from transactions where household_id = ${hid(sql, owner)} group by currency order by currency`;
+    expect(got.map((r) => [r.currency, r.n])).toEqual([["CHF", 3], ["EUR", 3]]);
+    const [p] = await sql`select status, summary from parses where file_id = ${again} and current`;
+    expect(p!.status).toBe("review");
+    const [f] = await sql`select summary from parses where file_id = ${eur} and current`;
+    expect(f!.summary).toMatchObject({ currency: "EUR", opening: 100000, closing: 80525 });
+  });
+
   test("camt.053 after the PDF of the same month: evidence only", async () => {
     const { sql } = db();
     const owner = "pdf-then-camt";
