@@ -288,7 +288,7 @@ Prices never create bookings.
 ## Exchange rates
 
 RFC 0012. Amounts stay in their account's currency; francs are computed when read, by the view
-`transactions_chf` (migration 029, `amount_chf` null without a rate, rounded per booking half away
+`transactions_chf` (migration 030, `amount_chf` null without a rate, rounded per booking half away
 from zero). The rate of a booking is the newest within the 10 days up to and including its date,
 among the rates members entered (`fx_rates`, `PUT /v1/fx/rates`; CHF per one unit) and the synced
 daily history (`fx_history`, instance-wide, read-only to members), where a synced rate is dated by
@@ -302,7 +302,7 @@ expense with its paybacks) is left out as a whole when one of them has no rate. 
 account says `own currency`.
 
 Balances stay in their account's currency; the franc total converts each at its own day's rate
-(`fx_rate_on`, migration 032, which the view uses too), so franc balances do not add up from the
+(`fx_rate_on`, migration 033, which the view uses too), so franc balances do not add up from the
 bookings. An account without a rate on a day shown is left out of the whole line and named.
 
 **Sync** (`packages/server/src/fx-job.ts`, `FX_SYNC`, `FX_API_URL`, `FX_PROVIDER`). One `fx-sync`
@@ -632,7 +632,7 @@ What fails closed at each wrong step (the process exits, nothing is half-applied
 |---|---|
 | `DATABASE_URL` is still the old superuser (or any BYPASSRLS role) | backend and worker, before anything else: `refusing to start: database role "finance" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Row-level security).` |
 | The backend or worker starts on a database that was not migrated (migration skipped) | `refusing to start: cannot read schema_migrations (permission denied for table schema_migrations); the database is not migrated for this version. Run the migrate service first (docs/architecture.md, Row-level security).` On a partly migrated database: `refusing to start: the database is not fully migrated (missing 009_households_rls.sql). Run the migrate service first (...)`. Compose never starts them without a completed `migrate`. |
-| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '010_household_management.sql', '018_reparse_keeps_user_data.sql', '023_prices.sql', '024_receipts.sql', '025_suggestions.sql', '026_booking_sources.sql', '029_fx_rates.sql', '030_fx_needs.sql', '032_fx_rate_on.sql');` as the superuser and migrate once more with the superuser (all are idempotent; 009 revokes every grant, so the later migrations that grant must run again after it). |
+| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '010_household_management.sql', '018_reparse_keeps_user_data.sql', '023_prices.sql', '024_receipts.sql', '025_suggestions.sql', '026_booking_sources.sql', '030_fx_rates.sql', '031_fx_needs.sql', '033_fx_rate_on.sql');` as the superuser and migrate once more with the superuser (all are idempotent; 009 revokes every grant, so the later migrations that grant must run again after it). |
 | Migrating as `finance_owner` before the tables were handed over (the default `migrate` service on an old volume) | `[migrate] failed: permission denied for table schema_migrations`, exit code 1; nothing is applied and `docker compose up` stops with `service "migrate" didn't complete successfully`. |
 | `DATABASE_MIGRATE_URL` unset in the migrate service | `[migrate] DATABASE_MIGRATE_URL is not set: it names the schema owner (finance_owner), docs/architecture.md, Row-level security`, exit code 1. |
 | `docker compose up` on an old volume before the roles exist | `[migrate] failed: password authentication failed for user "finance_owner"`, exit code 1. |

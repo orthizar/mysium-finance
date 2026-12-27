@@ -1,5 +1,5 @@
 -- RFC 0012 step 4: the rate of a day as a function, so that bookings (the view) and balances
--- (converted by the server at their own day) follow one rule. The view is the same as in 029 but for
+-- (converted by the server at their own day) follow one rule. The view is the same as in 030 but for
 -- reading it. Security invoker, so row-level security applies to whoever asks. Safe to run twice.
 -- Which rate applies to currency `p_currency` on day `p_day` for a row of household `p_household`
 -- private to `p_private_to`: of the entered rates (dated as_of) and the synced ones (dated

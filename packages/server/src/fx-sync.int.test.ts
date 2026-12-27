@@ -44,7 +44,7 @@ test("settings: on with the public instance and ECB unless said otherwise; anyth
   for (const env of [{ FX_SYNC: "no" }, { FX_API_URL: "frankfurter:8080" }, { FX_API_URL: "http://x/?a=1" }, { FX_PROVIDER: "ECB,SNB" }]) expect(() => fxSettings(env)).toThrow("FX_");
 });
 
-integration("exchange rate sync (migration 030, fx-job.ts)", (database) => {
+integration("exchange rate sync (migration 031, fx-job.ts)", (database) => {
   const sql = () => database().sql;
   const app = () => appOf(sql());
   beforeEach(async () => {

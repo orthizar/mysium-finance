@@ -158,7 +158,7 @@ export const accounts = pgTable(
     name: text(),
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
-    /** 028 (RFC 0012): one account per number and currency; `private_to` is a property of the number. */
+    /** 029 (RFC 0012): one account per number and currency; `private_to` is a property of the number. */
     currency: text().notNull().default("CHF"),
   },
   (t) => [
@@ -509,7 +509,7 @@ export const receiptParts = pgView("receipt_parts", {
   before: rappen("before").notNull(),
 }).existing();
 
-/** 029: every booking's value in francs, null without a rate (a security_invoker view: RLS applies). Every total reads it. */
+/** 030: every booking's value in francs, null without a rate (a security_invoker view: RLS applies). Every total reads it. */
 export const transactionsChf = pgView("transactions_chf", {
   id: uuid().notNull(),
   amountChf: rappen("amount_chf"),
@@ -626,7 +626,7 @@ export const priceStatus = pgTable(
   ],
 );
 
-// 029_fx_rates (RFC 0012): CHF per one unit of a foreign currency, as exact decimals. A member's own
+// 030_fx_rates (RFC 0012): CHF per one unit of a foreign currency, as exact decimals. A member's own
 // rates, and the synced history of the whole instance. The view `transactions_chf` applies them.
 export const fxRates = pgTable(
   "fx_rates",

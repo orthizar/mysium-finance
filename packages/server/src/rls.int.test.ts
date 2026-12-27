@@ -568,7 +568,7 @@ integration("row-level security (finance_app, no application filters)", (db) => 
     const file18 = await Bun.file(new URL("../../core/src/db/migrations/018_reparse_keeps_user_data.sql", import.meta.url)).text();
     await db().owner.begin(async (tx) => { await tx.unsafe(file18); });
     // 009 revokes every grant and gives back only its own tables': later migrations that grant run again after it.
-    for (const later of ["023_prices.sql", "024_receipts.sql", "025_suggestions.sql", "026_booking_sources.sql", "029_fx_rates.sql"]) {
+    for (const later of ["023_prices.sql", "024_receipts.sql", "025_suggestions.sql", "026_booking_sources.sql", "030_fx_rates.sql"]) {
       const again = await Bun.file(new URL(`../../core/src/db/migrations/${later}`, import.meta.url)).text();
       await db().owner.begin(async (tx) => { await tx.unsafe(again); });
     }

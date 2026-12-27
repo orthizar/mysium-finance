@@ -3,9 +3,9 @@
 Read the section for your jump, and always back up first. Migrations run forward only: the way back
 is restoring the backup. From 0.5.0 on, [backup.md](backup.md) has the commands.
 
-## Accounts per currency (migration 028)
+## Accounts per currency (migration 029)
 
-Once migration 028 has run, an older image can no longer import statements: it expects one account
+Once migration 029 has run, an older image can no longer import statements: it expects one account
 per number, and the constraint it relies on is gone. Going back means restoring the backup, also
 while every account is still in CHF.
 

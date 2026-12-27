@@ -130,7 +130,7 @@ integration("foreign-currency accounts (RFC 0012 step 1)", (database) => {
     const fresh = await freshDb({ migrate: false });
     try {
       const { sql, owner } = fresh;
-      await migrateBefore(owner, "028");
+      await migrateBefore(owner, "029");
       const [h] = await sql`insert into households (name) values ('muster') returning id`;
       const [a] = await sql`insert into accounts (household_id, kind, number) values (${h!.id}, 'account', ${IBAN}) returning id`;
       const [f] = await sql`insert into files (household_id, sha256, name, mime, size, kind) values (${h!.id}, 'old', 'x.pdf', 'application/pdf', 1, 'rep') returning id`;

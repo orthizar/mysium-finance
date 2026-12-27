@@ -23,7 +23,7 @@ const make = (sql: Sql) => {
 
 let n = 0;
 
-integration("exchange rates (migration 029, routes/fx.ts)", (database) => {
+integration("exchange rates (migration 030, routes/fx.ts)", (database) => {
   const sql = () => database().sql;
 
   /** A household of its own with one EUR account; `book` adds a booking and returns its franc value as `who` sees it. */
