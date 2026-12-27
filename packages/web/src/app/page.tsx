@@ -15,6 +15,7 @@ import { Row, RowList } from "@/components/ui/row";
 import { Section } from "@/components/ui/section";
 import { SectionSkeleton } from "@/components/ui/skeleton";
 import { backendJson } from "@/lib/api";
+import { noBalance } from "@/lib/balance-gap";
 import { categories } from "@/lib/categories";
 import { day, money } from "@/lib/format";
 import { addMonths } from "@/lib/month";
@@ -162,7 +163,7 @@ async function Month({ month, today, months }: { month: string; today: string; m
             <BalanceChart days={balance.days.map((d) => ({ day: d.day, balance: Number(d.balance) }))} label={`Balance per day in ${name}`} />
           </ChartFrame>
         ) : (
-          <Empty title={balance.each.length && !balance.days.length ? "No total for this month" : "No balance for this month"}>A reconciled account statement covering {name} is needed.</Empty>
+          <Empty title={noBalance(name, balance.each).title}>{noBalance(name, balance.each).text}</Empty>
         )}
         <AccountBalances accounts={balance.each} />
       </Section>

@@ -228,6 +228,20 @@ integration("franc totals with foreign-currency bookings", (database) => {
     expect(month.accounts.map((a: any) => a.currency).sort()).toEqual(["CHF", "EUR"]);
   });
 
+  test("an empty foreign account needs no rate and is not named as left out", async () => {
+    const h = await setup();
+    const [file] = await sql()`select id from files where household_id = ${h.householdId}`;
+    for (const a of await sql()`select id, currency from accounts where household_id = ${h.householdId}`) {
+      const amount = a.currency === "CHF" ? 100000 : 0;
+      await sql()`insert into statements (household_id, account_id, file_id, period_start, period_end, opening, closing, reconciled) values (${h.householdId}, ${a.id}, ${file!.id}, '2025-05-01', '2025-05-31', ${amount}, ${amount}, true)`;
+    }
+    const call = make(sql());
+    const daily = (await call(h.owner, "/bookings/balance?month=2025-05")).json;
+    expect([daily.unrated, daily.unconverted, daily.days.length]).toEqual([[], [], 31]);
+    expect(daily.each.map((a: any) => [a.currency, a.chf]).sort()).toEqual([["CHF", "100000"], ["EUR", "0"]]);
+    expect((await call(h.owner, "/balances")).json.balances.map((b: any) => b.chf).sort()).toEqual(["0", "100000"]);
+  });
+
   test("the rates page is told the last sync error, as a code, when there is foreign money", async () => {
     const h = await month();
     await asOwner(sql(), "tot-chf");

@@ -10,10 +10,11 @@ export interface Balance {
   balance: bigint;
 }
 
-/** Each balance in francs, in order; null where the day has no rate. */
+/** Each balance in francs, in order; null where the day has no rate. Nothing is nothing in any currency. */
 export async function inFrancs(sql: Scoped, householdId: string, balances: readonly Balance[]): Promise<(bigint | null)[]> {
-  const foreign = balances.flatMap((b, i) => (b.currency === "CHF" ? [] : [{ i, currency: b.currency, day: b.day, private_to: b.privateTo, balance: String(b.balance) }]));
-  const out: (bigint | null)[] = balances.map((b) => (b.currency === "CHF" ? b.balance : null));
+  const asIs = (b: Balance) => b.currency === "CHF" || b.balance === 0n;
+  const foreign = balances.flatMap((b, i) => (asIs(b) ? [] : [{ i, currency: b.currency, day: b.day, private_to: b.privateTo, balance: String(b.balance) }]));
+  const out: (bigint | null)[] = balances.map((b) => (asIs(b) ? b.balance : null));
   if (foreign.length) {
     const rows = await sql`
       select v.i, round(v.balance * r.rate)::bigint::text as chf

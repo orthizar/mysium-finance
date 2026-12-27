@@ -10,6 +10,7 @@ import { PeriodControl } from "@/components/ui/period-control";
 import { Row, RowList } from "@/components/ui/row";
 import { Section } from "@/components/ui/section";
 import { backendJson } from "@/lib/api";
+import { noMonthEnd } from "@/lib/balance-gap";
 import { short, ticks } from "@/lib/chart";
 import { categories } from "@/lib/categories";
 import { money } from "@/lib/format";
@@ -204,7 +205,7 @@ export default async function Insights({ searchParams }: { searchParams: Promise
             <LineChart label="Month-end balance, twelve months" labels={balance.map((b) => shortMonth(b.month))} names={balance.map((b) => monthTitle(b.month))} series={[{ name: "Balance", values: balance.map((b) => b.value) }]} />
           </ChartFrame>
         ) : (
-          <p className="py-4 text-sm text-muted-foreground">No month-end balance yet. It needs, for every bank account, a statement ending on the last day of the same month.</p>
+          <p className="py-4 text-sm text-muted-foreground">{noMonthEnd(unrated.length, accounts.length)}</p>
         )}
         {unrated.length > 0 && (
           <p className="text-sm text-warning-ink">
