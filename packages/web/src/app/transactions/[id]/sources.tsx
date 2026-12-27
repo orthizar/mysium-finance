@@ -9,13 +9,12 @@ import { call, saveError } from "@/lib/call";
 import { day, money } from "@/lib/format";
 import { FROM_FILE, HELD_TEXT, SOURCE_LABEL, type Held, type SourceRow } from "@/lib/sources";
 
-interface Line { id: string; booking_date: string; amount: string; text: string; counterparty: string | null }
+interface Line { id: string; booking_date: string; amount: string; currency: string; text: string; counterparty: string | null }
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Zurich" });
-const inCurrency = (s: SourceRow) => (s.currency === "CHF" ? money(s.amount) : `${s.currency} ${(Math.abs(Number(s.amount)) / 100).toFixed(2)}`);
 
 /** What each source recorded, where they differ, and what the person can do about their phone's entry. */
-export function Sources({ booking, sources, merge, held, unconfirmed }: { booking: { id: string; amount: string; date: string }; sources: SourceRow[]; merge: Line[]; held: Held | null; unconfirmed: boolean }) {
+export function Sources({ booking, sources, merge, held, unconfirmed }: { booking: { id: string; amount: string; currency: string; date: string }; sources: SourceRow[]; merge: Line[]; held: Held | null; unconfirmed: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
@@ -44,12 +43,12 @@ export function Sources({ booking, sources, merge, held, unconfirmed }: { bookin
       )}
       <ul className="divide-y divide-border">
         {sources.map((s) => {
-          const differs = [s.amount !== booking.amount || s.currency !== "CHF" ? "amount" : "", s.date.slice(0, 10) !== booking.date.slice(0, 10) ? "date" : ""].filter(Boolean);
+          const differs = [s.amount !== booking.amount || s.currency !== booking.currency ? "amount" : "", s.date.slice(0, 10) !== booking.date.slice(0, 10) ? "date" : ""].filter(Boolean);
           return (
             <li key={s.id} className="py-2 text-sm">
               <div className="flex items-baseline gap-3">
                 <span className="flex-1 font-medium">{SOURCE_LABEL[s.kind] ?? s.kind}</span>
-                <span className="tabular-nums">{inCurrency(s)}</span>
+                <span className="tabular-nums">{money(s.amount, false, s.currency)}</span>
               </div>
               <p className="break-words text-muted-foreground">
                 {[s.merchant, `${FROM_FILE.includes(s.kind) ? "booked " : ""}${day(s.date)}${s.occurred_at ? `, ${time(s.occurred_at)}` : ""}`, s.purchase_date && s.purchase_date !== s.date ? `bought ${day(s.purchase_date)}` : "", s.card].filter(Boolean).join(" · ")}
@@ -76,7 +75,7 @@ export function Sources({ booking, sources, merge, held, unconfirmed }: { bookin
                       <span className="flex-1 truncate">
                         {day(l.booking_date)} · {l.counterparty || l.text}
                       </span>
-                      <span className="tabular-nums">{money(l.amount)}</span>
+                      <span className="tabular-nums">{money(l.amount, false, l.currency)}</span>
                     </button>
                   </li>
                 ))}

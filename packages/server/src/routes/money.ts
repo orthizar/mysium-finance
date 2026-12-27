@@ -4,11 +4,12 @@ import { DEPOT_NUMBER, depotId, depotLabels, depotLists, resolveFees, totalFees 
 import { forgetHeld } from "../keep-user-data";
 import { bookingCounts } from "./booking-counts";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
+import { unconvertedOf } from "../unconverted";
 import { categoriesOf, counted, ctxOf, dbOf, netsSpending, txOf, visible, visibleIncomeIds, type Ctx } from "../scope";
 import { sourcesOf } from "./events";
 
-const { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql: q } = orm;
-const { budgets, categories, fees, files, goals, receiptParts, receipts, reimbursements, rules, settings, statements, transactions } = schema;
+const { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql: q } = orm;
+const { budgets, categories, fees, files, goals, receiptParts, receipts, reimbursements, rules, settings, statements, transactions, transactionsChf } = schema;
 
 import type { Env } from "../identity";
 
@@ -16,23 +17,30 @@ import type { Env } from "../identity";
 const asDate = (s: string | null): Date | null => (s === null ? null : new Date(s));
 
 /**
- * The `net` CTE shared by /spending and /insights: reimbursement income rows are dropped and
- * netted against their expenses, for what the caller may see and the months `from` to `to` (`YYYY-MM`).
- * Uncategorised money in is dropped too (`netsSpending`).
+ * The `net` CTE shared by /spending and /insights, in francs (RFC 0012): reimbursement income rows are
+ * dropped and netted against their expenses, for what the caller may see and the months `from` to
+ * `to` (`YYYY-MM`). Uncategorised money in is dropped too (`netsSpending`).
  * A payback the caller may not see (a private income) nets nothing: the aggregate must not carry it.
  * A booking split by a receipt appears once per category, the parts adding up to its net amount to
  * the Rappen (rounded cumulatively): count bookings with `count(distinct id)`.
+ * `amount` is null where the expense or one of its paybacks has no rate: the whole group is then in
+ * no total, and `missingParts` says what was left out.
  */
 function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
   const t = alias(transactions, "t");
   const i = alias(transactions, "i");
+  const tc = alias(transactionsChf, "tc");
+  const ic = alias(transactionsChf, "ic");
   const paidBack = d
-    .select({ amount: q<string>`sum(${i.amount})` })
+    .select({ amount: q<string>`case when bool_or(${ic.amountChf} is null) then null else sum(${ic.amountChf}) end` })
     .from(reimbursements)
     .innerJoin(i, eq(i.id, reimbursements.incomeId))
-    .where(and(eq(reimbursements.expenseId, t.id), visible(reimbursements, ctx), visible(i, ctx), counted(i)));
+    .innerJoin(ic, eq(ic.id, i.id))
+    .where(and(eq(reimbursements.expenseId, t.id), visible(reimbursements, ctx), visible(i, ctx), counted(i)))
+    // No row without a payback, so that "none" and "one without a rate" stay apart.
+    .groupBy(reimbursements.expenseId);
   const incomeIds = visibleIncomeIds(d, ctx);
-  const net = q`${t.amount} + coalesce((${paidBack}), 0)`;
+  const net = q`case when exists (${paidBack}) then ${tc.amountChf} + (${paidBack}) else ${tc.amountChf} end`;
   const p = receiptParts;
   const share = (upTo: typeof p.upto | typeof p.before) => q`round((${net}) * ${upTo}::numeric / ${p.total})`;
   return d.$with("net").as(
@@ -45,13 +53,41 @@ function netSpending(d: Db, ctx: Ctx, from: string, to: string) {
         // RFC 0010: on no statement yet.
         unconfirmed: q<boolean>`${t.fileId} is null`.as("unconfirmed"),
         booked: q<string>`${t.amount}`.as("booked"),
-        amount: q<string>`case when ${p.total} is null then ${net} else ${share(p.upto)} - ${share(p.before)} end`.as("amount"),
+        amount: q<string | null>`case when ${p.total} is null then ${net} else ${share(p.upto)} - ${share(p.before)} end`.as("amount"),
+        // The receipt's split, to apportion what is left out the same way.
+        upto: q<string | null>`${p.upto}`.as("upto"),
+        before: q<string | null>`${p.before}`.as("before"),
+        total: q<string | null>`${p.total}`.as("total"),
       })
       .from(t)
+      .innerJoin(tc, eq(tc.id, t.id))
       .leftJoin(p, eq(p.transactionId, t.id))
       .where(and(visible(t, ctx), counted(t), notInArray(t.id, incomeIds), netsSpending(t), q`to_char(${t.bookingDate}, 'YYYY-MM') between ${from} and ${to}`)),
   );
 }
+
+/** The month and category of what `net` could not convert, each booking of a netted group in its own currency. */
+function missingParts(d: Db, ctx: Ctx, net: ReturnType<typeof netSpending>) {
+  const m = alias(transactions, "m");
+  const paybacks = d.select({ id: reimbursements.incomeId }).from(reimbursements).where(and(eq(reimbursements.expenseId, net.id), visible(reimbursements, ctx)));
+  const part = (upTo: typeof net.upto | typeof net.before) => q`round(${m.amount} * ${upTo}::numeric / ${net.total})`;
+  return d
+    .with(net)
+    .select({
+      month: q<string>`to_char(${net.booking_date}, 'YYYY-MM')`,
+      category: q<string>`coalesce(${net.category_id}, 'other.uncategorised')`,
+      currency: m.currency,
+      amount: q<string>`sum(case when ${net.total} is null then ${m.amount} else ${part(net.upto)} - ${part(net.before)} end)::bigint::text`, // own currency
+      count: q<number>`count(distinct ${m.id})::int`,
+    })
+    .from(net)
+    .innerJoin(m, and(visible(m, ctx), counted(m), or(eq(m.id, net.id), inArray(m.id, paybacks))))
+    .where(isNull(net.amount))
+    .groupBy(q`1`, q`2`, q`3`)
+    .orderBy(q`1`, q`2`, q`3`);
+}
+
+const kindOf = new Map(CATEGORIES.map((c) => [c.id, c.kind]));
 
 const SAVINGS_GOAL = "savings_goal";
 
@@ -71,6 +107,8 @@ export function money() {
         id: transactions.id,
         booking_date: transactions.bookingDate,
         amount: transactions.amount,
+        currency: transactions.currency,
+        amount_chf: transactionsChf.amountChf,
         text: transactions.text,
         counterparty: transactions.counterparty,
         merchant: transactions.merchant,
@@ -81,6 +119,7 @@ export function money() {
         private: q<boolean>`${transactions.privateTo} is not null`,
       })
       .from(transactions)
+      .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
       .where(and(visible(transactions, ctx), uncategorised))
       .orderBy(desc(transactions.bookingDate))
       .limit(200);
@@ -150,8 +189,10 @@ export function money() {
         n: q<number>`count(distinct ${net.id})::int`,
       })
       .from(net)
+      .where(isNotNull(net.amount))
       .groupBy(q`1`, q`2`)
       .orderBy(q`1`, q`2`);
+    const missing = await missingParts(d, ctx, net);
     // The same netted rows as the categories. A merchant can still exceed its category: another
     // merchant's refund lowers the category, and is no merchant money went to.
     const merchantCategory = q<string>`coalesce(${net.category_id}, 'other.uncategorised')`;
@@ -173,7 +214,7 @@ export function money() {
       .orderBy(q`3 desc`, net.merchant, merchantCategory)
       .limit(25);
     // `unconfirmed` is only there when some of the amount is on no statement yet.
-    return c.json({ from, to, rows: bigintsToStrings(rows.map(({ unconfirmed, ...r }) => (BigInt(unconfirmed) ? { ...r, unconfirmed } : r))), merchants: bigintsToStrings(merchants) });
+    return c.json({ from, to, rows: bigintsToStrings(rows.map(({ unconfirmed, ...r }) => (BigInt(unconfirmed) ? { ...r, unconfirmed } : r))), merchants: bigintsToStrings(merchants), missing, unconverted: unconvertedOf(missing) });
   });
 
   const feeRowsOf = (c: Context<Env>) =>
@@ -237,7 +278,8 @@ export function money() {
     const d = dbOf(c);
     const month = c.req.query("month") ?? lastCompleteMonth(new Date());
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must be YYYY-MM" }, 400);
-    const net = netSpending(d, ctxOf(c), insightsWindow(month), month);
+    const ctx = ctxOf(c);
+    const net = netSpending(d, ctx, insightsWindow(month), month);
     const rows = await d
       .with(net)
       .select({
@@ -246,8 +288,11 @@ export function money() {
         amount: q<string>`sum(${net.amount})::bigint`,
       })
       .from(net)
+      .where(isNotNull(net.amount))
       .groupBy(q`1`, q`2`);
-    return c.json(computeAggregates(toMonthCategories(rows), month));
+    // Left out of the month and of the months it is compared with; the facts are still given.
+    const missing = (await missingParts(d, ctx, net)).filter((m) => kindOf.get(m.category) === "expense" || kindOf.get(m.category) === "income");
+    return c.json({ ...computeAggregates(toMonthCategories(rows), month), missing, unconverted: unconvertedOf(missing) });
   });
 
   /** The share of income the household aims to keep, in whole percent; `null` when none is stated. */
@@ -293,7 +338,9 @@ export function money() {
     const rows = await d
       .with(net)
       .select({ id: net.id, category: q<string>`coalesce(${net.category_id}, 'other.uncategorised')` })
-      .from(net);
+      .from(net)
+      // The figures rest on what could be converted.
+      .where(isNotNull(net.amount));
     return c.json(bookingCounts(rows));
   });
 
@@ -348,8 +395,9 @@ export function money() {
     const d = dbOf(c);
     const ctx = ctxOf(c);
     const [row] = await d
-      .select({ t: transactions, account_kind: schema.accounts.kind })
+      .select({ t: transactions, account_kind: schema.accounts.kind, amountChf: transactionsChf.amountChf })
       .from(transactions)
+      .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
       .innerJoin(schema.accounts, and(eq(schema.accounts.id, transactions.accountId), visible(schema.accounts, ctx)))
       .where(and(eq(transactions.id, c.req.param("id")), visible(transactions, ctx)));
     if (!row) return c.json({ error: "not found" }, 404);
@@ -364,6 +412,7 @@ export function money() {
       purchase_date: asDate(r.purchaseDate),
       amount: r.amount,
       currency: r.currency,
+      amount_chf: row.amountChf,
       text: r.text,
       details: r.details,
       counterparty: r.counterparty,
@@ -381,22 +430,29 @@ export function money() {
       unconfirmed: r.fileId === null,
     };
     const i = alias(transactions, "i");
+    const ic = alias(transactionsChf, "ic");
     const linked = await d
-      .select({ id: i.id, booking_date: i.bookingDate, amount: i.amount, counterparty: i.counterparty })
+      .select({ id: i.id, booking_date: i.bookingDate, amount: i.amount, currency: i.currency, amount_chf: ic.amountChf, counterparty: i.counterparty })
       .from(reimbursements)
       .innerJoin(i, eq(i.id, reimbursements.incomeId))
+      .innerJoin(ic, eq(ic.id, i.id))
       .where(and(eq(reimbursements.expenseId, r.id), visible(reimbursements, ctx), visible(i, ctx)));
     const candidates =
       r.amount < 0n
         ? await d
-            .select({ id: transactions.id, booking_date: transactions.bookingDate, amount: transactions.amount, counterparty: transactions.counterparty })
+            .select({ id: transactions.id, booking_date: transactions.bookingDate, amount: transactions.amount, currency: transactions.currency, amount_chf: transactionsChf.amountChf, counterparty: transactions.counterparty })
             .from(transactions)
+            .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
             .where(
               and(
                 visible(transactions, ctx),
                 counted(transactions),
                 gt(transactions.amount, 0n),
-                q`${transactions.amount} <= ${-r.amount}`,
+                // Not more than the expense: in its own currency, else both in francs.
+                or(
+                  and(eq(transactions.currency, r.currency), q`${transactions.amount} <= ${-r.amount}`),
+                  row.amountChf === null ? undefined : and(ne(transactions.currency, r.currency), q`${transactionsChf.amountChf} <= ${-row.amountChf}`),
+                ),
                 q`${transactions.bookingDate} between ${r.bookingDate}::date and ${r.bookingDate}::date + 60`,
                 notInArray(transactions.id, visibleIncomeIds(d, ctx)),
                 q`coalesce(${transactions.categoryId}, '') not like 'transfer.%'`,
@@ -414,7 +470,15 @@ export function money() {
       .innerJoin(files, and(eq(files.id, receipts.fileId), visible(files, ctx)))
       .where(and(visible(receipts, ctx), eq(receipts.transactionId, r.id), eq(receipts.status, "applied"), q`exists (select 1 from ${receiptParts} where ${receiptParts.transactionId} = ${r.id})`));
     const { sources, merge } = await sourcesOf(c, r);
-    return c.json(bigintsToStrings({ transaction: t, linked: dated(linked), candidates: dated(candidates), sources, merge: dated(merge), ...(receipt && { receipt }) }));
+    // What is left of the cost after the paybacks: in its own currency where all are in it, else in francs.
+    const share = !linked.length
+      ? null
+      : linked.every((l) => l.currency === r.currency)
+        ? { currency: r.currency, amount: linked.reduce((a, l) => a + l.amount, r.amount) }
+        : row.amountChf !== null && linked.every((l) => l.amount_chf !== null)
+          ? { currency: "CHF", amount: linked.reduce((a, l) => a + l.amount_chf!, row.amountChf) }
+          : null;
+    return c.json(bigintsToStrings({ transaction: t, share, linked: dated(linked), candidates: dated(candidates), sources, merge: dated(merge), ...(receipt && { receipt }) }));
   });
   app.post("/transactions/:id/reimbursements", async (c) => {
     const d = dbOf(c);

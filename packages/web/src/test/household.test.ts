@@ -29,6 +29,7 @@ const account = (o: Record<string, unknown> = {}) => ({
   canMakePrivate: true,
   canMakeShared: false,
   transactionCount: 3,
+  currency: "CHF",
   ...o,
 });
 

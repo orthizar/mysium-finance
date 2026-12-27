@@ -112,7 +112,7 @@ export async function sourcesOf(c: Parameters<typeof ctxOf>[0], booking: { id: s
   const own = booking.fileId ? undefined : rows.find((s) => s.userId === ctx.userId);
   const lines = own
     ? await d
-        .select({ id: transactions.id, booking_date: transactions.bookingDate, amount: transactions.amount, text: transactions.text, counterparty: transactions.counterparty })
+        .select({ id: transactions.id, booking_date: transactions.bookingDate, amount: transactions.amount, currency: transactions.currency, text: transactions.text, counterparty: transactions.counterparty })
         .from(transactions)
         .where(
           and(
@@ -223,7 +223,7 @@ export function sourceRoutes() {
       .groupBy(bookingSources.kind, q`2`)
       .orderBy(q`2`);
     const assigned = await d.select().from(eventCards).where(and(eq(eventCards.householdId, ctx.householdId), eq(eventCards.userId, ctx.userId)));
-    const accts = await d.select({ id: accounts.id, kind: accounts.kind, number: accounts.number, name: accounts.name }).from(accounts).where(visible(accounts, ctx)).orderBy(accounts.kind, accounts.number);
+    const accts = await d.select({ id: accounts.id, kind: accounts.kind, number: accounts.number, name: accounts.name, currency: accounts.currency }).from(accounts).where(visible(accounts, ctx)).orderBy(accounts.kind, accounts.number, accounts.currency);
     const [discarded] = await d.select({ value: settings.value }).from(settings).where(and(eq(settings.householdId, ctx.householdId), eq(settings.userId, ctx.userId), eq(settings.key, DISCARDED)));
     const cards = seen.map((s) => ({ ...s, accountId: assigned.find((a) => a.source === s.source && a.card === s.card)?.accountId ?? null }));
     return c.json({ cards, accounts: accts, discarded: discarded?.value ?? {} });

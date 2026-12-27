@@ -33,6 +33,8 @@ export interface Provider {
 export interface Account {
   id: string;
   number: string;
+  /** What the account is in; one number can be several accounts. */
+  currency: string;
   kind: string;
   private: boolean;
   mine: boolean;
@@ -100,6 +102,7 @@ export function parseAccount(v: unknown): Account {
   return {
     id: str(o, "id"),
     number: str(o, "number"),
+    currency: str(o, "currency"),
     kind: str(o, "kind"),
     private: bool(o, "private"),
     mine: bool(o, "mine"),

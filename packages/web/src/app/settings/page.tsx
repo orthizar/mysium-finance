@@ -13,6 +13,7 @@ export const metadata = { title: "Settings" };
 const LINKS = [
   { href: "/settings/household", title: "Household", about: "Who shares these accounts, and reading documents with a model" },
   { href: "/settings/accounts", title: "Accounts", about: "Which accounts stay private" },
+  { href: "/settings/rates", title: "Exchange rates", about: "What other currencies are worth in francs" },
   { href: "/insights/investments", title: "Investments and prices", about: "Holdings and their prices" },
   { href: "/settings/jobs", title: "Jobs", about: "What is running in the background, and what went wrong" },
   { href: "/settings/csv", title: "CSV mappings", about: "Describe your bank\u2019s CSV export once, so uploads of it can be read and checked" },

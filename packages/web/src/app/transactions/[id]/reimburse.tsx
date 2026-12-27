@@ -6,7 +6,7 @@ import { Section } from "@/components/ui/section";
 import { call, saveError } from "@/lib/call";
 import { day, money } from "@/lib/format";
 
-interface Mini { id: string; booking_date: string; amount: string; counterparty: string | null }
+interface Mini { id: string; booking_date: string; amount: string; currency: string; counterparty: string | null }
 
 /** Link paybacks (e.g. TWINT from friends) to a shared cost, so spending shows your share. */
 export function Reimburse({ id, linked, candidates }: { id: string; linked: Mini[]; candidates: Mini[] }) {
@@ -33,7 +33,7 @@ export function Reimburse({ id, linked, candidates }: { id: string; linked: Mini
           {linked.map((l) => (
             <li key={l.id} className="flex items-center gap-3 text-sm">
               <span className="flex-1 truncate">{day(l.booking_date)} · {l.counterparty}</span>
-              <span className="tabular-nums text-good-ink">{money(l.amount)}</span>
+              <span className="tabular-nums text-good-ink">{money(l.amount, false, l.currency)}</span>
               <Button variant="ghost" disabled={pending} onClick={() => send("DELETE", `/reimbursements/${l.id}`)}>Unlink</Button>
             </li>
           ))}
@@ -47,7 +47,7 @@ export function Reimburse({ id, linked, candidates }: { id: string; linked: Mini
               <li key={c.id}>
                 <button disabled={pending} onClick={() => send("POST", `/transactions/${id}/reimbursements`, { incomeId: c.id })} className="flex min-h-11 w-full items-center gap-3 rounded-md px-2 text-left text-sm hover:bg-muted">
                   <span className="flex-1 truncate">{day(c.booking_date)} · {c.counterparty}</span>
-                  <span className="tabular-nums text-good-ink">{money(c.amount)}</span>
+                  <span className="tabular-nums text-good-ink">{money(c.amount, false, c.currency)}</span>
                 </button>
               </li>
             ))}

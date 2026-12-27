@@ -14,6 +14,8 @@ interface Row {
   id: string;
   booking_date: string;
   amount: string;
+  currency: string;
+  amount_chf: string | null;
   text: string;
   counterparty: string | null;
   merchant: string | null;
@@ -35,8 +37,8 @@ export default async function Review() {
   const bookings = transactions.map((t) => ({
     id: t.id,
     title: t.counterparty || t.text,
-    sub: [day(t.booking_date), t.text, t.category_hint].filter(Boolean).join(" · "),
-    value: money(t.amount),
+    sub: [day(t.booking_date), t.text, t.category_hint, t.currency === "CHF" ? "" : t.amount_chf === null ? "no rate" : `≈ ${money(t.amount_chf)}`].filter(Boolean).join(" · "),
+    value: money(t.amount, false, t.currency),
     moneyIn: Number(t.amount) > 0,
     merchant: t.merchant,
     suggested: suggested.get(t.id),

@@ -6,8 +6,8 @@ import type { Env } from "../identity";
 import { forgetHeld } from "../keep-user-data";
 import { categoriesOf, counted, ctxOf, dbOf, visible } from "../scope";
 
-const { and, asc, desc, eq, gt, inArray, isNotNull, lt, or, sql: q } = orm;
-const { accounts, bookingSources, categories, receiptParts, statements, transactions } = schema;
+const { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql: q } = orm;
+const { accounts, bookingSources, categories, receiptParts, statements, transactions, transactionsChf } = schema;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -22,6 +22,8 @@ const wholeRappen = (s: string | undefined) => (s && /^\d{1,15}$/.test(s) ? BigI
 const categoryId = q`coalesce(${transactions.categoryId}, ${UNCATEGORISED})`;
 const name = q<string>`coalesce(nullif(${transactions.counterparty}, ''), ${transactions.text})`;
 const size = q`abs(${transactions.amount})`;
+/** The amount filters and the sort compare francs; a booking without a rate matches no range. */
+const sizeChf = q`abs(${transactionsChf.amountChf})`;
 
 /** Everything a search word may match: what the row shows, plus its month, weekday and amount. */
 const haystack = q`concat_ws(' ', ${transactions.counterparty}, ${transactions.text}, ${transactions.categoryHint}, ${categories.name}, ${accounts.name}, ${accounts.number},
@@ -39,7 +41,7 @@ function filters(p: Query) {
     if (cmp) {
       const v = BigInt(cmp[2]!) * 100n + BigInt((cmp[3] ?? "").padEnd(2, "0"));
       const op = cmp[1]!;
-      conds.push(op === ">" ? q`${size} > ${v}` : op === ">=" ? q`${size} >= ${v}` : op === "<" ? q`${size} < ${v}` : q`${size} <= ${v}`);
+      conds.push(op === ">" ? q`${sizeChf} > ${v}` : op === ">=" ? q`${sizeChf} >= ${v}` : op === "<" ? q`${sizeChf} < ${v}` : q`${sizeChf} <= ${v}`);
     } else conds.push(q`${haystack} ilike ${`%${word.replace(/[\\%_]/g, "\\$&")}%`}`);
   }
   const dir = one(p, "dir");
@@ -56,15 +58,15 @@ function filters(p: Query) {
   if (accts.length) conds.push(inArray(transactions.accountId, accts));
   const min = wholeRappen(one(p, "min"));
   const max = wholeRappen(one(p, "max"));
-  if (min !== undefined) conds.push(q`${size} >= ${min}`);
-  if (max !== undefined) conds.push(q`${size} <= ${max}`);
+  if (min !== undefined) conds.push(q`${sizeChf} >= ${min}`);
+  if (max !== undefined) conds.push(q`${sizeChf} <= ${max}`);
   return and(...conds);
 }
 
 /** The account as the table writes it: its name, else its kind and last four characters. */
 const accountLabel = q`lower(coalesce(nullif(${accounts.name}, ''), case ${accounts.kind} when 'card' then 'Credit card' else 'Bank account' end || ' ' || right(regexp_replace(${accounts.number}, '\\s', '', 'g'), 4)))`;
 
-const SORT = { date: transactions.bookingDate, name: q`lower(${name})`, category: categories.name, account: accountLabel, amount: transactions.amount };
+const SORT = { date: transactions.bookingDate, name: q`lower(${name})`, category: categories.name, account: accountLabel, amount: transactionsChf.amountChf };
 
 /** `sort=category:asc,date:desc`; newest first without it. The id makes the order total, so pages never overlap. */
 function order(p: Query) {
@@ -73,7 +75,10 @@ function order(p: Query) {
     .map((s) => s.split(":") as [keyof typeof SORT, string])
     .filter(([k]) => Object.hasOwn(SORT, k))
     .slice(0, 3);
-  const by = (keys.length ? keys : [["date", "desc"] as const]).map(([k, d]) => (d === "desc" ? desc(SORT[k]) : asc(SORT[k])));
+  const by = (keys.length ? keys : [["date", "desc"] as const]).map(([k, d]) => {
+    const way = d === "desc" ? desc(SORT[k]) : asc(SORT[k]);
+    return k === "amount" ? q`${way} nulls last` : way;
+  });
   return [...by, desc(transactions.bookingDate), asc(transactions.id)];
 }
 
@@ -84,6 +89,7 @@ function base(c: Context<Env>) {
     d,
     ctx,
     accountOn: and(eq(accounts.id, transactions.accountId), visible(accounts, ctx)),
+    chfOn: eq(transactionsChf.id, transactions.id),
     categoryOn: and(eq(categories.id, categoryId), categoriesOf(ctx.householdId)),
     seen: visible(transactions, ctx),
   };
@@ -93,6 +99,8 @@ const columns = {
   id: transactions.id,
   booking_date: transactions.bookingDate,
   amount: transactions.amount,
+  currency: transactions.currency,
+  amount_chf: transactionsChf.amountChf,
   text: transactions.text,
   counterparty: transactions.counterparty,
   category_id: q<string>`${categoryId}`,
@@ -120,21 +128,22 @@ const quote = (s: string) => `"${s.replaceAll('"', '""')}"`;
 const cell = (s: string) => quote(s.replace(/(^|[;\t\r\n])([\s"]*)(?=[=+\-@])/g, "$1$2'"));
 
 async function csv(c: Context<Env>, params: Query, ids?: string[]) {
-  const { d, accountOn, categoryOn, seen } = base(c);
+  const { d, accountOn, chfOn, categoryOn, seen } = base(c);
   const rows = await d
     .select(columns)
     .from(transactions)
     .innerJoin(accounts, accountOn)
+      .innerJoin(transactionsChf, chfOn)
     .leftJoin(categories, categoryOn)
     // A spreadsheet sums the column: what is not counted is left out (RFC 0010).
     .where(and(seen, counted(transactions), ids ? inArray(transactions.id, ids) : filters(params)))
     .orderBy(...order(params));
   const lines = rows.map((r) =>
     // The amount is a number of ours, so it keeps its minus sign.
-    [quote(r.booking_date), cell(r.counterparty || r.text), cell(r.text), cell(r.category_name ?? ""), cell(r.account_name || r.account), quote(decimal(r.amount))].join(","),
+    [quote(r.booking_date), cell(r.counterparty || r.text), cell(r.text), cell(r.category_name ?? ""), cell(r.account_name || r.account), quote(decimal(r.amount)), quote(r.currency), quote(r.amount_chf === null ? "" : decimal(r.amount_chf))].join(","),
   );
   // The BOM makes spreadsheets read the umlauts as UTF-8.
-  return new Response(`﻿Date,Name,Text,Category,Account,Amount CHF\r\n${lines.join("\r\n")}\r\n`, {
+  return new Response(`﻿Date,Name,Text,Category,Account,Amount,Currency,Amount CHF\r\n${lines.join("\r\n")}\r\n`, {
     headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="bookings-${rows.length}.csv"` },
   });
 }
@@ -146,19 +155,29 @@ export function bookingRoutes() {
 
   app.get("/bookings", async (c) => {
     const p = c.req.queries();
-    const { d, ctx, accountOn, categoryOn, seen } = base(c);
+    const { d, ctx, accountOn, chfOn, categoryOn, seen } = base(c);
     const where = and(seen, filters(p));
     const [sum] = await d
       .select({
         total: q<number>`count(*)::int`,
-        in: q<string>`coalesce(sum(${transactions.amount}) filter (where ${transactions.amount} > 0 and ${transactions.held} is null), 0)::text`,
-        out: q<string>`coalesce(-sum(${transactions.amount}) filter (where ${transactions.amount} < 0 and ${transactions.held} is null), 0)::text`,
-        unconfirmed: q<string>`coalesce(-sum(${transactions.amount}) filter (where ${transactions.amount} < 0 and ${transactions.held} is null and ${transactions.fileId} is null), 0)::text`,
+        in: q<string>`coalesce(sum(${transactionsChf.amountChf}) filter (where ${transactions.amount} > 0 and ${transactions.held} is null), 0)::text`,
+        out: q<string>`coalesce(-sum(${transactionsChf.amountChf}) filter (where ${transactions.amount} < 0 and ${transactions.held} is null), 0)::text`,
+        unconfirmed: q<string>`coalesce(-sum(${transactionsChf.amountChf}) filter (where ${transactions.amount} < 0 and ${transactions.held} is null and ${transactions.fileId} is null), 0)::text`,
       })
       .from(transactions)
       .innerJoin(accounts, accountOn)
+      .innerJoin(transactionsChf, chfOn)
       .leftJoin(categories, categoryOn)
       .where(where);
+    const unconverted = await d
+      .select({ currency: transactions.currency, amount: q<string>`sum(${transactions.amount})::bigint::text`, count: q<number>`count(*)::int` }) // own currency
+      .from(transactions)
+      .innerJoin(accounts, accountOn)
+      .innerJoin(transactionsChf, chfOn)
+      .leftJoin(categories, categoryOn)
+      .where(and(where, counted(transactions), isNull(transactionsChf.amountChf)))
+      .groupBy(transactions.currency)
+      .orderBy(transactions.currency);
     const perPage = SIZES.includes(Number(one(p, "size"))) ? Number(one(p, "size")) : SIZES[0]!;
     // A page past the end (the month changed, rows were recategorised) shows the last one.
     const page = Math.max(1, Math.min(Math.trunc(Number(one(p, "page"))) || 1, Math.ceil(sum!.total / perPage)));
@@ -166,6 +185,7 @@ export function bookingRoutes() {
       .select(columns)
       .from(transactions)
       .innerJoin(accounts, accountOn)
+      .innerJoin(transactionsChf, chfOn)
       .leftJoin(categories, categoryOn)
       .where(where)
       .orderBy(...order(p))
@@ -175,9 +195,15 @@ export function bookingRoutes() {
     const days = [...new Set(rows.map((r) => r.booking_date))];
     const nets = days.length
       ? await d
-          .select({ day: q<string>`${transactions.bookingDate}::text`, net: q<string>`sum(${transactions.amount})::text` })
+          .select({
+            day: q<string>`${transactions.bookingDate}::text`,
+            // Null where nothing of the day can be converted: "0" would read as money in and out alike.
+            net: q<string | null>`sum(${transactionsChf.amountChf})::text`,
+            unconverted: q<boolean>`bool_or(${transactionsChf.amountChf} is null)`,
+          })
           .from(transactions)
           .innerJoin(accounts, accountOn)
+      .innerJoin(transactionsChf, chfOn)
           .leftJoin(categories, categoryOn)
           .where(and(where, counted(transactions), inArray(transactions.bookingDate, days)))
           .groupBy(q`1`)
@@ -191,21 +217,22 @@ export function bookingRoutes() {
       : [];
     const sourcesById = new Map(badges.map((b) => [b.id, b.kinds]));
     const accts = await d
-      .select({ id: accounts.id, kind: accounts.kind, number: accounts.number, name: accounts.name })
+      .select({ id: accounts.id, kind: accounts.kind, number: accounts.number, name: accounts.name, currency: accounts.currency })
       .from(accounts)
       .where(visible(accounts, ctx))
-      .orderBy(accounts.kind, accounts.number);
-    return c.json({ rows: bigintsToStrings(rows.map((r) => ({ ...r, sources: sourcesById.get(r.id) ?? [] }))), ...sum!, page, size: perPage, days: Object.fromEntries(nets.map((n) => [n.day, n.net])), accounts: accts });
+      .orderBy(accounts.kind, accounts.number, accounts.currency);
+    return c.json({ rows: bigintsToStrings(rows.map((r) => ({ ...r, sources: sourcesById.get(r.id) ?? [] }))), ...sum!, page, size: perPage, days: Object.fromEntries(nets.map((n) => [n.day, n.net])), unconvertedDays: nets.filter((n) => n.unconverted).map((n) => n.day), unconverted, accounts: accts });
   });
 
   /** Every id that matches, for "select all N". */
   app.get("/bookings/ids", async (c) => {
-    const { d, accountOn, categoryOn, seen } = base(c);
+    const { d, accountOn, chfOn, categoryOn, seen } = base(c);
     const p = c.req.queries();
     const rows = await d
       .select({ id: transactions.id })
       .from(transactions)
       .innerJoin(accounts, accountOn)
+      .innerJoin(transactionsChf, chfOn)
       .leftJoin(categories, categoryOn)
       .where(and(seen, filters(p)))
       .orderBy(...order(p))
@@ -276,7 +303,8 @@ export function bookingRoutes() {
     if (!ids.length) return c.json({ days: [], accounts: 0, left });
     const from = inMonth.map((x) => x.start!).sort()[0]!;
     const rows = await d
-      .select({ account: transactions.accountId, file: transactions.fileId, day: q<string>`${transactions.bookingDate}::text`, amount: q<string>`sum(${transactions.amount})::text` })
+      // A balance is in its account's own currency.
+      .select({ account: transactions.accountId, file: transactions.fileId, day: q<string>`${transactions.bookingDate}::text`, amount: q<string>`sum(${transactions.amount})::text` }) // own currency
       .from(transactions)
       // Balances come from statements alone.
       .where(and(visible(transactions, ctx), isNotNull(transactions.fileId), inArray(transactions.accountId, ids), q`${transactions.bookingDate} between ${from}::date and ${last}::date`))

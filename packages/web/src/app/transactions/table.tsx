@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useRef, useState, useTransition, ViewTransition } from "react";
 import { CategorySheet } from "@/components/category-sheet";
+import { LeftOut } from "@/components/left-out";
 import { PrivateBadge } from "@/components/private-badge";
 import { SourceBadges } from "@/components/source-badges";
 import { Button, buttonClass } from "@/components/ui/button";
@@ -32,12 +33,14 @@ interface Prefs {
   cols?: Partial<Record<Column, boolean>>;
 }
 
-// The column is headed CHF, so a row carries the sign and the figure only: it fits a phone.
+// The column is headed CHF, so a franc row carries the sign and the figure only: it fits a phone. A
+// row in another currency names it, with its franc value under it.
 const figure = new Intl.NumberFormat("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" });
 const signed = (v: number | string) => figure.format(Number(v) / 100);
 const longDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const nameOf = (r: BookingRow) => r.counterparty || r.text;
-const accountName = (a: { kind: string; number: string; name: string | null }) => a.name || `${kindLabel(a.kind)} ${a.number.replace(/\s+/g, "").slice(-4)}`;
+const accountName = (a: { kind: string; number: string; name: string | null; currency?: string }) =>
+  (a.name || `${kindLabel(a.kind)} ${a.number.replace(/\s+/g, "").slice(-4)}`) + (a.currency && a.currency !== "CHF" ? ` ${a.currency}` : "");
 
 /** The search words, marked where they appear. */
 function Marked({ text, words }: { text: string; words: string[] }) {
@@ -133,6 +136,9 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
   const col = (c: Column) => (prefs.cols?.[c] === undefined ? AUTO[c] : prefs.cols[c] ? "" : "hidden");
   const onPage = rows.filter((r) => selected.has(r.id)).length;
   const net = BigInt(data.in) - BigInt(data.out);
+  // With money in another currency the figures say which they are in.
+  const mixed = data.accounts.some((a) => a.currency !== "CHF") || rows.some((r) => r.currency !== "CHF");
+  const inFrancs = mixed ? "CHF " : "";
 
   const toggle = (id: string) => {
     const next = new Set(selected);
@@ -276,6 +282,7 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
           {title}: {total} {total === 1 ? "booking" : "bookings"} · in {money(data.in)} · out {money(data.out)}
           {Number(data.unconfirmed) > 0 && `, of which ${money(data.unconfirmed)} not yet on a statement`}
         </p>
+        <LeftOut lines={[{ label: "Not in these totals", items: data.unconverted }]} />
         {rows.length > 0 && onPage === rows.length && total > selected.size && total <= MAX_IDS && (
           <button type="button" onClick={selectAll} className="min-h-11 text-sm text-brand-ink underline">
             Select all {total}
@@ -320,7 +327,7 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
                   {head("date", "Date", col("date"))}
                   {head("category", "Category", col("category"))}
                   {head("account", "Account", col("account"))}
-                  {head("amount", "CHF", "text-right max-lg:w-full")}
+                  {head("amount", mixed ? "Amount" : "CHF", "text-right max-lg:w-full")}
                 </tr>
               </thead>
               <tbody ref={body}>
@@ -331,7 +338,17 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
                         <th colSpan={6} scope="colgroup" className="border-b border-border bg-muted px-2 py-1.5 text-left font-medium text-muted-foreground">
                           <span className="sticky left-2 inline-flex gap-3">
                             {longDay(r.booking_date)}
-                            <span className="text-foreground tabular-nums">{signed(data.days[r.booking_date.slice(0, 10)] ?? 0)}</span>
+                            <span className="text-foreground tabular-nums">
+                              {data.days[r.booking_date.slice(0, 10)] === null ? (
+                                <span className="text-warning-ink">without a rate</span>
+                              ) : (
+                                <>
+                                  {inFrancs}
+                                  {signed(data.days[r.booking_date.slice(0, 10)] ?? 0)}
+                                  {data.unconvertedDays.includes(r.booking_date.slice(0, 10)) && <span className="text-warning-ink"> + without a rate</span>}
+                                </>
+                              )}
+                            </span>
                           </span>
                         </th>
                       </tr>
@@ -347,10 +364,10 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
                     >
                       <td className={cx(cell, PIN_CHECK, "w-11 px-0!")}>
                         <label className={cx("flex w-11 cursor-pointer items-center justify-center", prefs.compact ? "h-11 sm:h-9" : "h-11")}>
-                          <input type="checkbox" tabIndex={-1} className="size-4 accent-(--primary)" checked={selected.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Select ${nameOf(r)}, ${money(r.amount)}`} />
+                          <input type="checkbox" tabIndex={-1} className="size-4 accent-(--primary)" checked={selected.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Select ${nameOf(r)}, ${money(r.amount, false, r.currency)}`} />
                         </label>
                       </td>
-                      <td className={cx(cell, PIN_NAME, "max-lg:w-36 max-lg:max-w-36 max-lg:min-w-36 lg:w-full lg:max-w-0 lg:min-w-48")}>
+                      <td className={cx(cell, PIN_NAME, mixed ? "max-lg:w-28 max-lg:max-w-28 max-lg:min-w-28" : "max-lg:w-36 max-lg:max-w-36 max-lg:min-w-36", "lg:w-full lg:max-w-0 lg:min-w-48")}>
                         <div className="flex items-center gap-2">
                           {/* The name travels to the title of the booking's page. */}
                           <ViewTransition name={`booking-${r.id}`} share="morph" default="none">
@@ -382,9 +399,13 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
                           </>
                         )}
                       </td>
-                      <td className={cx(cell, col("account"), "whitespace-nowrap text-muted-foreground")}>{accountName({ kind: r.account_kind, number: r.account, name: r.account_name })}</td>
+                      <td className={cx(cell, col("account"), "whitespace-nowrap text-muted-foreground")}>{accountName({ kind: r.account_kind, number: r.account, name: r.account_name, currency: data.accounts.find((a) => a.id === r.account_id)?.currency })}</td>
                       <td className={cx(cell, "text-right font-medium whitespace-nowrap tabular-nums max-lg:w-full", Number(r.amount) > 0 && "text-good-ink", r.held && "text-muted-foreground line-through")}>
+                        {r.currency !== "CHF" && `${r.currency} `}
                         {signed(r.amount)}
+                        {r.currency !== "CHF" && (
+                          <span className={cx("block text-xs font-normal", r.amount_chf === null ? "text-warning-ink" : "text-muted-foreground")}>{r.amount_chf === null ? "no rate" : `≈ CHF ${signed(r.amount_chf)}`}</span>
+                        )}
                         {r.held && <span className="sr-only"> (not counted)</span>}
                       </td>
                     </tr>
@@ -400,7 +421,10 @@ export function BookingsTable({ data, view, month, title, categories }: { data: 
                   <td className={cx("sticky bottom-0 border-t border-input bg-popover", col("date"))} />
                   <td className={cx("sticky bottom-0 border-t border-input bg-popover", col("category"))} />
                   <td className={cx("sticky bottom-0 border-t border-input bg-popover", col("account"))} />
-                  <td className="sticky bottom-0 border-t border-input bg-popover px-2 text-right whitespace-nowrap tabular-nums">{signed(String(net))}</td>
+                  <td className="sticky bottom-0 border-t border-input bg-popover px-2 text-right whitespace-nowrap tabular-nums">
+                    {inFrancs}
+                    {signed(String(net))}
+                  </td>
                 </tr>
               </tfoot>
             </table>

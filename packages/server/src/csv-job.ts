@@ -97,7 +97,7 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
     const checks = [...r.checks, cover, ...(scans && !scans.check.ok ? [scans.check] : [])];
     const [last] = await tx.select({ summary: parses.summary }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid), eq(parses.current, true)));
     const listed = (last?.summary as { unmoved?: unknown[] } | undefined)?.unmoved ?? [];
-    const summary = { account: r.account, kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
+    const summary = { account: r.account, ...(r.currency && r.currency !== "CHF" ? { currency: r.currency } : {}), kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
     await state(cover.ok && scans!.check.ok ? "parsed" : "review");
     if (!cover.ok || !scans!.check.ok) return review(checks, null, { ...summary, ...(scans?.partial.length ? { blockedBy: scans.partial } : {}) }, "csv:" + pick.mapping.name);
     await keepingUserData(tx, file, async () => {

@@ -43,7 +43,7 @@ export default async function Accounts() {
         <Link href="/settings/household" className="text-brand-ink underline">
           household
         </Link>
-        . A private account is visible only to the person it belongs to.
+        . A private account is visible only to the person it belongs to. One number in several currencies is private or shared as a whole.
       </p>
       {"problem" in res ? (
         <Section role="alert" className="text-sm">
@@ -70,7 +70,7 @@ export default async function Accounts() {
                   )}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {kindLabel(a.kind)} · {a.transactionCount} {a.transactionCount === 1 ? "transaction" : "transactions"}
+                  {kindLabel(a.kind)} · {a.currency} · {a.transactionCount} {a.transactionCount === 1 ? "transaction" : "transactions"}
                 </p>
               </div>
               <PrivacyToggle account={a} />

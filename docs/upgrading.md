@@ -9,6 +9,11 @@ Once migration 028 has run, an older image can no longer import statements: it e
 per number, and the constraint it relies on is gone. Going back means restoring the backup, also
 while every account is still in CHF.
 
+## CSV export has three amount columns
+
+The bookings export now ends in `Amount,Currency,Amount CHF` (the last one empty without a rate).
+A spreadsheet that read `Amount CHF` as the sixth column reads the booking's own amount there now.
+
 ## Exchange rates are fetched by default
 
 From the release that adds exchange rates (RFC 0012), the worker makes a new outbound request: while

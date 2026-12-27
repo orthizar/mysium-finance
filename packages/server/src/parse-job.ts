@@ -18,6 +18,9 @@ import { blobs } from "./store";
 
 const { accounts, files, fees, holdings, parses, statements, trades, transactions } = schema;
 
+/** A reading in another currency than CHF says so, for the figures shown from it. */
+export const currencyOf = (r: { currency?: string } | undefined) => (r?.currency && r.currency !== "CHF" ? { currency: r.currency } : {});
+
 /** Note on a parse of an OCR'd document that is not an account statement: it is never booked. */
 export const OCR_NOT_BOOKED = "read by OCR; bookings from scans are not created automatically, check against the original";
 
@@ -275,7 +278,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       error: held.length ? SCAN_REPLACE : null,
       summary: {
         ...(held.length ? { replaces: held } : {}),
-        account: r.account, kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length,
+        account: r.account, ...currencyOf(r), kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length,
         ...(scans?.partial.length ? { blockedBy: scans.partial } : {}),
         ...(listed.length ? { unmoved: listed } : {}),
       },
@@ -443,7 +446,7 @@ async function parseCamtFile(run: Run, file: FileRow) {
       status: ok ? "ok" : error ? "failed" : "review",
       checks,
       pages: [],
-      summary: { account: first?.account ?? "", kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length, accounts: stmts.flatMap((s) => (s.account ? [s.account] : [])), ...(blockedBy.length ? { blockedBy } : {}), ...(unmoved.length ? { unmoved } : {}) },
+      summary: { account: first?.account ?? "", ...currencyOf(first), kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: stmts.at(-1)?.periodEnd, opening: first?.opening ?? 0, closing: stmts.at(-1)?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length, accounts: stmts.flatMap((s) => (s.account ? [s.account] : [])), ...(blockedBy.length ? { blockedBy } : {}), ...(unmoved.length ? { unmoved } : {}) },
       error,
     });
     });
