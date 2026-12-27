@@ -1,4 +1,4 @@
-import { bigintsToStrings, CATEGORIES, jobs, orm, schema, type ReceiptItem } from "@finance/core";
+import { bigintsToStrings, CATEGORIES, isCurrency, jobs, orm, schema, type ReceiptItem } from "@finance/core";
 import { Hono, type Context } from "hono";
 import type { Env } from "../identity";
 import { mayProcess, type ProviderInfo } from "../llm";
@@ -90,7 +90,7 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
             ? "not_allowed"
             : "yes";
 
-    // Bookings this could be: the same amount to the Rappen, spending, not split yet. `total` and `date` preview corrected ones.
+    // Bookings this could be: in the receipt's currency, the same amount to the Rappen, spending, not split yet. `total` and `date` preview corrected ones.
     const asked = Number(c.req.query("total"));
     const total = Number.isSafeInteger(asked) && asked > 0 ? BigInt(asked) : receipt?.total;
     const bought = q`coalesce(${transactions.purchaseDate}, ${transactions.bookingDate})`;
@@ -103,6 +103,7 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
               id: transactions.id,
               booking_date: transactions.bookingDate,
               amount: transactions.amount,
+              currency: transactions.currency,
               counterparty: transactions.counterparty,
               text: transactions.text,
               private: q<boolean>`${transactions.privateTo} is not null`,
@@ -113,6 +114,7 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
               and(
                 visible(transactions, ctx),
                 isNull(transactions.held),
+                eq(transactions.currency, receipt.currency),
                 q`${transactions.amount} = ${String(-total)}::bigint`,
                 or(isNull(categories.kind), eq(categories.kind, "expense")),
                 day ? q`${bought} between ${day}::date - ${DAYS_BEFORE}::int and ${day}::date + ${DAYS_AFTER}::int` : undefined,
@@ -166,7 +168,7 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
     // The booking stays locked until the split is written, so its privacy cannot change in between. It
     // is taken before the receipt, the order a privacy change of its account takes them in.
     const [t] = await d
-      .select({ amount: transactions.amount, privateTo: transactions.privateTo, category: transactions.categoryId, account: transactions.accountId })
+      .select({ amount: transactions.amount, currency: transactions.currency, privateTo: transactions.privateTo, category: transactions.categoryId, account: transactions.accountId })
       .from(transactions)
       .where(and(eq(transactions.id, split.transactionId), visible(transactions, ctx)))
       .for("update");
@@ -175,7 +177,7 @@ export function receiptRoutes(provider: ProviderInfo | null = null) {
     // The file's privacy as it is now that nothing can move it.
     const [now] = await d.select({ privateTo: files.privateTo }).from(files).where(and(eq(files.id, file.id), visible(files, ctx)));
     if (!now) return refuse(c, 404, "not_found");
-    if (receipt.currency !== "CHF") return refuse(c, 409, "currency");
+    if (!isCurrency(receipt.currency) || t.currency !== receipt.currency) return refuse(c, 409, "currency");
     if (t.amount !== BigInt(-split.total)) return refuse(c, 409, "amount");
     const [kind] = t.category ? await d.select({ kind: categories.kind }).from(categories).where(and(eq(categories.id, t.category), categoriesOf(ctx.householdId))) : [];
     if (kind && kind.kind !== "expense") return refuse(c, 409, "not_spending");

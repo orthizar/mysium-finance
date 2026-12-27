@@ -110,6 +110,9 @@ export async function sourcesOf(c: Parameters<typeof ctxOf>[0], booking: { id: s
     .where(and(visible(bookingSources, ctx), eq(bookingSources.transactionId, booking.id)))
     .orderBy(asc(bookingSources.createdAt), asc(bookingSources.id));
   const own = booking.fileId ? undefined : rows.find((s) => s.userId === ctx.userId);
+  // The number's accounts in every currency: a payment in EUR may have been booked in francs.
+  const sameNumber = d.select({ number: accounts.number }).from(accounts).where(eq(accounts.id, booking.accountId));
+  const siblings = d.select({ id: accounts.id }).from(accounts).where(and(visible(accounts, ctx), inArray(accounts.number, sameNumber)));
   const lines = own
     ? await d
         .select({ id: transactions.id, booking_date: transactions.bookingDate, amount: transactions.amount, currency: transactions.currency, text: transactions.text, counterparty: transactions.counterparty })
@@ -118,13 +121,13 @@ export async function sourcesOf(c: Parameters<typeof ctxOf>[0], booking: { id: s
           and(
             visible(transactions, ctx),
             isNotNull(transactions.fileId),
-            eq(transactions.accountId, booking.accountId),
+            inArray(transactions.accountId, siblings),
             q`coalesce(${transactions.purchaseDate}, ${transactions.bookingDate}) between ${day(own.date, -MERGE_DAYS.before)} and ${day(own.date, MERGE_DAYS.after)}`,
             q`not exists (select 1 from ${bookingSources} where ${bookingSources.transactionId} = ${transactions.id} and ${bookingSources.kind} in ('wallet', 'notification'))`,
           ),
         )
-        // The same amount first, then the nearest day.
-        .orderBy(q`${transactions.amount} <> ${own.amount}`, q`abs(${transactions.bookingDate} - ${own.date}::date)`, asc(transactions.id))
+        // The same amount and currency first, then the nearest day.
+        .orderBy(q`${transactions.amount} <> ${own.amount} or ${transactions.currency} <> ${own.currency}`, q`abs(${transactions.bookingDate} - ${own.date}::date)`, asc(transactions.id))
         .limit(20)
     : [];
   return {
@@ -144,7 +147,7 @@ export function sourceRoutes() {
       : undefined;
 
   /** Change one of the caller's events and match again, in one step for the household. */
-  const change = async (c: Parameters<typeof ctxOf>[0], fn: (tx: Tx, event: Source, booking: { id: string; fileId: string | null; accountId: string } | undefined) => Promise<string | void>) => {
+  const change = async (c: Parameters<typeof ctxOf>[0], fn: (tx: Tx, event: Source, booking: { id: string; fileId: string | null; held: string | null } | undefined) => Promise<string | void>) => {
     const ctx = ctxOf(c);
     const id = c.req.param("id")!;
     if (!(await own(c, id))) return c.json({ error: "not found" }, 404);
@@ -152,7 +155,7 @@ export function sourceRoutes() {
       await lockReparse(tx, ctx.householdId);
       const [event] = await tx.select().from(bookingSources).where(and(eq(bookingSources.id, id), eq(bookingSources.householdId, ctx.householdId), eq(bookingSources.userId, ctx.userId)));
       if (!event || event.dismissedAt) return "gone";
-      const [booking] = event.transactionId ? await tx.select({ id: transactions.id, fileId: transactions.fileId, accountId: transactions.accountId }).from(transactions).where(eq(transactions.id, event.transactionId)) : [];
+      const [booking] = event.transactionId ? await tx.select({ id: transactions.id, fileId: transactions.fileId, held: transactions.held }).from(transactions).where(eq(transactions.id, event.transactionId)) : [];
       const why = await fn(tx, event, booking);
       if (!why) await settle(tx, ctx.householdId);
       return why;
@@ -174,7 +177,8 @@ export function sourceRoutes() {
     return change(c, async (tx, event, booking) => {
       const date = line.purchaseDate ?? line.bookingDate;
       if (booking?.fileId) return "already_matched";
-      if (line.accountId !== event.accountId || date < day(event.date, -MERGE_DAYS.before) || date > day(event.date, MERGE_DAYS.after)) return "no_match";
+      const numbers = event.accountId ? await tx.select({ number: accounts.number }).from(accounts).where(inArray(accounts.id, [line.accountId, event.accountId])) : [];
+      if (!numbers.length || numbers.some((a) => a.number !== numbers[0]!.number) || date < day(event.date, -MERGE_DAYS.before) || date > day(event.date, MERGE_DAYS.after)) return "no_match";
       const [taken] = await tx.select({ id: bookingSources.id }).from(bookingSources).where(and(eq(bookingSources.transactionId, line.id), inArray(bookingSources.kind, [...PHONE_SOURCES])));
       if (taken) return "line_used";
       await set(tx, event, { separate: false, chosenKey: line.dedupeKey });
@@ -195,7 +199,7 @@ export function sourceRoutes() {
   app.post("/sources/:id/keep", (c) =>
     change(c, async (tx, event, booking) => {
       if (booking?.fileId) return "already_matched";
-      if (event.currency !== "CHF") return "foreign";
+      if (booking?.held === "foreign") return "foreign";
       await set(tx, event, { separate: true, chosenKey: null });
     }),
   );

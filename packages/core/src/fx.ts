@@ -32,7 +32,8 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export function fxSettings(env: Record<string, string | undefined> = process.env): { sync: boolean; url: string; provider: string } {
   const sync = env.FX_SYNC?.trim() || "on";
   if (sync !== "on" && sync !== "off") throw new Error(`FX_SYNC must be on or off, not "${sync}"`);
-  const url = (env.FX_API_URL?.trim() || "https://api.frankfurter.dev").replace(/\/+$/, "");
+  let url = env.FX_API_URL?.trim() || "https://api.frankfurter.dev";
+  while (url.endsWith("/")) url = url.slice(0, -1);
   if (!/^https?:\/\/[^?#\s]+$/.test(url) || !URL.canParse(url)) throw new Error("FX_API_URL must be an http or https URL without a query");
   const provider = env.FX_PROVIDER?.trim() || "ECB";
   if (!/^[A-Za-z0-9_.-]{1,40}$/.test(provider)) throw new Error("FX_PROVIDER must be the key of one rate provider, such as ECB");

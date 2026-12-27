@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.9.0](https://github.com/orthizar/mysium-finance/compare/v0.8.0...v0.9.0) (2026-12-26)
+
+
+### Features
+
+* **core:** parse Yuh account statements ([#208](https://github.com/orthizar/mysium-finance/issues/208)) ([770b6dc](https://github.com/orthizar/mysium-finance/commit/770b6dce9a6ca918c1ad7fcb847ca71d5a255d57))
+* **core:** read Clientis, Valiant and Raiffeisen year-end statements ([#205](https://github.com/orthizar/mysium-finance/issues/205)) ([ccd5c78](https://github.com/orthizar/mysium-finance/commit/ccd5c7837630cc2870fa1e1d8721f3f437e91567)), refs [#204](https://github.com/orthizar/mysium-finance/issues/204)
+* **core:** read Swissquote tax documents and the Revolut crypto statement ([#213](https://github.com/orthizar/mysium-finance/issues/213)) ([9bf48ac](https://github.com/orthizar/mysium-finance/commit/9bf48ace75348f6a3d11513d381ea06452084c9c)), refs [#211](https://github.com/orthizar/mysium-finance/issues/211)
+* import Pillar 3a contribution certificates ([#218](https://github.com/orthizar/mysium-finance/issues/218)) ([df8c51f](https://github.com/orthizar/mysium-finance/commit/df8c51f373a0dff74008d5750afbf44e6eab4b93)), refs [#216](https://github.com/orthizar/mysium-finance/issues/216)
+* read health insurer statements, private to their uploader by default ([#209](https://github.com/orthizar/mysium-finance/issues/209)) ([8c8b155](https://github.com/orthizar/mysium-finance/commit/8c8b1559398f95c4021c8cc6f043dd58474ad8d9)), refs [#210](https://github.com/orthizar/mysium-finance/issues/210)
+
+
+### Bug Fixes
+
+* **core:** read real e-tax statements and the depot number on fund documents ([#203](https://github.com/orthizar/mysium-finance/issues/203)) ([0c3d0d5](https://github.com/orthizar/mysium-finance/commit/0c3d0d5fb8b4a93a357394d2abd86ce54c10a00d))
+* **core:** read salary certificates with page footers and margin noise ([#201](https://github.com/orthizar/mysium-finance/issues/201)) ([786979a](https://github.com/orthizar/mysium-finance/commit/786979aa9351d81e87fbe7e7bef108939754d086))
+* **core:** whiten shaded boxes before OCR of scanned PDFs ([#222](https://github.com/orthizar/mysium-finance/issues/222)) ([f6d84ef](https://github.com/orthizar/mysium-finance/commit/f6d84efc39aeb599236609a6b692cf591beef162)), refs [#220](https://github.com/orthizar/mysium-finance/issues/220)
+
 ## [0.8.0](https://github.com/orthizar/mysium-finance/compare/v0.7.0...v0.8.0) (2026-12-25)
 
 

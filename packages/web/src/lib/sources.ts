@@ -22,7 +22,7 @@ export const HELD_LABEL: Record<Held, string> = { duplicate: "Possible duplicate
 export const HELD_TEXT: Record<Held, string> = {
   duplicate: "A statement line may be this same payment, and it is not clear which. It is not counted until you decide.",
   uncovered: "Your statements cover these days and do not contain this payment. It is not counted until you decide.",
-  foreign: "This payment is not in Swiss francs, so it is not counted. Choose the statement line it belongs to, or delete it.",
+  foreign: "This payment is not in the currency of its account, so it is not counted. Choose the statement line it belongs to, or delete it.",
 };
 
 export interface SourceRow {
