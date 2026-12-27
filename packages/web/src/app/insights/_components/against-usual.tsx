@@ -10,8 +10,8 @@ const CAP = 60;
  * Every category against its usual amount, the biggest difference first, with its budget. A row
  * opens to its subcategories and the budget editor.
  */
-export function AgainstUsual({ groups, budgets, basis }: { groups: Group[]; budgets: Map<string, number>; basis: string }) {
-  const shown = groups.filter((g) => g.spent || g.usual || budgets.has(g.id));
+export function AgainstUsual({ groups, budgets, basis, atLeast = new Set() }: { groups: Group[]; budgets: Map<string, number>; basis: string; /** Groups with spending that has no rate: what is shown is the least it was. */ atLeast?: ReadonlySet<string> }) {
+  const shown = groups.filter((g) => g.spent || g.usual || budgets.has(g.id) || atLeast.has(g.id));
   const quiet = groups.filter((g) => !shown.includes(g));
   return (
     <Section title="Against usual" inset="list">
@@ -22,6 +22,7 @@ export function AgainstUsual({ groups, budgets, basis }: { groups: Group[]; budg
           const budget = budgets.get(g.id) ?? null;
           const over = budget !== null && g.spent > budget;
           const pct = change(g.spent, g.usual);
+          const least = atLeast.has(g.id) ? "at least " : "";
           const half = pct === null ? 0 : (Math.min(CAP, Math.abs(pct)) / CAP) * 50;
           return (
             <li key={g.id}>
@@ -43,7 +44,10 @@ export function AgainstUsual({ groups, budgets, basis }: { groups: Group[]; budg
                     )}
                   </span>
                   <span className="text-right">
-                    <span className="block font-medium tabular-nums">{money(g.spent, true)}</span>
+                    <span className="block font-medium tabular-nums">
+                      {least}
+                      {money(g.spent, true)}
+                    </span>
                     <span className="block text-sm whitespace-nowrap text-muted-foreground">
                       {g.spent < 0 ? "more back than spent" : pct === null ? (g.spent > 0 && g.usual !== null ? "new" : "") : pct === 0 ? "as usual" : `${Math.abs(pct)} % ${pct > 0 ? "above" : "below"}`}
                     </span>
@@ -54,7 +58,7 @@ export function AgainstUsual({ groups, budgets, basis }: { groups: Group[]; budg
                         <span className={`block h-full rounded-full ${over ? "bg-critical" : "bg-chart-1"}`} style={{ width: `${Math.max(0, Math.min(100, (g.spent * 100) / budget))}%` }} />
                       </span>
                       <span className={`block text-sm ${over ? "text-critical-ink" : "text-muted-foreground"}`}>
-                        {over ? `${money(g.spent - budget, true)} over the budget of ${money(budget, true)}` : `${money(budget - g.spent, true)} left of the budget of ${money(budget, true)}`}
+                        {over ? `${least}${money(g.spent - budget, true)} over the budget of ${money(budget, true)}` : `${least ? "at most " : ""}${money(budget - g.spent, true)} left of the budget of ${money(budget, true)}`}
                       </span>
                     </span>
                   )}

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Goals, type Goal } from "@/components/goals";
+import { LeftOut } from "@/components/left-out";
 import { buttonClass } from "@/components/ui/button";
 import { ChartFrame } from "@/components/ui/chart-frame";
 import { Empty } from "@/components/ui/empty";
@@ -13,6 +14,7 @@ import { categories } from "@/lib/categories";
 import { money } from "@/lib/format";
 import { balanceSeries, factsWithEvidence, incomeSources, yearLines, type Balance, type Fact } from "@/lib/insights";
 import { addMonths } from "@/lib/month";
+import { missingIn, type Missing } from "@/lib/unconverted";
 import { defaultMonth, monthTitle, partialLabel, resolveMonth, todayZurich } from "@/lib/period";
 import { againstUsual, elapsed, incomeParts, ledger, savingsRate, usualMonths, type BookingCounts, type SpendRow } from "@/lib/usual";
 import { AgainstUsual } from "./_components/against-usual";
@@ -22,7 +24,7 @@ import { SavingsRate } from "./_components/savings-rate";
 
 export const metadata = { title: "Insights" };
 
-interface Spending { rows: SpendRow[]; merchants: { merchant: string | null; category: string; spent: string; n: number }[] }
+interface Spending { rows: SpendRow[]; merchants: { merchant: string | null; category: string; spent: string; n: number }[]; missing: Missing[] }
 
 const shortMonth = (ym: string) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "short", timeZone: "UTC" });
 
@@ -65,7 +67,7 @@ export default async function Insights({ searchParams }: { searchParams: Promise
   const now = today.slice(0, 7);
   // One query for the usual months, the six before for the saving average, and last year's line.
   const from = `${Number(month.slice(0, 4)) - 1}-01`;
-  const [{ categories: cats, label }, { rows }, { merchants }, { months }, facts, { budgets }, { goals }, review, { percent }, { balances }, counts] = await Promise.all([
+  const [{ categories: cats, label }, { rows, missing }, { merchants }, { months }, facts, { budgets }, { goals }, review, { percent }, { balances }, counts] = await Promise.all([
     categories(),
     backendJson<Spending>(`/v1/spending?from=${from}&to=${now}`),
     backendJson<Spending>(`/v1/spending?from=${month}&to=${month}`),
@@ -92,7 +94,8 @@ export default async function Insights({ searchParams }: { searchParams: Promise
   const title = monthTitle(month);
   const saving = Array.from({ length: 6 }, (_, i) => addMonths(month, i - 6)).filter((x) => have.has(x));
   const monthlySaving = saving.length ? Math.round(saving.reduce((a, x) => a + l.income(x) - l.spending(x), 0) / saving.length) : null;
-  const goalsPanel = <Goals goals={goals} monthlySaving={monthlySaving} />;
+  const leftOf = (months: string[], kinds: string[]) => missingIn(missing, months, kinds, cats);
+  const goalsPanel = <Goals goals={goals} monthlySaving={monthlySaving} leftOut={leftOf(saving, ["expense", "income"])} />;
 
   if (!have.has(month))
     return (
@@ -137,6 +140,13 @@ export default async function Insights({ searchParams }: { searchParams: Promise
       {header}
 
       <Section title="What happened" inset="list">
+        <LeftOut
+          lines={[
+            { label: "Spending", spending: true, items: leftOf([month], ["expense"]) },
+            { label: "Income", items: leftOf([month], ["income"]) },
+            { label: "Months compared with", spending: true, items: leftOf(baseline, ["expense"]) },
+          ]}
+        />
         {evidence.length ? (
           <RowList>
             {evidence.map((f) => (
@@ -153,7 +163,7 @@ export default async function Insights({ searchParams }: { searchParams: Promise
         )}
       </Section>
 
-      <AgainstUsual groups={groups} budgets={new Map(budgets.map((b) => [b.category_id, Number(b.monthly_limit)]))} basis={basis} />
+      <AgainstUsual atLeast={new Set(leftOf([month], ["expense"]).map((m) => m.category.split(".")[0]!))} groups={groups} budgets={new Map(budgets.map((b) => [b.category_id, Number(b.monthly_limit)]))} basis={basis} />
 
       <div className="grid gap-4 md:gap-5 lg:grid-cols-2">
         <IncomeParts key={month} {...parts} rate={rate} />
@@ -161,6 +171,7 @@ export default async function Insights({ searchParams }: { searchParams: Promise
       </div>
 
       <Section title="Spending, this year and last">
+        <LeftOut lines={[{ label: "Not in the lines", spending: true, items: leftOf([...year.months, ...year.months.map((x) => addMonths(x, -12))], ["expense"]) }]} />
         <ChartFrame
           table={<DataTable caption="Spending per month" head={["Month", String(year.year), String(year.year - 1)]} rows={year.months.map((x, i) => [`${shortMonth(x)}${x === now ? " so far" : ""}`, cell(year.current[i]!), cell(year.previous[i]!)])} />}
         >
@@ -202,6 +213,7 @@ export default async function Insights({ searchParams }: { searchParams: Promise
         </div>
         <div className="min-w-0 max-lg:border-t max-lg:border-border max-lg:pt-4">
           <h2 className="flex min-h-11 items-center text-base font-semibold">Top merchants</h2>
+          {leftOf([month], ["expense"]).length > 0 && <p className="text-sm text-muted-foreground">Bookings without a rate are not counted here.</p>}
           {merchants.length ? (
             <RowList>
               {merchants.slice(0, 8).map((x) => (

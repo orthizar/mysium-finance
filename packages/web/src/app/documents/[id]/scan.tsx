@@ -45,6 +45,7 @@ export function Scan({
   period,
   opening,
   closing,
+  currency,
 }: {
   fileId: string;
   scan: ScanInfo;
@@ -52,6 +53,8 @@ export function Scan({
   period: [string?, string?];
   opening: number;
   closing: number;
+  /** Of the statement, when it is not in francs. */
+  currency?: string;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -77,9 +80,9 @@ export function Scan({
         <dt className="text-muted-foreground">Period</dt>
         <dd>{period[0] && period[1] ? `${day(period[0])} – ${day(period[1])}` : "not read"}</dd>
         <dt className="text-muted-foreground">Opening balance</dt>
-        <dd className="tabular-nums">{money(opening)}</dd>
+        <dd className="tabular-nums">{money(opening, false, currency)}</dd>
         <dt className="text-muted-foreground">Closing balance</dt>
-        <dd className="tabular-nums">{money(closing)}</dd>
+        <dd className="tabular-nums">{money(closing, false, currency)}</dd>
       </dl>
       {scan.gapBefore && <p className="rounded-lg bg-warning/15 p-3">No statement between {day(scan.gapBefore)} and this one.</p>}
       {scan.gapAfter && <p className="rounded-lg bg-warning/15 p-3">No statement between this one and {day(scan.gapAfter)}.</p>}

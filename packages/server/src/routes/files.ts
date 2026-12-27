@@ -1,4 +1,4 @@
-import { BlobNotFoundError, bigintsToStrings, jobs, orm, registry, schema, UNCATEGORISED, versionOf } from "@finance/core";
+import { BlobNotFoundError, alias, bigintsToStrings, jobs, orm, registry, schema, UNCATEGORISED, versionOf } from "@finance/core";
 import { Hono, type Context } from "hono";
 import { chosen } from "../choice";
 import { ingest, zipBudget } from "../ingest";
@@ -17,8 +17,8 @@ import { blobs } from "../store";
 export { MAX_UPLOAD };
 
 import type { Env } from "../identity";
-const { and, asc, desc, eq, ilike, inArray, isNull, notInArray, or, sql: q } = orm;
-const { accounts, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, transactions, receipts } = schema;
+const { and, asc, desc, eq, ilike, inArray, gt, isNotNull, isNull, notInArray, or, sql: q } = orm;
+const { accounts, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, transactions, transactionsChf, receipts } = schema;
 
 /** The state of a file's latest parse job. */
 const latestJob = q<string | null>`(select ${jobsTable.status} from ${jobsTable} where ${jobsTable.kind} = 'parse' and ${jobsTable.payload}->>'fileId' = ${files.id}::text order by ${jobsTable.id} desc limit 1)`;
@@ -135,6 +135,8 @@ export function fileRoutes() {
         booking_date: transactions.bookingDate,
         value_date: transactions.valueDate,
         amount: transactions.amount,
+        currency: transactions.currency,
+        amount_chf: transactionsChf.amountChf,
         text: transactions.text,
         details: transactions.details,
         counterparty: transactions.counterparty,
@@ -144,6 +146,7 @@ export function fileRoutes() {
         private: q<boolean>`${transactions.privateTo} is not null`,
       })
       .from(transactions)
+      .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
       .where(and(eq(transactions.fileId, file.id), visible(transactions, ctx)))
       .orderBy(asc(transactions.bookingDate), asc(transactions.id));
     const transactionsOut = txns.map((t) => ({ ...t, booking_date: asDate(t.booking_date), value_date: asDate(t.value_date) }));
@@ -353,6 +356,8 @@ export function fileRoutes() {
         id: transactions.id,
         booking_date: transactions.bookingDate,
         amount: transactions.amount,
+        currency: transactions.currency,
+        amount_chf: transactionsChf.amountChf,
         text: transactions.text,
         counterparty: transactions.counterparty,
         category_hint: transactions.categoryHint,
@@ -365,6 +370,7 @@ export function fileRoutes() {
       })
       .from(transactions)
       .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), visible(accounts, ctx)))
+      .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
       .where(
         and(
           visible(transactions, ctx),
@@ -385,16 +391,42 @@ export function fileRoutes() {
   app.get("/summary/monthly", async (c) => {
     const ctx = ctxOf(c);
     const d = dbOf(c);
-    const amount = transactions.amount;
+    // In francs (RFC 0012). A booking without a rate is in no sum, and neither is an expense one of
+    // whose paybacks has none: netted as one, or not at all. Its month is still listed.
+    const chf = transactionsChf.amountChf;
+    const unrated = d
+      .select({ id: reimbursements.expenseId })
+      .from(reimbursements)
+      .innerJoin(transactions, and(eq(transactions.id, reimbursements.incomeId), visible(transactions, ctx), isNull(transactions.held)))
+      .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
+      .where(and(visible(reimbursements, ctx), isNull(transactionsChf.amountChf)));
+    // The kind a booking counts as; only an expense is netted with what was paid back to it.
+    const kindOfBooking = and(eq(categories.id, q`coalesce(${transactions.categoryId}, ${UNCATEGORISED})`), categoriesOf(ctx.householdId));
+    // Expenses left out of `spending` for lack of a rate, their own or a payback's.
+    const broken = d
+      .select({ id: transactions.id })
+      .from(transactions)
+      .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
+      .innerJoin(categories, kindOfBooking)
+      .where(
+        and(
+          visible(transactions, ctx),
+          counted(transactions),
+          eq(categories.kind, "expense"),
+          netsSpending(transactions),
+          or(isNull(transactionsChf.amountChf), inArray(transactions.id, unrated)),
+        ),
+      );
     const monthOf = month(transactions.bookingDate);
     const rows = await d
       .select({
         month: monthOf,
-        income: q<string | null>`sum(${amount}) filter (where ${amount} > 0 and ${categories.kind} = 'income')`,
-        spending: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'expense' and ${netsSpending(transactions)})`,
-        saved: q<string | null>`-sum(${amount}) filter (where ${categories.kind} = 'savings')`,
+        income: q<string | null>`sum(${chf}) filter (where ${chf} > 0 and ${categories.kind} = 'income')`,
+        spending: q<string | null>`-sum(${chf}) filter (where ${categories.kind} = 'expense' and ${netsSpending(transactions)} and ${transactions.id} not in (${unrated}))`,
+        saved: q<string | null>`-sum(${chf}) filter (where ${categories.kind} = 'savings')`,
       })
       .from(transactions)
+      .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
       .leftJoin(categories, and(eq(categories.id, q`coalesce(${transactions.categoryId}, 'other.uncategorised')`), categoriesOf(ctx.householdId)))
       .where(and(visible(transactions, ctx), counted(transactions), notInArray(transactions.id, visibleIncomeIds(d, ctx))))
       .groupBy(q`1`)
@@ -402,17 +434,46 @@ export function fileRoutes() {
     // Reimbursement income is subtracted from the month of the expense it pays back.
     const e = d.select().from(transactions).as("e");
     const i = d.select().from(transactions).as("i");
+    const ec = alias(transactionsChf, "ec");
+    const ic = alias(transactionsChf, "ic");
     const back = await d
-      .select({ month: q<string>`to_char(date_trunc('month', ${e.bookingDate}), 'YYYY-MM')`, amount: q<string>`sum(${i.amount})` })
+      .select({ month: q<string>`to_char(date_trunc('month', ${e.bookingDate}), 'YYYY-MM')`, amount: q<string>`sum(${ic.amountChf})` })
       .from(reimbursements)
       .innerJoin(e, eq(e.id, reimbursements.expenseId))
       .innerJoin(i, eq(i.id, reimbursements.incomeId))
+      .innerJoin(ec, eq(ec.id, e.id))
+      .innerJoin(ic, eq(ic.id, i.id))
       // Only what is spending can be netted: a payback of a transfer or a saving lowers neither.
       .innerJoin(categories, and(eq(categories.id, q`coalesce(${e.categoryId}, ${UNCATEGORISED})`), categoriesOf(ctx.householdId), eq(categories.kind, "expense")))
-      .where(and(visible(reimbursements, ctx), visible(e, ctx), visible(i, ctx), isNull(e.held), isNull(i.held)))
+      .where(and(visible(reimbursements, ctx), visible(e, ctx), visible(i, ctx), isNull(e.held), isNull(i.held), isNotNull(ec.amountChf), notInArray(e.id, unrated)))
       .groupBy(q`1`);
     const m = new Map(back.map((b) => [b.month, Number(b.amount)]));
-    return c.json({ months: rows.map((r) => ({ ...r, spending: String(Number(r.spending ?? 0) - (m.get(r.month) ?? 0)) })) });
+    // What the figures above omit for lack of a rate, each booking in its own currency: income and
+    // savings without one, the broken expenses, and what was paid back to those.
+    const link = alias(reimbursements, "link");
+    const left = await d
+      .select({ currency: transactions.currency, amount: q<string>`sum(${transactions.amount})::bigint::text`, count: q<number>`count(*)::int` }) // own currency
+      .from(transactions)
+      .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
+      .leftJoin(categories, kindOfBooking)
+      .where(
+        and(
+          visible(transactions, ctx),
+          counted(transactions),
+          or(
+            and(
+              isNull(transactionsChf.amountChf),
+              notInArray(transactions.id, visibleIncomeIds(d, ctx)),
+              or(and(eq(categories.kind, "income"), gt(transactions.amount, 0n)), eq(categories.kind, "savings")),
+            ),
+            inArray(transactions.id, broken),
+            inArray(transactions.id, d.select({ id: link.incomeId }).from(link).where(and(visible(link, ctx), inArray(link.expenseId, broken)))),
+          ),
+        ),
+      )
+      .groupBy(transactions.currency)
+      .orderBy(transactions.currency);
+    return c.json({ months: rows.map((r) => ({ ...r, spending: String(Number(r.spending ?? 0) - (m.get(r.month) ?? 0)) })), unconverted: left });
   });
 
   app.get("/status", async (c) => {

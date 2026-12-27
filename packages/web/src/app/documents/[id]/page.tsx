@@ -25,6 +25,7 @@ interface Txn {
   id: string;
   booking_date: string;
   amount: string;
+  currency?: string;
   text: string;
   counterparty: string | null;
   category_hint: string | null;
@@ -42,6 +43,8 @@ interface Detail {
       kind?: string;
       opening?: number;
       closing?: number;
+      /** Of the statement, when it is not in francs. */
+      currency?: string;
       count?: number;
       proof?: boolean;
       account?: string | null;
@@ -92,7 +95,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
         id: t.id,
         title: t.counterparty || t.text,
         sub: [day(t.booking_date), t.text, t.category_hint].filter(Boolean).join(" · "),
-        value: money(t.amount),
+        value: money(t.amount, false, t.currency ?? s?.currency),
         moneyIn: Number(t.amount) > 0,
         boxes: t.boxes,
       }));
@@ -138,11 +141,11 @@ export default async function Document({ params }: { params: Promise<{ id: strin
             {headline && (
               <Section>
                 <Stats>
-                  <Stat size="hero" label={s.kind === "card" ? "Bill total" : "Closing balance"} value={money(s.closing)} />
+                  <Stat size="hero" label={s.kind === "card" ? "Bill total" : "Closing balance"} value={money(s.closing, false, s.currency)} />
                 </Stats>
                 <Stats className="mt-4 grid-cols-2">
                   <Stat label="Period" value={<span className="text-base">{`${day(s.periodStart ?? s.periodEnd!)} – ${day(s.periodEnd!)}`}</span>} />
-                  <Stat label="Opening balance" value={<span className="text-base">{money(s.opening)}</span>} />
+                  <Stat label="Opening balance" value={<span className="text-base">{money(s.opening, false, s.currency)}</span>} />
                   {s.account && <Stat className="col-span-2" label="Account" value={<span className="text-base break-all">{s.account}</span>} />}
                 </Stats>
               </Section>
@@ -158,7 +161,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
                       <span className="min-w-0 break-words">
                         <span className="sr-only">{c.ok ? "Passed: " : "Failed: "}</span>
                         {c.name}
-                        {!c.ok && <span className="block text-critical-ink">{`expected ${checkFigure(c, c.expected)}, read ${checkFigure(c, c.actual)}`}</span>}
+                        {!c.ok && <span className="block text-critical-ink">{`expected ${checkFigure(c, c.expected, s?.currency)}, read ${checkFigure(c, c.actual, s?.currency)}`}</span>}
                       </span>
                     </li>
                   ))}
@@ -171,13 +174,13 @@ export default async function Document({ params }: { params: Promise<{ id: strin
                 <ul className="mt-1 list-disc pl-5">
                   {s.unmoved.map((u, i) => (
                     <li key={i} className="break-words">
-                      {u.what}: {day(u.date)} · {money(u.amount)} · {u.text}
+                      {u.what}: {day(u.date)} · {money(u.amount, false, s.currency)} · {u.text}
                     </li>
                   ))}
                 </ul>
               </Section>
             )}
-            {s && scan && !reading && <Scan fileId={d.file.id} scan={scan} account={s.account ?? ""} period={[s.periodStart, s.periodEnd]} opening={s.opening ?? 0} closing={s.closing ?? 0} />}
+            {s && scan && !reading && <Scan fileId={d.file.id} scan={scan} account={s.account ?? ""} period={[s.periodStart, s.periodEnd]} opening={s.opening ?? 0} closing={s.closing ?? 0} currency={s.currency} />}
             {!!s?.replaces?.length && !reading && <Replace fileId={d.file.id} scans={s.replaces} />}
             {receipt && <Receipt fileId={d.file.id} data={receipt[0]} categories={receipt[1].categories} />}
             {extraction && <Extraction fileId={d.file.id} data={extraction} />}

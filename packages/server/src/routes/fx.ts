@@ -1,7 +1,8 @@
-import { isCurrency, orm, priceDate, priceText, schema, zurichDay } from "@finance/core";
+import { fxSettings, isCurrency, orm, priceDate, priceText, schema, zurichDay } from "@finance/core";
 import { Hono } from "hono";
 import type { Env } from "../identity";
-import { ctxOf, dbOf, visible } from "../scope";
+import { problemOf } from "../job-problem";
+import { ctxOf, dbOf, txOf, visible } from "../scope";
 import { fail } from "./errors";
 
 const { and, asc, desc, eq, sql: q } = orm;
@@ -14,6 +15,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * bookings. It overrides the synced rate of its day. Mounted under /v1.
  */
 export function fxRoutes() {
+  const { sync } = fxSettings();
   const app = new Hono<Env>();
 
   app.get("/fx/rates", async (c) => {
@@ -28,7 +30,14 @@ export function fxRoutes() {
       .selectDistinctOn([fxHistory.currency], { currency: fxHistory.currency, date: fxHistory.date, rate: q<string>`trim_scale(${fxHistory.rate})::text`, publishedOn: fxHistory.publishedOn, provider: fxHistory.provider })
       .from(fxHistory)
       .orderBy(fxHistory.currency, desc(fxHistory.date));
-    return c.json({ rates, synced });
+    // The last run that was tried, as the jobs screen shows it: only to somebody with foreign money, and
+    // as a code. The job is the instance's, so it has no household to filter by.
+    const ctx = ctxOf(c);
+    const [job] = await txOf(c)`
+      select error from jobs where kind = 'fx-sync' and household_id is null and (status in ('done', 'failed') or attempts > 0)
+        and exists (select 1 from transactions t where t.household_id = ${ctx.householdId} and (t.private_to is null or t.private_to = ${ctx.userId}) and t.currency <> 'CHF')
+      order by id desc limit 1`;
+    return c.json({ rates, synced, sync: { enabled: sync, problem: problemOf((job?.error as string | null) ?? null) } });
   });
 
   /** Enter a rate; a second one for the same currency, day and visibility replaces the first. */

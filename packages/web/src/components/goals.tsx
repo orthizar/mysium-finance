@@ -1,6 +1,8 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { LeftOut } from "@/components/left-out";
+import type { Unconverted } from "@/lib/unconverted";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { Section } from "@/components/ui/section";
@@ -10,7 +12,7 @@ import { money } from "@/lib/format";
 export interface Goal { id: string; name: string; target: string; saved: string; due: string | null }
 
 /** Savings goals; the projection assumes the trailing 6-month saving rate continues. */
-export function Goals({ goals, monthlySaving }: { goals: Goal[]; monthlySaving: number | null }) {
+export function Goals({ goals, monthlySaving, leftOut = [] }: { goals: Goal[]; monthlySaving: number | null; /** Not in the saving rate. */ leftOut?: Unconverted[] }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
@@ -27,6 +29,7 @@ export function Goals({ goals, monthlySaving }: { goals: Goal[]; monthlySaving: 
       <p className="text-sm text-muted-foreground">
         {monthlySaving === null ? "No earlier months yet to work out a saving rate." : `You saved ${money(monthlySaving, true)} a month on average over the last 6 months.`}
       </p>
+      <LeftOut lines={[{ label: "Not in that rate", items: leftOut }]} />
       {error && (
         <p role="alert" className="mt-2 text-sm text-critical-ink">
           {error}

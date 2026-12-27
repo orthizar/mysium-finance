@@ -3,6 +3,8 @@ import { Suspense, ViewTransition } from "react";
 import { BalanceChart } from "@/components/balance-chart";
 import { CountUp } from "@/components/count-up";
 import { IncomeParts } from "@/components/income-parts";
+import { LeftOut } from "@/components/left-out";
+import { missingIn, type Missing } from "@/lib/unconverted";
 import { buttonClass } from "@/components/ui/button";
 import { ChartFrame } from "@/components/ui/chart-frame";
 import { Empty } from "@/components/ui/empty";
@@ -79,9 +81,9 @@ async function Month({ month, today, months }: { month: string; today: string; m
     );
   }
   const have = months.map((x) => x.month);
-  const [{ rows }, balance, { categories: cats }, counts] = await Promise.all([
+  const [{ rows, missing }, balance, { categories: cats }, counts] = await Promise.all([
     // Three months either side: what "usual" may rest on.
-    backendJson<{ rows: SpendRow[] }>(`/v1/spending?from=${addMonths(month, -3)}&to=${addMonths(month, 3)}`),
+    backendJson<{ rows: SpendRow[]; missing: Missing[] }>(`/v1/spending?from=${addMonths(month, -3)}&to=${addMonths(month, 3)}`),
     backendJson<{ days: { day: string; balance: string }[]; accounts: number; left: number }>(`/v1/bookings/balance?month=${month}`),
     categories(),
     backendJson<BookingCounts>(`/v1/booking-counts?month=${month}`),
@@ -96,6 +98,7 @@ async function Month({ month, today, months }: { month: string; today: string; m
     pct === null ? "Nothing was spent in the usual months." : Math.abs(pct) < 4 ? "About usual." : `${Math.abs(pct)} % ${pct > 0 ? "more" : "less"} than usual.`;
   const to = (path: string, extra = "") => monthHref(path, extra, month, today);
   const short = name.replace(/ \d{4}$/, "");
+  const leftOf = (months: string[], kinds: string[]) => missingIn(missing, months, kinds, cats);
 
   return (
     <div className="grid gap-4 md:gap-5 lg:grid-cols-12">
@@ -116,6 +119,14 @@ async function Month({ month, today, months }: { month: string; today: string; m
         )}
         {s.unconfirmed > 0 && <p className="mt-1 text-sm text-muted-foreground">Includes {money(s.unconfirmed)} that is not on a statement yet.</p>}
         {s.uncategorised > 0 && <p className="mt-1 text-sm text-muted-foreground">Includes {money(s.uncategorised)} that has no category yet.</p>}
+        <LeftOut
+          className="mt-2"
+          lines={[
+            { label: "Spending", spending: true, items: leftOf([month], ["expense"]) },
+            { label: "Income", items: leftOf([month], ["income"]) },
+            { label: "Usual months", spending: true, items: leftOf(s.base, ["expense"]) },
+          ]}
+        />
       </Section>
 
       <Section className="lg:col-span-4" title="Insights">

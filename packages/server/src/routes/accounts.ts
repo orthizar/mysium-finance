@@ -17,10 +17,11 @@ const isAdmin = async (c: Parameters<typeof dbOf>[0], ctx: Ctx) => {
   return r[0]?.role === "admin";
 };
 
-type Acct = { id: string; number: string; kind: string; privateTo: string | null };
+type Acct = { id: string; number: string; currency: string; kind: string; privateTo: string | null };
 const present = (a: Acct, ctx: Ctx, admin: boolean, transactionCount: number) => ({
   id: a.id,
   number: a.number,
+  currency: a.currency,
   kind: a.kind,
   private: a.privateTo !== null,
   mine: a.privateTo === ctx.userId,
@@ -40,13 +41,14 @@ export function accountRoutes() {
       .select({
         id: accounts.id,
         number: accounts.number,
+        currency: accounts.currency,
         kind: accounts.kind,
         privateTo: accounts.privateTo,
         n: q<number>`(select count(*)::int from ${transactions} where ${transactions.accountId} = ${accounts.id} and ${visible(transactions, ctx)})`,
       })
       .from(accounts)
       .where(visible(accounts, ctx))
-      .orderBy(asc(accounts.number), asc(accounts.id));
+      .orderBy(asc(accounts.number), asc(accounts.currency));
     return c.json({ accounts: rows.map((r) => present(r, ctx, admin, r.n)) });
   });
 
@@ -74,7 +76,7 @@ export function accountRoutes() {
     await lockReparse(dbOf(c), ctx.householdId); // before the privacy lock, as deleting a file does
     await lockPrivacy(txOf(c), ctx.householdId);
     const d = dbOf(c);
-    const [a] = await d.select({ id: accounts.id, number: accounts.number, kind: accounts.kind, privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.id, id), visible(accounts, ctx))).for("update");
+    const [a] = await d.select({ id: accounts.id, number: accounts.number, currency: accounts.currency, kind: accounts.kind, privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.id, id), visible(accounts, ctx))).for("update");
     if (!a) return fail(c, "not_found");
     const admin = await isAdmin(c, ctx);
     if (want === (a.privateTo !== null)) return fail(c, "no_change");

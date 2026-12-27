@@ -293,7 +293,13 @@ from zero). The rate of a booking is the newest within the 10 days up to and inc
 among the rates members entered (`fx_rates`, `PUT /v1/fx/rates`; CHF per one unit) and the synced
 daily history (`fx_history`, instance-wide, read-only to members), where a synced rate is dated by
 its publication; on the same day the entered rate wins. An entered rate is shared, or private to its
-author and then converts only that member's private bookings. No total reads the view yet.
+author and then converts only that member's private bookings.
+
+Every franc total reads the view and returns what it left out as `unconverted`
+(`[{ currency, amount, count }]`, each in its own currency). A booking netted with a payback (or an
+expense with its paybacks) is left out as a whole when one of them has no rate. A test
+(`totals-read-francs.test.ts`) fails the build on a sum over `transactions.amount`; a sum within one
+account says `own currency`.
 
 **Sync** (`packages/server/src/fx-job.ts`, `FX_SYNC`, `FX_API_URL`, `FX_PROVIDER`). One `fx-sync`
 job for the instance, queued by the worker daily and after an import with older dates, only while

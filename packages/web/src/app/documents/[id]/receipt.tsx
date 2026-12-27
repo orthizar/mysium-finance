@@ -6,7 +6,7 @@ import type { Category } from "@/lib/categories";
 import { call } from "@/lib/call";
 import { buttonClass } from "@/components/ui/button";
 import { Section } from "@/components/ui/section";
-import { day, inCurrency } from "@/lib/format";
+import { day, money } from "@/lib/format";
 import { CANNOT_READ, receiptError, toRappen, toText, type Data } from "@/lib/receipt";
 
 const field = "min-h-11 min-w-0 rounded-lg border border-input bg-card px-2 text-base";
@@ -127,7 +127,7 @@ function Split({ fileId, data, categories, busy, send }: { fileId: string; data:
             className={`${field} w-44`}
           />
         </label>
-        {!adds && <p role="status" className="text-sm text-critical">Lines add up to {inCurrency(sum, r.currency)}{totalRappen !== null && `, the total is ${inCurrency(totalRappen, r.currency)}`}.</p>}
+        {!adds && <p role="status" className="text-sm text-critical">Lines add up to {money(sum, false, r.currency)}{totalRappen !== null && `, the total is ${money(totalRappen, false, r.currency)}`}.</p>}
         {!applied && (
           <div className="space-y-1">
             <p id="booking-label" className="text-sm font-medium">Booking</p>
@@ -137,7 +137,7 @@ function Split({ fileId, data, categories, busy, send }: { fileId: string; data:
                 <label key={c.id} className="flex min-h-11 items-center gap-3 text-sm">
                   <input type="radio" name="booking" checked={chosen === c.id} onChange={() => setChosen(c.id)} className="size-4" />
                   <span className="min-w-0 flex-1 truncate">{day(c.booking_date)} · {c.counterparty || c.text}{c.private && " · private"}</span>
-                  <span className="tabular-nums">{inCurrency(c.amount, c.currency)}</span>
+                  <span className="tabular-nums">{money(c.amount, false, c.currency)}</span>
                 </label>
               ))}
             </div>

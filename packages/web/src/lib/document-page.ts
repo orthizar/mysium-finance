@@ -129,8 +129,8 @@ export function countingNote({ kind, archived, evidence, booked }: { kind: strin
 const MONEY_FIELD = /^(opening \+ bookings = closing|(sum of all entries|net of entries|credit sum|debit sum) matches file|Ziffer \d+ subtotal = its lines|certificate \d+ repeats (gross|net) \(\d+\))$/;
 
 /** A failed check's figure, by its unit. A check stored without one (until the document is read again) is judged by kind and name. */
-export function checkFigure(c: { name: string; expected: number; actual: number; unit?: "money" | "count"; kind?: "total" | "field" }, v: number): string {
-  if (c.unit) return c.unit === "money" ? money(v) : String(v);
+export function checkFigure(c: { name: string; expected: number; actual: number; unit?: "money" | "count"; kind?: "total" | "field" }, v: number, currency?: string): string {
+  if (c.unit) return c.unit === "money" ? money(v, false, currency) : String(v);
   const flag = [c.expected, c.actual].every((x) => x === 0 || x === 1);
-  return (c.kind === "total" && !flag) || MONEY_FIELD.test(c.name) ? money(v) : String(v);
+  return (c.kind === "total" && !flag) || MONEY_FIELD.test(c.name) ? money(v, false, currency) : String(v);
 }

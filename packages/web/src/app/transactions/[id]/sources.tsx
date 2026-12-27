@@ -6,7 +6,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/ui/section";
 import { call, saveError } from "@/lib/call";
-import { day, inCurrency } from "@/lib/format";
+import { day, money } from "@/lib/format";
 import { FROM_FILE, HELD_TEXT, SOURCE_LABEL, type Held, type SourceRow } from "@/lib/sources";
 
 interface Line { id: string; booking_date: string; amount: string; currency: string; text: string; counterparty: string | null }
@@ -48,7 +48,7 @@ export function Sources({ booking, sources, merge, held, unconfirmed }: { bookin
             <li key={s.id} className="py-2 text-sm">
               <div className="flex items-baseline gap-3">
                 <span className="flex-1 font-medium">{SOURCE_LABEL[s.kind] ?? s.kind}</span>
-                <span className="tabular-nums">{inCurrency(s.amount, s.currency)}</span>
+                <span className="tabular-nums">{money(s.amount, false, s.currency)}</span>
               </div>
               <p className="break-words text-muted-foreground">
                 {[s.merchant, `${FROM_FILE.includes(s.kind) ? "booked " : ""}${day(s.date)}${s.occurred_at ? `, ${time(s.occurred_at)}` : ""}`, s.purchase_date && s.purchase_date !== s.date ? `bought ${day(s.purchase_date)}` : "", s.card].filter(Boolean).join(" · ")}
@@ -75,7 +75,7 @@ export function Sources({ booking, sources, merge, held, unconfirmed }: { bookin
                       <span className="flex-1 truncate">
                         {day(l.booking_date)} · {l.counterparty || l.text}
                       </span>
-                      <span className="tabular-nums">{inCurrency(l.amount, l.currency)}</span>
+                      <span className="tabular-nums">{money(l.amount, false, l.currency)}</span>
                     </button>
                   </li>
                 ))}

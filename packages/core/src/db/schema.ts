@@ -509,6 +509,12 @@ export const receiptParts = pgView("receipt_parts", {
   before: rappen("before").notNull(),
 }).existing();
 
+/** 029: every booking's value in francs, null without a rate (a security_invoker view: RLS applies). Every total reads it. */
+export const transactionsChf = pgView("transactions_chf", {
+  id: uuid().notNull(),
+  amountChf: rappen("amount_chf"),
+}).existing();
+
 // 025_suggestions: what a model suggests, held for review; never read into bookings or totals
 export const suggestions = pgTable(
   "suggestions",

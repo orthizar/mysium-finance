@@ -64,9 +64,9 @@ export function Extraction({ fileId, data }: { fileId: string; data: ExtractionD
           </p>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
             <dt className="text-muted-foreground">Opening balance</dt>
-            <dd className="tabular-nums">{money(s.opening)}</dd>
+            <dd className="tabular-nums">{money(s.opening, false, s.currency)}</dd>
             <dt className="text-muted-foreground">Closing balance</dt>
-            <dd className="tabular-nums">{money(s.closing)}</dd>
+            <dd className="tabular-nums">{money(s.closing, false, s.currency)}</dd>
             <dt className="text-muted-foreground">Currency</dt>
             <dd>{s.currency}</dd>
           </dl>
@@ -84,7 +84,7 @@ export function Extraction({ fileId, data }: { fileId: string; data: ExtractionD
                   <p className="break-words">{b.text}</p>
                   <p className="text-xs text-muted-foreground">{b.date ? day(b.date) : "no date read"}</p>
                 </div>
-                <span className="shrink-0 tabular-nums">{money(b.amount)}</span>
+                <span className="shrink-0 tabular-nums">{money(b.amount, false, s.currency)}</span>
               </li>
             ))}
           </ul>
