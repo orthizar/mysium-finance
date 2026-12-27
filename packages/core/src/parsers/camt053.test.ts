@@ -60,15 +60,11 @@ test("several statements per file are gated independently", () => {
   expect([r[1]!.opening, r[1]!.closing]).toEqual([-5000, -3000]);
 });
 
-test("pending entries are ignored; foreign currency and missing balances fail", () => {
+test("pending entries are ignored; missing balances fail", () => {
   const pend = stmt("CH9300762011623852957", bal("OPBD", "10.00", "CRDT", "2025-01-01"), bal("CLBD", "10.00", "CRDT", "2025-01-31"), [
     ntry("5.00", "DBIT", "2025-01-05", "Pizzeria Roma", "", "PDNG"),
   ]);
   expect(parseCamt053(doc(pend))[0]!.reconciled).toBe(true);
-  const eur = stmt("CH9300762011623852957", bal("OPBD", "10.00", "CRDT", "2025-01-01", "EUR"), bal("CLBD", "10.00", "CRDT", "2025-01-31", "EUR"), []);
-  expect(parseCamt053(doc(eur))[0]!.reconciled).toBe(false);
-  // The failing check names the reason, since the review screen shows only check names.
-  expect(parseCamt053(doc(eur))[0]!.checks.find((c) => !c.ok)!.name).toMatch(/CHF.*not supported/);
   const none = stmt("CH9300762011623852957", "", "", []);
   expect(parseCamt053(doc(none))[0]!.reconciled).toBe(false);
 });
@@ -220,4 +216,24 @@ test("every check says whether its figures are money or a count", () => {
   expect(units.get("opening + entries = closing")).toBe("money");
   expect(units.get("account found")).toBe("count");
   expect(units.get("every date readable")).toBe("count");
+});
+
+const inCurrency = (xml: string, ccy: string) => xml.replaceAll('Ccy="CHF"', `Ccy="${ccy}"`);
+
+test.each(["EUR", "USD", "GBP"] as const)("a %s statement reconciles in its own currency", (ccy) => {
+  const [s] = parseCamt053(inCurrency(doc(ok), ccy));
+  expect(s!.reconciled).toBe(true);
+  expect(s!.currency).toBe(ccy);
+  expect(s!.txns.map((t) => t.currency)).toEqual([ccy, ccy, ccy]);
+  expect([s!.opening, s!.closing]).toEqual([100000, 80525]);
+});
+
+test("a currency outside the list, or two in one statement, does not reconcile", () => {
+  const unsupported = parseCamt053(inCurrency(doc(ok), "JPY"))[0]!;
+  const entries = parseCamt053(doc(ok).replace('<Ntry><Amt Ccy="CHF">', '<Ntry><Amt Ccy="EUR">'))[0]!;
+  const balances = parseCamt053(doc(ok).replace('<Amt Ccy="CHF">', '<Amt Ccy="EUR">'))[0]!;
+  for (const s of [unsupported, entries, balances]) {
+    expect(s.reconciled).toBe(false);
+    expect(s.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["balances and entries share one supported currency (CHF, EUR, USD, GBP)"]);
+  }
 });

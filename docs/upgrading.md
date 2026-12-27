@@ -9,6 +9,15 @@ Once migration 028 has run, an older image can no longer import statements: it e
 per number, and the constraint it relies on is gone. Going back means restoring the backup, also
 while every account is still in CHF.
 
+## Statements in EUR, USD and GBP are read
+
+camt.053 statements in EUR, USD or GBP are booked, in an account of their own per currency. Parser
+versions change with this: a foreign statement that waits in review needs no new upload, open it and
+press **Read again**.
+
+Once a foreign statement is booked, an older image would add its amounts to francs, so this is a
+breaking upgrade: going back means restoring the backup.
+
 ## CSV export has three amount columns
 
 The bookings export now ends in `Amount,Currency,Amount CHF` (the last one empty without a rate).

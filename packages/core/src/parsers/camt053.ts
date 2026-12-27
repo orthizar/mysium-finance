@@ -1,3 +1,4 @@
+import { isCurrency } from "../currency";
 import { check, sum, total, type Check, type ParsedStatement, type ParsedTxn } from "./common";
 import type { Parser } from "./contract";
 import { all, decodeXml, one, parseXml, val, type XmlNode } from "./xml";
@@ -65,6 +66,9 @@ function statement(st: XmlNode): ParsedStatement {
   const opening = op && amount(op);
   const closing = cl && amount(cl);
 
+  // The account is in what its balances say; an entry in another currency fails a check below.
+  const stated = closing?.ccy ?? opening?.ccy;
+  const currency = isCurrency(stated) ? stated : "CHF";
   const txns: ParsedTxn[] = [];
   const ccys = new Set<string>();
   let unreadable = 0;
@@ -95,7 +99,7 @@ function statement(st: XmlNode): ParsedStatement {
       val(e, "AddtlNtryInf"),
       reversal ? "Reversal" : undefined,
     ].filter((s): s is string => !!s && s !== text);
-    txns.push({ date: d, valueDate: day(one(e, "ValDt")), amount: a.value, currency: "CHF", text, details, boxes: [] });
+    txns.push({ date: d, valueDate: day(one(e, "ValDt")), amount: a.value, currency, text, details, boxes: [] });
   }
 
   const nb = val(one(st, "TxsSummry", "TtlNtries"), "NbOfNtries");
@@ -112,8 +116,8 @@ function statement(st: XmlNode): ParsedStatement {
     check("every date readable", 0, badDates, "count"),
     // The file's own entry count must be matched, and a non-empty statement must not parse to nothing.
     ...(declared === undefined ? [] : [check("entry count matches file", declared, all(st, "Ntry").length, "count"), check("entries parsed", declared > 0 ? 1 : 0, txns.length > 0 || declared === 0 ? 1 : 0, "count")]),
-    // The model holds CHF only; a foreign-currency account must not be summed as francs.
-    check("account is in CHF (other currencies are not supported)", 1, [opening?.ccy, closing?.ccy, ...ccys].every((c) => c === "CHF") ? 1 : 0, "count"),
+    // One account is one currency: a statement that mixes them, or names one outside the list, must not be summed.
+    check("balances and entries share one supported currency (CHF, EUR, USD, GBP)", 1, isCurrency(stated) && [opening?.ccy, closing?.ccy, ...ccys].every((c) => c === undefined || c === stated) ? 1 : 0, "count"),
     ...summaryChecks(one(st, "TxsSummry"), raw),
   ];
   if (opening && closing) checks.push(total("opening + entries = closing", closing.value, opening.value + sum(txns.map((t) => t.amount)), "money"));
@@ -121,6 +125,8 @@ function statement(st: XmlNode): ParsedStatement {
   return {
     kind: "account",
     account,
+    // Absent means CHF, so franc statements read as before.
+    ...(currency === "CHF" ? {} : { currency }),
     periodStart: frm ?? opDay ?? dates[0],
     periodEnd: to ?? clDay ?? dates.at(-1),
     opening: opening?.value ?? 0,
