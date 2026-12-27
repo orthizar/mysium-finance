@@ -1,5 +1,5 @@
 import { wordLines, type PdfText } from "../../../pdf";
-import { box, check, isoDate, rappen, sum, text, total, type Check, type ParsedStatement, type ParsedTxn } from "../../common";
+import { box, check, francsOnly, isoDate, namesForeign, rappen, sum, text, total, type Check, type ParsedStatement, type ParsedTxn } from "../../common";
 import { detector, type Parser } from "../../contract";
 
 /**
@@ -72,6 +72,8 @@ export function parseKk(pdf: PdfText): ParsedStatement {
   let prepaid = false;
   const periods = new Set<string>();
   const accounts = new Set<string>();
+  /** Headings naming another currency: the card's account or its amount column is then not in francs. */
+  let foreign = 0;
 
   for (const line of wordLines(pdf.words)) {
     const lt = text(line);
@@ -91,6 +93,7 @@ export function parseKk(pdf: PdfText): ParsedStatement {
 
     if (/^Ihre Zahlungen/.test(lt)) section = "payments";
     else if (/^Transaktionen\b/.test(lt)) section = "txns";
+    if ((/Betrag in |Währung/.test(lt) || (section === "none" && /Saldo|Kartenkonto/.test(lt))) && namesForeign(lt)) foreign++;
     if (/Betrag in CHF/.test(lt)) {
       amountX = line.find((w) => /Betrag/.test(w.text))!.x0;
       continue;
@@ -157,6 +160,7 @@ export function parseKk(pdf: PdfText): ParsedStatement {
   // Only the first summary is read: another bill's lines would be booked under it.
   const bills = Math.max(periods.size, accounts.size);
   if (bills > 1) checks.push(check("one bill per document", 1, bills, "count"));
+  checks.push(...francsOnly(foreign));
   // A credit card balance is debt (stored negative); a prepaid balance is money held.
   return {
     kind: "card",

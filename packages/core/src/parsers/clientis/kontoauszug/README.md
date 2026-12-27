@@ -32,6 +32,9 @@ only (below it are payees). The period line is required and every booking must f
 of 0.00 move no money and are not bookings. A scan is never booked by itself. The table reader is
 shared (`../../bank-statement.ts`).
 
+Francs only: a heading, title or balance line that names another currency fails a check, so that a
+foreign statement is never booked as francs.
+
 ## Tolerances
 
 None.

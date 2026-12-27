@@ -104,6 +104,17 @@ export const check = (name: string, expected: number, actual: number, unit: Unit
 /** A check against a figure the document itself prints. The host requires one (host.ts). */
 export const total = (name: string, expected: number, actual: number, unit: Unit): Check => ({ ...check(name, expected, actual, unit), kind: "total" });
 
+const CODES = "EUR|USD|GBP|JPY|CAD|AUD|NZD|SEK|NOK|DKK|PLN|CZK|HUF|CNY|HKD|SGD|ZAR|TRY|THB|MXN|AED";
+const FOREIGN = new RegExp(`(?<![A-Za-z])(${CODES})(?![A-Za-z])|[€£]`);
+/** The same where a scan letter-spaced the line or glued the code to its label ("SaldoEUR", "E U R - K o n t o"). */
+const GLUED = new RegExp(`(?:Sa[lt]do|Währung|Gutschrift|Belastung|Lastschrift|Konto)(?:in)?[(:-]?(?:${CODES})|(?:${CODES})-?Konto`);
+
+/** Whether a heading, title or balance line names another currency than francs. Never ask it of a booking's text. */
+export const namesForeign = (line: string) => FOREIGN.test(line) || GLUED.test(line.replace(/\s/g, ""));
+
+/** For a parser that reads francs only: another currency's statement must not be booked as francs. */
+export const francsOnly = (named: number): Check[] => (named ? [check("no currency but francs named", 0, named, "count")] : []);
+
 export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 /** An investment event from a fund document. Units and prices are decimals; money is Rappen. */
