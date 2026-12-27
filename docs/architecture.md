@@ -157,7 +157,12 @@ any order:
 - It pairs one event with one line only when that is certain: one of each, or events and lines that
   cannot be told apart.
 - A row with `held` set is listed and not counted: `duplicate` (lines could be it, not guessed),
-  `uncovered` (statements cover its days up to 7 after and do not contain it), `foreign` (not CHF).
+  `uncovered` (statements cover its days up to 7 after and do not contain it), `foreign` (not in
+  the currency of its account).
+- A card is assigned to a number. The event goes to that number's account in the event's currency
+  ([RFC 0012](rfcs/0012-foreign-currency-accounts.md)); the person may still merge it into a line
+  of the same number in another currency. Receipts and payment confirmations are matched only with
+  bookings of their own currency.
 - A line dated before the purchase is never taken without the person.
 - The person merges, splits, keeps or deletes. Splitting or keeping ends automatic matching; a
   merged line is remembered by its dedupe key and taken again when its file is read again.
@@ -279,6 +284,36 @@ follows. `price_households_due`, a `security definer` function returning househo
 it finds them. A failed fetch keeps the last price and is shown per coin; old prices are marked stale.
 Unit prices are exact decimals in CHF; a value is `round(units × price × 100)` in SQL, integer Rappen.
 Prices never create bookings.
+
+## Exchange rates
+
+RFC 0012. Amounts stay in their account's currency; francs are computed when read, by the view
+`transactions_chf` (migration 030, `amount_chf` null without a rate, rounded per booking half away
+from zero). The rate of a booking is the newest within the 10 days up to and including its date,
+among the rates members entered (`fx_rates`, `PUT /v1/fx/rates`; CHF per one unit) and the synced
+daily history (`fx_history`, instance-wide, read-only to members), where a synced rate is dated by
+its publication; on the same day the entered rate wins. An entered rate is shared, or private to its
+author and then converts only that member's private bookings.
+
+Every franc total reads the view and returns what it left out as `unconverted`
+(`[{ currency, amount, count }]`, each in its own currency). A booking netted with a payback (or an
+expense with its paybacks) is left out as a whole when one of them has no rate. A test
+(`totals-read-francs.test.ts`) fails the build on a sum over `transactions.amount`; a sum within one
+account says `own currency`.
+
+Balances stay in their account's currency; the franc total converts each at its own day's rate
+(`fx_rate_on`, migration 033, which the view uses too), so franc balances do not add up from the
+bookings. An account without a rate on a day shown is left out of the whole line and named.
+
+**Sync** (`packages/server/src/fx-job.ts`, `FX_SYNC`, `FX_API_URL`, `FX_PROVIDER`). One `fx-sync`
+job for the instance, queued by the worker daily and after an import with older dates, only while
+there is foreign money. The worker runs it in a loop beside the job loop. It learns the earliest day
+per currency through `fx_needs()` (currency and date, nothing else), asks Frankfurter for the days
+not yet stored, newest first, a year per request and 12 requests per run (the rest follows with the
+next run), and never changes a stored day. A day is stored once the answer holds a publication on or
+after it, and only with one at most 9 days older. A failed, malformed or empty answer stores nothing,
+does not stop the other ranges, is retried by the queue and is listed on the jobs screen for people
+with foreign money; they cannot retry it themselves, since it is the instance's.
 
 ## Categorising
 
@@ -511,8 +546,14 @@ In those spending aggregates a linked payback nets its expense, and unlinked mon
 expense category counts as a refund in that category. Uncategorised money in is neither spending
 nor income until someone categorises or links it.
 
+An account is one number in one currency (RFC 0012; CHF unless a parse says otherwise; a currency a
+document lists and never used opens none, but covers an existing or later one for that period), and its
+privacy is the number's: a new currency of a known number takes that number's `private_to`, and the
+switch moves all of them. A dedupe key names the account as `<number>`, or `<number>/EUR` outside
+francs.
+
 Writers set `household_id` and copy `private_to`: from the account to its statements and bookings
-(a new account takes the file's), from the file to the evidence rows (trades, holdings, fees). A
+(a new number takes the file's), from the file to the evidence rows (trades, holdings, fees). A
 file records who uploaded it (`files.uploaded_by`: the web upload's user, the ingest token's user,
 inherited by ZIP entries; null for files stored before 008). A file may feed a private account only
 when its uploader is that account's person, and then it becomes private to them; shared accounts
@@ -591,7 +632,7 @@ What fails closed at each wrong step (the process exits, nothing is half-applied
 |---|---|
 | `DATABASE_URL` is still the old superuser (or any BYPASSRLS role) | backend and worker, before anything else: `refusing to start: database role "finance" is a superuser or has BYPASSRLS, so row-level security would not apply. Connect as finance_app (docs/architecture.md, Row-level security).` |
 | The backend or worker starts on a database that was not migrated (migration skipped) | `refusing to start: cannot read schema_migrations (permission denied for table schema_migrations); the database is not migrated for this version. Run the migrate service first (docs/architecture.md, Row-level security).` On a partly migrated database: `refusing to start: the database is not fully migrated (missing 009_households_rls.sql). Run the migrate service first (...)`. Compose never starts them without a completed `migrate`. |
-| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '010_household_management.sql', '018_reparse_keeps_user_data.sql', '023_prices.sql', '024_receipts.sql', '025_suggestions.sql', '026_booking_sources.sql');` as the superuser and migrate once more with the superuser (all are idempotent; 009 revokes every grant, so the later migrations that grant must run again after it). |
+| Roles created after 009 ran (it printed a warning and created no policies), or `DATABASE_URL` names another role | `refusing to start: no row-level security policy applies to the database role "finance_app". Connect as finance_app, and create the roles before migration 009 (docs/architecture.md, Row-level security).` Fix: `delete from schema_migrations where name in ('009_households_rls.sql', '010_household_management.sql', '018_reparse_keeps_user_data.sql', '023_prices.sql', '024_receipts.sql', '025_suggestions.sql', '026_booking_sources.sql', '030_fx_rates.sql', '031_fx_needs.sql', '033_fx_rate_on.sql');` as the superuser and migrate once more with the superuser (all are idempotent; 009 revokes every grant, so the later migrations that grant must run again after it). |
 | Migrating as `finance_owner` before the tables were handed over (the default `migrate` service on an old volume) | `[migrate] failed: permission denied for table schema_migrations`, exit code 1; nothing is applied and `docker compose up` stops with `service "migrate" didn't complete successfully`. |
 | `DATABASE_MIGRATE_URL` unset in the migrate service | `[migrate] DATABASE_MIGRATE_URL is not set: it names the schema owner (finance_owner), docs/architecture.md, Row-level security`, exit code 1. |
 | `docker compose up` on an old volume before the roles exist | `[migrate] failed: password authentication failed for user "finance_owner"`, exit code 1. |
@@ -631,7 +672,7 @@ queue itself (`jobs`, ids not finances) has no RLS.
 
 **Policies** (migration 009; `app_household()` and `app_user()` read the settings and are null when unset, so an unset context matches no row):
 
-- tables with `private_to` (files, accounts, statements, transactions, trades, holdings, fees, receipts):
+- tables with `private_to` (files, accounts, statements, transactions, trades, holdings, fees, receipts, fx_rates):
   `household_id = app_household() and (private_to is null or private_to = app_user())`;
 - rules, budgets, goals, reimbursements, parses, prices and their fetch status: `household_id = app_household()`;
 - suggestions (migration 025): the household's, and only where the file and booking they are about are visible;

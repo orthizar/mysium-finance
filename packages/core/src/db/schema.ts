@@ -158,12 +158,14 @@ export const accounts = pgTable(
     name: text(),
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
+    /** 029 (RFC 0012): one account per number and currency; `private_to` is a property of the number. */
+    currency: text().notNull().default("CHF"),
   },
   (t) => [
     foreignKey({ name: "accounts_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "accounts_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     check("accounts_kind_check", sql`${t.kind} in ('account', 'card')`),
-    unique("accounts_household_id_number_key").on(t.householdId, t.number),
+    unique("accounts_household_id_number_currency_key").on(t.householdId, t.number, t.currency),
   ],
 );
 
@@ -507,6 +509,12 @@ export const receiptParts = pgView("receipt_parts", {
   before: rappen("before").notNull(),
 }).existing();
 
+/** 030: every booking's value in francs, null without a rate (a security_invoker view: RLS applies). Every total reads it. */
+export const transactionsChf = pgView("transactions_chf", {
+  id: uuid().notNull(),
+  amountChf: rappen("amount_chf"),
+}).existing();
+
 // 025_suggestions: what a model suggests, held for review; never read into bookings or totals
 export const suggestions = pgTable(
   "suggestions",
@@ -615,6 +623,44 @@ export const priceStatus = pgTable(
   (t) => [
     primaryKey({ name: "price_status_pkey", columns: [t.householdId, t.instrument] }),
     foreignKey({ name: "price_status_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }).onDelete("cascade"),
+  ],
+);
+
+// 030_fx_rates (RFC 0012): CHF per one unit of a foreign currency, as exact decimals. A member's own
+// rates, and the synced history of the whole instance. The view `transactions_chf` applies them.
+export const fxRates = pgTable(
+  "fx_rates",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    householdId: uuid("household_id").notNull(),
+    privateTo: uuid("private_to"),
+    currency: text().notNull(),
+    asOf: date("as_of", { mode: "string" }).notNull(),
+    rate: numeric({ precision: 20, scale: 10 }).notNull(),
+  },
+  (t) => [
+    foreignKey({ name: "fx_rates_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
+    foreignKey({ name: "fx_rates_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
+    check("fx_rates_currency_check", sql`${t.currency} <> 'CHF'`),
+    check("fx_rates_rate_check", sql`${t.rate} > 0`),
+    unique("fx_rates_day_key").on(t.householdId, t.currency, t.asOf, t.privateTo).nullsNotDistinct(),
+  ],
+);
+
+/** One row per currency and calendar day; `publishedOn` is the day the source published the rate (earlier over weekends and holidays). */
+export const fxHistory = pgTable(
+  "fx_history",
+  {
+    currency: text().notNull(),
+    date: date({ mode: "string" }).notNull(),
+    rate: numeric({ precision: 20, scale: 10 }).notNull(),
+    publishedOn: date("published_on", { mode: "string" }).notNull(),
+    provider: text().notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "fx_history_pkey", columns: [t.currency, t.date] }),
+    check("fx_history_rate_check", sql`${t.rate} > 0`),
+    check("fx_history_published_check", sql`${t.publishedOn} <= ${t.date}`),
   ],
 );
 

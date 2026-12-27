@@ -124,7 +124,9 @@ exports[`static and read routes 1`] = `
           "statement": "Income was CHF 7025.00; overspent CHF 49993052.90.",
         },
       ],
+      "missing": [],
       "month": "2025-03",
+      "unconverted": [],
     },
     "status": 200,
   },
@@ -139,12 +141,14 @@ exports[`static and read routes 1`] = `
       "transactions": [
         {
           "amount": "-555",
+          "amount_chf": "-555",
           "booking_date": "2025-03-26T00:00:00.000Z",
           "category_confidence": null,
           "category_hint": null,
           "category_id": null,
           "category_source": null,
           "counterparty": null,
+          "currency": "CHF",
           "id": "<id1>",
           "merchant": null,
           "private": false,
@@ -152,12 +156,14 @@ exports[`static and read routes 1`] = `
         },
         {
           "amount": "-1234",
+          "amount_chf": "-1234",
           "booking_date": "2025-03-25T00:00:00.000Z",
           "category_confidence": null,
           "category_hint": null,
           "category_id": "other.uncategorised",
           "category_source": null,
           "counterparty": "Kiosk Nord",
+          "currency": "CHF",
           "id": "<id2>",
           "merchant": null,
           "private": false,
@@ -204,6 +210,7 @@ exports[`static and read routes 1`] = `
           "spent": "1789",
         },
       ],
+      "missing": [],
       "rows": [
         {
           "amount": "-3000",
@@ -255,6 +262,7 @@ exports[`static and read routes 1`] = `
         },
       ],
       "to": "2025-03",
+      "unconverted": [],
     },
     "status": 200,
   },
@@ -269,6 +277,7 @@ exports[`static and read routes 1`] = `
       "candidates": [],
       "linked": [],
       "merge": [],
+      "share": null,
       "sources": [
         {
           "amount": "-1234",
@@ -288,6 +297,7 @@ exports[`static and read routes 1`] = `
         "account_id": "<id7>",
         "account_kind": "account",
         "amount": "-1234",
+        "amount_chf": "-1234",
         "booking_date": "2025-03-25T00:00:00.000Z",
         "boxes": [],
         "category_confidence": null,
@@ -317,20 +327,28 @@ exports[`static and read routes 1`] = `
       "candidates": [
         {
           "amount": "2500",
+          "amount_chf": "2500",
           "booking_date": "2025-03-22T00:00:00.000Z",
           "counterparty": null,
+          "currency": "CHF",
           "id": "<id10>",
         },
       ],
       "linked": [
         {
           "amount": "4000",
+          "amount_chf": "4000",
           "booking_date": "2025-03-20T00:00:00.000Z",
           "counterparty": null,
+          "currency": "CHF",
           "id": "<id9>",
         },
       ],
       "merge": [],
+      "share": {
+        "amount": "-6000",
+        "currency": "CHF",
+      },
       "sources": [
         {
           "amount": "-10000",
@@ -350,6 +368,7 @@ exports[`static and read routes 1`] = `
         "account_id": "<id7>",
         "account_kind": "account",
         "amount": "-10000",
+        "amount_chf": "-10000",
         "booking_date": "2025-03-10T00:00:00.000Z",
         "boxes": [],
         "category_confidence": null,
@@ -379,6 +398,7 @@ exports[`static and read routes 1`] = `
       "candidates": [],
       "linked": [],
       "merge": [],
+      "share": null,
       "sources": [
         {
           "amount": "4000",
@@ -398,6 +418,7 @@ exports[`static and read routes 1`] = `
         "account_id": "<id7>",
         "account_kind": "account",
         "amount": "4000",
+        "amount_chf": "4000",
         "booking_date": "2025-03-20T00:00:00.000Z",
         "boxes": [],
         "category_confidence": null,
@@ -436,8 +457,10 @@ exports[`static and read routes 1`] = `
   "other owner spending": {
     "from": "2024-12",
     "merchants": [],
+    "missing": [],
     "rows": [],
     "to": "2025-03",
+    "unconverted": [],
   },
 }
 `;
@@ -513,20 +536,28 @@ exports[`writes: category, rules, budgets, goals, reimbursements, recategorise 1
     "candidates": [
       {
         "amount": "2500",
+        "amount_chf": "2500",
         "booking_date": "2025-03-22T00:00:00.000Z",
         "counterparty": null,
+        "currency": "CHF",
         "id": "<id7>",
       },
     ],
     "linked": [
       {
         "amount": "4000",
+        "amount_chf": "4000",
         "booking_date": "2025-03-20T00:00:00.000Z",
         "counterparty": null,
+        "currency": "CHF",
         "id": "<id6>",
       },
     ],
     "merge": [],
+    "share": {
+      "amount": "-6000",
+      "currency": "CHF",
+    },
     "sources": [
       {
         "amount": "-10000",
@@ -546,6 +577,7 @@ exports[`writes: category, rules, budgets, goals, reimbursements, recategorise 1
       "account_id": "<id4>",
       "account_kind": "account",
       "amount": "-10000",
+      "amount_chf": "-10000",
       "booking_date": "2025-03-10T00:00:00.000Z",
       "boxes": [],
       "category_confidence": null,

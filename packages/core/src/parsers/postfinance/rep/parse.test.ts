@@ -105,3 +105,13 @@ test("rep holding two statements of different periods does not reconcile", () =>
   expect(parseRep({ pages, words: jan }).reconciled).toBe(true);
   expect(parseRep({ pages, words: [...jan, ...feb] }).reconciled).toBe(false);
 });
+
+test("rep naming another currency above its table, in its header or on a balance row is not read as francs", () => {
+  const statement = (extra: Word[], head = header(100)): PdfText => ({
+    pages: [{ width: 595, height: 842 }],
+    words: [...head, w("Kontostand", 112, 160, 120), w("1000.00", 480, 520, 120), w("01.12.26", 40, 72, 140), w("Kauf EUR 3.00", 112, 180, 140), w("5.00", 380, 400, 140), w("Kontostand", 112, 160, 160), w("995.00", 484, 520, 160), ...extra],
+  });
+  expect(parseRep(statement([])).reconciled).toBe(true);
+  for (const bad of [statement([w("Währung: EUR", 40, 110, 60)]), statement([w("EUR", 525, 545, 100)]), statement([w("USD", 165, 185, 160)])])
+    expect(parseRep(bad).checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["no currency but francs named"]);
+});

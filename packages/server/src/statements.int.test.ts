@@ -156,6 +156,91 @@ integration("statements", (db) => {
     expect(await counts(sql, owner)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
   });
 
+  test("a EUR camt.053 books into its own account beside the franc one, and only its own currency covers it", async () => {
+    const { sql } = db();
+    const owner = "o-eur";
+    const chf = await addFile(sql, owner, "chf.xml", "camt053", "application/xml", camtJan);
+    const eur = await addFile(sql, owner, "eur.xml", "camt053", "application/xml", camtJan.replaceAll('Ccy="CHF"', 'Ccy="EUR"'));
+    const again = await addFile(sql, owner, "eur2.xml", "camt053", "application/xml", camtJan.replaceAll('Ccy="CHF"', 'Ccy="EUR"').replace("M1", "M2"));
+    for (const id of [chf, eur, again]) await parseFile(sql, id);
+    const got = await sql`select currency, count(*)::int as n from transactions where household_id = ${hid(sql, owner)} group by currency order by currency`;
+    expect(got.map((r) => [r.currency, r.n])).toEqual([["CHF", 3], ["EUR", 3]]);
+    const [p] = await sql`select status, summary from parses where file_id = ${again} and current`;
+    expect(p!.status).toBe("review");
+    const [f] = await sql`select summary from parses where file_id = ${eur} and current`;
+    expect(f!.summary).toMatchObject({ currency: "EUR", opening: 100000, closing: 80525 });
+  });
+
+  test("a CSV mapped as EUR books into the EUR account; a second mapping in francs makes the file ambiguous", async () => {
+    const { sql } = db();
+    const owner = "csv-eur";
+    const call = await routes(sql);
+    expect((await call(owner, "PUT", "/csv-mappings", { ...csvMapping, currency: "EUR" })).status).toBe(200);
+    const id = await addFile(sql, owner, "eur.csv", "csv", "text/csv", csvJan);
+    await parseFile(sql, id);
+    const got = await sql`select currency, count(*)::int as n from transactions where household_id = ${hid(sql, owner)} group by currency`;
+    expect(got.map((r) => [r.currency, r.n])).toEqual([["EUR", 3]]);
+    expect((await call(owner, "PUT", "/csv-mappings", { ...csvMapping, name: "Francs" })).status).toBe(200);
+    await parseFile(sql, id);
+    expect((await parseOf(sql, id)).status).toBe("review");
+    // What was booked stays.
+    expect((await counts(sql, owner)).transactions).toBe(3);
+  });
+
+  const eurMapping = { ...csvMapping, name: "Euro", currency: "EUR" as const };
+  const currencies = async (sql: any, owner: string) => (await sql`select currency, count(*)::int as n from transactions where household_id = ${hid(sql, owner)} group by currency order by currency`).map((r: any) => `${r.currency} ${r.n}`);
+  const reason = async (sql: any, id: string) => (await sql`select error from parses where file_id = ${id} and current`)[0]!.error as string;
+  const pick = (sql: any, id: string, name: string) => sql`update files set csv_mapping = ${name} where id = ${id}`;
+
+  test("a picked mapping that is gone sends the file to review instead of choosing another", async () => {
+    const { sql } = db();
+    const owner = "csv-gone";
+    const call = await routes(sql);
+    await call(owner, "PUT", "/csv-mappings", eurMapping);
+    const id = await addFile(sql, owner, "eur.csv", "csv", "text/csv", csvJan);
+    await pick(sql, id, "Euro");
+    await parseFile(sql, id);
+    await call(owner, "DELETE", "/csv-mappings?name=Euro");
+    await call(owner, "PUT", "/csv-mappings", csvMapping);
+    await parseFile(sql, id);
+    expect((await parseOf(sql, id)).status).toBe("review");
+    expect(await reason(sql, id)).toContain("no longer exists");
+    expect(await currencies(sql, owner)).toEqual(["EUR 3"]);
+  });
+
+  test("with an account of the number in another currency, an unchecked mapping waits for the uploader to pick", async () => {
+    const { sql } = db();
+    const owner = "csv-ask";
+    const call = await routes(sql);
+    await parseFile(sql, await addFile(sql, owner, "eur.xml", "camt053", "application/xml", camtFeb.replaceAll('Ccy="CHF"', 'Ccy="EUR"')));
+    await call(owner, "PUT", "/csv-mappings", csvMapping);
+    const id = await addFile(sql, owner, "jan.csv", "csv", "text/csv", csvJan);
+    await parseFile(sql, id);
+    expect((await parseOf(sql, id)).status).toBe("review");
+    expect(await reason(sql, id)).toContain("pick the mapping");
+    expect(await currencies(sql, owner)).toEqual(["EUR 1"]);
+    await pick(sql, id, csvMapping.name);
+    await parseFile(sql, id);
+    expect(await currencies(sql, owner)).toEqual(["CHF 3", "EUR 1"]);
+  });
+
+  test("a mapping that reads the currency from the file books without asking, and a mismatch waits", async () => {
+    const { sql } = db();
+    const owner = "csv-check";
+    const call = await routes(sql);
+    const checked = { ...csvMapping, currencyAnchor: { line: 1, column: 2 } };
+    const stating = (ccy: string) => csvJan.replace("Closing;805.25", `Closing;805.25;${ccy}`);
+    await parseFile(sql, await addFile(sql, owner, "eur.xml", "camt053", "application/xml", camtFeb.replaceAll('Ccy="CHF"', 'Ccy="EUR"')));
+    expect((await call(owner, "PUT", "/csv-mappings", checked)).status).toBe(200);
+    const wrong = await addFile(sql, owner, "eur.csv", "csv", "text/csv", stating("EUR"));
+    await parseFile(sql, wrong);
+    expect((await parseOf(sql, wrong)).status).toBe("review");
+    expect(failedChecks(await parseOf(sql, wrong))).toEqual(["the file states the mapping's currency"]);
+    const right = await addFile(sql, owner, "chf.csv", "csv", "text/csv", stating("CHF"));
+    await parseFile(sql, right);
+    expect(await currencies(sql, owner)).toEqual(["CHF 3", "EUR 1"]);
+  });
+
   test("camt.053 after the PDF of the same month: evidence only", async () => {
     const { sql } = db();
     const owner = "pdf-then-camt";

@@ -177,17 +177,17 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
   const columns = columnChoices(preview, skip, form.header);
   const anchors = anchorChoices(preview, skip, footer);
 
-  const column = (k: "date" | "valueDate" | "amount" | "debit" | "credit" | "balance", label: string, hint?: string, optional = false) => (
+  const column = (k: "date" | "valueDate" | "amount" | "debit" | "credit" | "balance" | "currencyColumn", label: string, hint?: string, optional = false) => (
     <Field id={k} label={label} hint={hint} error={errors[k]}>
       {(p) => <Pick {...p} value={form[k]} choices={columns} onChange={(v) => set({ [k]: v })} empty={optional ? "None" : "Choose a column"} />}
     </Field>
   );
-  const anchor = (k: "openingBalance" | "closingBalance" | "accountAnchor", label: string) => (
-    <Field id={k} label={label} error={errors[k]}>
-      {(p) => <Pick {...p} value={form[k]} choices={anchors} onChange={(v) => set({ [k]: v })} empty="Choose a cell" />}
+  const anchor = (k: "openingBalance" | "closingBalance" | "accountAnchor" | "currencyAnchor", label: string, hint?: string, empty = "Choose a cell") => (
+    <Field id={k} label={label} hint={hint} error={errors[k]}>
+      {(p) => <Pick {...p} value={form[k]} choices={anchors} onChange={(v) => set({ [k]: v })} empty={empty} />}
     </Field>
   );
-  const select = (k: "dateFormat" | "decimal" | "thousands" | "delimiter", label: string, options: [string, string][]) => (
+  const select = (k: "currency" | "dateFormat" | "decimal" | "thousands" | "delimiter", label: string, options: [string, string][]) => (
     <Field id={k} label={label}>
       {(p) => (
         <select
@@ -305,7 +305,7 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
           {number("footerLines", "Lines after the bookings", "Totals or closing balance at the end.")}
         </div>
         <label className="flex min-h-11 items-center gap-3 text-sm">
-          <input type="checkbox" checked={form.header} onChange={(e) => set({ header: e.target.checked, date: null, valueDate: null, text: [], amount: null, debit: null, credit: null, balance: null })} className="size-5 shrink-0" />
+          <input type="checkbox" checked={form.header} onChange={(e) => set({ header: e.target.checked, date: null, valueDate: null, text: [], amount: null, debit: null, credit: null, balance: null, currencyColumn: null })} className="size-5 shrink-0" />
           The first line after those holds the column names
         </label>
       </section>
@@ -389,6 +389,10 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
         {anchor("openingBalance", "Opening balance")}
         {anchor("closingBalance", "Closing balance")}
         {anchor("accountAnchor", "Cell naming the account")}
+        {select("currency", "Currency of the export", ["CHF", "EUR", "USD", "GBP"].map((v) => [v, v]))}
+        <p className="text-sm text-muted-foreground">If the file states its currency, say where: a file in another one is then not booked.</p>
+        {anchor("currencyAnchor", "Cell stating the currency (optional)", undefined, "None")}
+        {column("currencyColumn", "Column stating the currency (optional)", undefined, true)}
         <Field id="account" label="Account" hint="Must equal that cell, spaces aside, for example the IBAN." error={errors.account}>
           {(p) => <input {...p} name="account" autoComplete="off" spellCheck={false} className={control} value={form.account} onChange={(e) => set({ account: e.target.value })} />}
         </Field>
@@ -412,7 +416,7 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
 
       <div role="status" className="space-y-3">
         {(busy || reading) && <p className="text-sm">{busy ? "Testing…" : "Reading the sample…"}</p>}
-        {result && <Result result={result} />}
+        {result && <Result result={result} currency={form.currency} />}
       </div>
       {problem && (
         <p role="alert" className="text-sm text-critical">
@@ -432,7 +436,7 @@ export function MappingForm({ initial, taken }: { initial?: Mapping; taken: stri
   );
 }
 
-function Result({ result }: { result: TestResult }) {
+function Result({ result, currency }: { result: TestResult; currency: string }) {
   if (result.problem)
     return (
       <p className={`${card} text-sm`}>
@@ -451,7 +455,7 @@ function Result({ result }: { result: TestResult }) {
             <span className={`shrink-0 font-medium ${c.ok ? "" : "text-critical"}`}>{c.ok ? "Pass" : "Fail"}</span>
             <span className="min-w-0 break-words">
               {c.name}
-              {!c.ok && c.unit === "money" && ` (file says ${money(c.expected)}, bookings give ${money(c.actual)})`}
+              {!c.ok && c.unit === "money" && ` (file says ${money(c.expected, false, currency)}, bookings give ${money(c.actual, false, currency)})`}
             </span>
           </li>
         ))}
@@ -464,7 +468,7 @@ function Result({ result }: { result: TestResult }) {
               <li key={i} className="flex gap-3 py-2">
                 <span className="shrink-0 text-muted-foreground tabular">{day(t.date)}</span>
                 <span className="min-w-0 flex-1 break-words">{t.text}</span>
-                <span className="shrink-0 tabular">{money(t.amount)}</span>
+                <span className="shrink-0 tabular">{money(t.amount, false, currency)}</span>
               </li>
             ))}
           </ul>

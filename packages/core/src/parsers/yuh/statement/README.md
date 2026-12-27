@@ -13,6 +13,7 @@ boilerplate:
   - "^ Währung CHF $"
   - "^ Währung EUR $"
   - "^ Währung USD $"
+  - "^ Währung GBP $"
   - "Konto Nr."
   - "^ IBAN : {b} $"
   - "^ Konto {b} Gland, {d} $"
@@ -29,6 +30,7 @@ boilerplate:
   - "^ DATUM INFORMATION REFERENZ BELASTUNG GUTSCHRIFT VALUTA-DATUM SALDO (CHF) $"
   - "^ DATUM INFORMATION REFERENZ BELASTUNG GUTSCHRIFT VALUTA-DATUM SALDO (USD) $"
   - "^ DATUM INFORMATION REFERENZ BELASTUNG GUTSCHRIFT VALUTA-DATUM SALDO (EUR) $"
+  - "^ DATUM INFORMATION REFERENZ BELASTUNG GUTSCHRIFT VALUTA-DATUM SALDO (GBP) $"
   - "^ {d} Anfangsbestand {n} $"
   - "^ {d} Schlussbilanz {n} $"
   - "Endsaldo aufgeteilt auf alle Währungen"
@@ -45,6 +47,7 @@ boilerplate:
   - "^ Total CHF {n} $"
   - "^ Total EUR {n} $"
   - "^ Total USD {n} $"
+  - "^ Total GBP {n} $"
   - "Zahlung mit Debitkarte -"
   - "TWINT booking id"
   - "^ Transfer - {*} $"
@@ -74,12 +77,20 @@ complete, and a line in a table that is not understood fails the statement.
 
 ## What books
 
-Only Swiss francs, as the data model holds no other currency. A monthly statement in EUR or USD
-fails the currency check and waits in review. An overview books its CHF section; its other
-sections are checked (a mismatch fails the document) and left out.
+Every currency section (CHF, EUR, USD, GBP) is a statement of its own, in an account of its own
+under the same IBAN. A monthly statement has one; an overview has one per currency, and a mismatch
+in any of them fails the whole document.
+
+A section with no movement and zero balances opens no account. Where the account exists, the
+section is recorded as covering its period, so that a card payment in that currency that the bank
+booked in francs is not counted a second time from the phone (RFC 0010). The same applies to an
+account opened after the document was read.
 
 A monthly statement and an overview print the same bookings wrapped differently, so a second Yuh
-statement over an already booked period is kept in review (`server/src/statements.ts`).
+statement over an already booked period of the same currency is kept in review
+(`server/src/statements.ts`).
+
+No spread is worked out from an exchange: both legs are transfers between one's own accounts.
 
 ## Booking texts
 

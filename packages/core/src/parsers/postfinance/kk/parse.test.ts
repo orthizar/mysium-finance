@@ -34,3 +34,9 @@ test("kk holding a second bill does not reconcile", () => {
   expect(parseKk(doc(first)).reconciled).toBe(true);
   expect(parseKk(doc([...first, ...bill("01.02.26 – 28.02.26", zero), ...txns])).reconciled).toBe(false);
 });
+
+test("kk whose amount column is in another currency is not read as francs", () => {
+  const rows = [...bill("01.01.26 – 31.01.26", ["0.00", "0.00", "0.00", "0.00"]), ...txns];
+  const eur = rows.map((row) => row.map(([x, t]): [number, string] => [x, t === "Betrag in CHF" ? "Betrag in EUR" : t]));
+  expect(parseKk(doc(eur)).checks.filter((c) => !c.ok).map((c) => c.name)).toContain("no currency but francs named");
+});

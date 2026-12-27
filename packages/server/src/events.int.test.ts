@@ -640,3 +640,119 @@ integration("events: two members, private by default", (database) => {
     expect((await w.ok("q-ann", "GET", "/bookings")).out).toBe("400");
   });
 });
+
+integration("events: across currencies (RFC 0012 step 5)", (database) => {
+  const inCurrency = (currency: string, d: ParsedDoc) => {
+    const a = d as unknown as { txns: object[] };
+    return { ...a, currency, txns: a.txns.map((t) => ({ ...t, currency })) } as unknown as ParsedDoc;
+  };
+  const held = async (w: ReturnType<typeof world>, owner: string) =>
+    (await w.sql`select t.currency, a.currency as account, t.held, t.file_id is null as phone, t.amount::int as amount from transactions t join accounts a on a.id = t.account_id where t.household_id = ${hid(w.sql, owner)} order by t.booking_date, t.amount, t.currency`).map((r) => ({ ...r }));
+
+  test("a payment goes to the card's account in its currency and is matched there, counted once", async () => {
+    const w = world(database());
+    const o = "x-sib";
+    await w.setup(o);
+    await w.upload(o, inCurrency("EUR", statement([], -30, -10)), "eur-old.pdf");
+    await w.pay(o, "10.00", "Cafe Paris", 0, "12:00:00", "Muster Card", "EUR");
+    expect(await held(w, o)).toEqual([{ currency: "EUR", account: "EUR", held: null, phone: true, amount: -1000 }]);
+    await w.upload(o, statement([[1, -1000, "KAUF CHF", 0]]), "chf.pdf");
+    // The franc line of the same amount is another payment.
+    expect((await held(w, o)).length).toBe(2);
+    await w.upload(o, inCurrency("EUR", statement([[1, -1000, "KAUF PARIS", 0]])), "eur.pdf");
+    expect(await held(w, o)).toEqual([
+      { currency: "CHF", account: "CHF", held: null, phone: false, amount: -1000 },
+      { currency: "EUR", account: "EUR", held: null, phone: false, amount: -1000 },
+    ]);
+  });
+
+  test("a payment held as foreign moves over once the account exists", async () => {
+    const w = world(database());
+    const o = "x-late";
+    await w.setup(o);
+    await w.pay(o, "10.00", "Cafe Paris", 0, "12:00:00", "Muster Card", "EUR");
+    expect(await held(w, o)).toEqual([{ currency: "EUR", account: "CHF", held: "foreign", phone: true, amount: -1000 }]);
+    await w.upload(o, inCurrency("EUR", statement([], -30, -10)), "eur.pdf");
+    expect(await held(w, o)).toEqual([{ currency: "EUR", account: "EUR", held: null, phone: true, amount: -1000 }]);
+  });
+
+  test("a franc payment with a card on a euro account only is not counted", async () => {
+    const w = world(database());
+    const o = "x-eur-only";
+    const { householdId } = await asOwner(w.sql, o);
+    await w.sql`insert into accounts (household_id, kind, number, currency) values (${householdId}, 'account', ${IBAN}, 'EUR')`;
+    await w.assign(o);
+    await w.pay(o, "10.00", "Kiosk");
+    expect(await held(w, o)).toEqual([{ currency: "CHF", account: "EUR", held: "foreign", phone: true, amount: -1000 }]);
+    expect((await w.call(o, "POST", `/sources/${await w.eventOf(o, "Kiosk")}/keep`)).status).toBe(409);
+  });
+
+  test("a euro payment the bank booked in francs can still be merged into that line", async () => {
+    const w = world(database());
+    const o = "x-merge";
+    await w.setup(o);
+    await w.upload(o, inCurrency("EUR", statement([], -30, -10)), "eur.pdf");
+    await w.pay(o, "10.00", "Cafe Paris", 0, "12:00:00", "Muster Card", "EUR");
+    await w.upload(o, statement([[1, -970, "KAUF PARIS", 0]]), "chf.pdf");
+    const own = await w.idOf(o, "Cafe Paris");
+    const { merge } = await w.ok(o, "GET", `/transactions/${own}`);
+    expect(merge.map((l: any) => [l.text, l.currency])).toEqual([["KAUF PARIS", "CHF"]]);
+    await w.ok(o, "POST", `/sources/${await w.eventOf(o, "Cafe Paris")}/merge`, { transactionId: merge[0].id });
+    expect(await held(w, o)).toEqual([{ currency: "CHF", account: "CHF", held: null, phone: false, amount: -970 }]);
+    // The choice holds when everything is matched again.
+    const { householdId } = await asOwner(w.sql, o);
+    await workerRun(appOf(w.sql), householdId)((tx) => db(tx).transaction((d) => settle(d, householdId)));
+    expect((await held(w, o)).length).toBe(1);
+  });
+
+  test("a receipt goes back to review when its payment is merged into a line of another currency", async () => {
+    const w = world(database());
+    const o = "x-receipt";
+    await w.setup(o);
+    await w.upload(o, inCurrency("EUR", statement([], -30, -10)), "eur.pdf");
+    const { householdId, userId } = await asOwner(w.sql, o);
+    // Private accounts, so that privacy is not what sends the receipt back.
+    await w.sql`update accounts set private_to = ${userId} where household_id = ${householdId}`;
+    await w.pay(o, "10.00", "Cafe Paris", 0, "12:00:00", "Muster Card", "EUR");
+    const own = await w.idOf(o, "Cafe Paris");
+    const photo = await w.file(o, "beleg.jpg");
+    await w.sql`insert into receipts (household_id, private_to, file_id, transaction_id, account_id, status, total, currency, merchant, provider, model, prompt_version, items)
+      select ${householdId}, ${userId}, ${photo}, t.id, t.account_id, 'applied', 1000, 'EUR', 'Cafe Paris', 'p', 'm', 'v', '[{"name":"Cafe","amount":1000,"categoryId":null}]'::jsonb from transactions t where t.id = ${own}`;
+    const konto = await w.file(o, "chf.pdf");
+    await w.sql`update files set uploaded_by = ${userId} where id = ${konto}`;
+    await w.parse(konto, statement([[1, -970, "KAUF PARIS", 0]]));
+    await w.ok(o, "POST", `/sources/${await w.eventOf(o, "Cafe Paris")}/merge`, { transactionId: await w.idOf(o, "KAUF PARIS") });
+    expect({ ...(await w.sql`select status, transaction_id from receipts where file_id = ${photo}`)[0] }).toEqual({ status: "review", transaction_id: null });
+  });
+
+  test("a payment confirmation links only to a booking in its currency", async () => {
+    const w = world(database());
+    const o = "x-conf";
+    await w.setup(o);
+    const confirmation = { kind: "evidence", doc: "payment_confirmation", date: at(1), fields: { payments: 1, total: 8000, currency: "EUR", recipient: "Pizzeria Roma" }, boxes: [], checks: [], reconciled: true, txns: [], holdings: [], trades: [] } as unknown as ParsedDoc;
+    const linked = async () => (await w.sql`select s.currency, t.currency as booking from booking_sources s join transactions t on t.id = s.transaction_id where s.kind = 'confirmation' and s.household_id = ${hid(w.sql, o)}`).map((r) => ({ ...r }));
+    await w.upload(o, confirmation, "cre.pdf");
+    await w.upload(o, statement([[1, -8000, "Zahlung CHF"]]), "chf.pdf");
+    expect(await linked()).toEqual([]);
+    await w.upload(o, inCurrency("EUR", statement([[1, -8000, "Zahlung EUR"]])), "eur.pdf");
+    expect(await linked()).toEqual([{ currency: "EUR", booking: "EUR" }]);
+  });
+
+  // A EUR card payment the bank booked in francs counts once, from the franc line: the euro section
+  // says nothing left that account on those days.
+  const withUnused = () => ({ ...statement([[1, -970, "KAUF PARIS", 0]]), others: [{ ...statement([]), currency: "EUR", opening: 0, closing: 0, coverageOnly: true }] }) as unknown as ParsedDoc;
+
+  test.each([["before", "y-before"], ["after", "y-after"]])("an unused currency section covers its account, read %s the account exists", async (order, o) => {
+    const w = world(database());
+    await w.setup(o);
+    const account = () => w.upload(o, inCurrency("EUR", statement([], -30, -10)), "eur.pdf");
+    if (order === "after") await account();
+    await w.upload(o, withUnused(), "year.pdf");
+    if (order === "before") await account();
+    await w.pay(o, "10.00", "Cafe Paris", 0, "12:00:00", "Muster Card", "EUR");
+    expect(await held(w, o)).toEqual([
+      { currency: "EUR", account: "EUR", held: "uncovered", phone: true, amount: -1000 },
+      { currency: "CHF", account: "CHF", held: null, phone: false, amount: -970 },
+    ]);
+  });
+});

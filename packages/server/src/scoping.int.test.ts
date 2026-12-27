@@ -585,7 +585,7 @@ integration("household scoping", (db) => {
     const { sql } = db();
     await setup();
     const period = { start: "2025-03-01", end: "2025-03-31", kind: "camt053" };
-    const run = (viewer: string | null) => drizzle(sql).transaction((tx) => coverageOf(tx, w.A, IBAN_PRIVATE, period, w.f.shared, viewer));
+    const run = (viewer: string | null) => drizzle(sql).transaction((tx) => coverageOf(tx, w.A, IBAN_PRIVATE, "CHF", period, w.f.shared, viewer));
     expect((await run(w.anna)).ok).toBe(false); // anna's own private statement overlaps
     expect((await run(w.bea)).ok).toBe(true);
     expect((await run(null)).ok).toBe(true);

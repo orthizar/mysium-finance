@@ -214,12 +214,12 @@ integration("backend: files, ingest, transactions, summary", (db) => {
     const detail = await call(owner, "GET", `/files/${fileId}`);
     expect(detail.json.transactions.map((t: any) => t.booking_date)).toEqual(["2025-03-02T00:00:00.000Z", "2025-03-02T00:00:00.000Z", "2025-03-05T00:00:00.000Z"]);
     const lohn = detail.json.transactions.find((t: any) => t.text === "Lohn");
-    expect(lohn).toEqual({ id: lohn.id, booking_date: "2025-03-05T00:00:00.000Z", value_date: null, amount: "5000000001", text: "Lohn", details: ["d1", "d2"], counterparty: null, category_hint: null, fx: null, boxes: [{ page: 1 }], private: false });
+    expect(lohn).toEqual({ id: lohn.id, booking_date: "2025-03-05T00:00:00.000Z", value_date: null, amount: "5000000001", text: "Lohn", details: ["d1", "d2"], counterparty: null, category_hint: null, fx: null, boxes: [{ page: 1 }], private: false, currency: "CHF", amount_chf: "5000000001" });
 
     const all = await call(owner, "GET", "/transactions");
     expect(all.json.transactions).toHaveLength(3);
     expect(all.json.transactions[0].text).toBe("Lohn");
-    expect(Object.keys(all.json.transactions[0]).sort()).toEqual(["account", "account_kind", "amount", "booking_date", "category_hint", "category_id", "counterparty", "file_id", "fx", "id", "private", "text"]);
+    expect(Object.keys(all.json.transactions[0]).sort()).toEqual(["account", "account_kind", "amount", "amount_chf", "booking_date", "category_hint", "category_id", "counterparty", "currency", "file_id", "fx", "id", "private", "text"]);
     expect(all.json.transactions[0]).toMatchObject({ amount: "5000000001", account: `${owner}-acc`, account_kind: "account", category_id: "income.salary", file_id: fileId, booking_date: "2025-03-05T00:00:00.000Z" });
     expect((await call(owner, "GET", "/transactions?q=pizz")).json.transactions.map((t: any) => t.text)).toEqual(["Pizzeria Roma"]);
     expect((await call(owner, "GET", "/transactions?q=restaurant")).json.transactions).toHaveLength(1); // category_hint
@@ -245,8 +245,9 @@ integration("backend: files, ingest, transactions, summary", (db) => {
         { month: "2025-03", income: "600000", spending: "47500", saved: null },
         { month: "2025-04", income: null, spending: "0", saved: "30000" },
       ],
+      unconverted: [],
     });
-    expect((await call("sum-empty", "GET", "/summary/monthly")).json).toEqual({ months: [] });
+    expect((await call("sum-empty", "GET", "/summary/monthly")).json).toEqual({ months: [], unconverted: [] });
   });
 });
 

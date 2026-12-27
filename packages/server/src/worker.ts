@@ -1,7 +1,8 @@
-import { categorySuggestionsOn, cryptoSetting, db, Gate, inferenceFromEnv, jobs, krakenSource } from "@finance/core";
+import { categorySuggestionsOn, cryptoSetting, db, frankfurterSource, fxSettings, Gate, inferenceFromEnv, jobs, krakenSource } from "@finance/core";
 import { removeIfUnreferenced } from "./blob-gc";
 import { categoriseHousehold, enqueueCategorise, householdOfJob, type CategorisePayload } from "./categorise-job";
 import { openDatabase } from "./database";
+import { enqueueFxSyncIfDue, FX_JOB, runNextFxJob } from "./fx-job";
 import { runLlmJob, type LlmHandler } from "./llm";
 import { parseFile } from "./parse-job";
 import { readReceipt } from "./receipts";
@@ -14,8 +15,15 @@ import { blobs } from "./store";
 
 await blobs().check(); // a misconfigured or unusable store stops the start, not the first job
 const crypto = cryptoSetting(); // so does a misspelled price source
+const fx = fxSettings(); // and a misspelled rate setting
+const fxSource = fx.sync ? frankfurterSource(fx) : null; // null: no request is ever made
 const inference = inferenceFromEnv(); // null unless configured; a half-set configuration stops the start
 const sql = await openDatabase();
+
+/** Queue a rate sync if one is due. Never fails its caller: it is tried again within the hour. */
+async function queueFxSync() {
+  if (fxSource) await enqueueFxSyncIfDue(sql).catch((e) => console.error(`[worker] could not queue the rate sync: ${e instanceof Error ? e.message : e}`));
+}
 
 /**
  * A job acts for one household (worker flag, no person), so it sees that household's rows, private
@@ -30,6 +38,7 @@ const handlers: Record<string, (run: Run, job: jobs.Job<any>) => Promise<void>> 
       const [f] = await tx`select household_id from files where id = ${job.payload.fileId}`;
       if (f) await enqueueCategorise(tx, f.household_id as string);
     });
+    await queueFxSync(); // an import may need older rates
   },
   // The original of a deleted file. Queued with the deletion, so it only runs once that has committed.
   "blob-delete": async (_run, job) => {
@@ -53,7 +62,11 @@ const llmHandlers: Record<string, LlmHandler> = {
 };
 
 let stopping = false;
-process.on("SIGTERM", () => (stopping = true));
+const abort = new AbortController(); // ends a request to the rate source that is under way
+process.on("SIGTERM", () => {
+  stopping = true;
+  abort.abort();
+});
 console.log(`[worker] started${inference ? `, inference: ${inference.id}` : ""}`);
 
 /** Its own loop, so a slow or absent provider never holds up parsing. */
@@ -69,6 +82,18 @@ async function llmLoop() {
   }
 }
 const llm = llmLoop();
+
+/** Its own loop too: the rate source can take a while, and parsing must not wait for it. */
+async function fxLoop() {
+  while (!stopping) {
+    const ran = await runNextFxJob(sql, fxSource, abort.signal).catch((e) => {
+      console.error(`[worker] rate sync: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    });
+    if (!ran) await Bun.sleep(2000);
+  }
+}
+const rates = fxLoop();
 
 let scrubChecked = 0;
 
@@ -86,8 +111,9 @@ while (!stopping) {
   if (Date.now() - scrubChecked > 3_600_000) {
     scrubChecked = Date.now();
     await enqueueScrubIfDue(sql).catch((e) => console.error(`[worker] could not queue the scrub: ${e instanceof Error ? e.message : e}`));
+    await queueFxSync();
   }
-  const job = await jobs.claim(sql, "cpu");
+  const job = await jobs.claim(sql, "cpu", { except: [FX_JOB] });
   if (!job) {
     await Bun.sleep(2000);
     continue;
@@ -95,7 +121,7 @@ while (!stopping) {
   const t0 = performance.now();
   try {
     if (job.kind === "scrub") {
-      // The one job of no household: it compares the whole store with the hashes of all files.
+      // A job of no household: it compares the whole store with the hashes of all files.
       await runScrubJob(sql, job.id);
     } else {
       const h = handlers[job.kind];
@@ -112,4 +138,5 @@ while (!stopping) {
   }
 }
 await llm;
+await rates;
 await sql.end();

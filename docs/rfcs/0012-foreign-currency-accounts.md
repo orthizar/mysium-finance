@@ -1,6 +1,6 @@
 # RFC 0012: Foreign-currency accounts
 
-- Status: Draft
+- Status: Accepted (2026-12-27). Implemented: steps 1 to 6.
 - Author: @orthizar
 - Date: 2026-12-26
 - Roadmap issue: #207
@@ -55,7 +55,9 @@ requires the two to agree. Printed-total checks are unchanged and run in the sta
   supported currency.
 - **CSV:** `CsvMapping.currency` accepts the allow-list. One mapping, one currency.
 - **Yuh:** one `ParsedStatement` per currency section, each with its own checks; one failing
-  section still fails the whole file. A section with no movement and zero balances is skipped.
+  section still fails the whole file. A section with no movement and zero balances
+  opens no account; an existing account of that number and currency records it as covering its period,
+  also when the account is opened later.
 - **OCR/model suggestions:** same allow-list instead of "currency is CHF".
 - **PostFinance card:** unchanged. The bill is in francs; `fx` already keeps the foreign amount.
 
@@ -201,15 +203,22 @@ Each step is a PR; `main` never sums mixed currencies, because parsers open last
 3. All totals read the view and return `unconverted`; web formatting by currency, the notice and
    the rates page.
 4. Balances and balance chart.
-5. Receipts and phone events across currencies.
+5. Receipts and phone events across currencies. Linking a payment confirmation to its booking
+   compares the currency too, not only date and amount.
 6. Open the sources, one PR each: camt.053, CSV, Yuh (after #208), OCR.
 
 After step 6, parser versions change and a member re-parses the files waiting in review; the
-release note says so. Rollback: steps 2-5 are read paths. After a foreign statement is booked, an
-older image would add its currency to francs, so this is a breaking upgrade: note it in
-`docs/upgrading.md`, and rolling back means restoring the backup.
+release note says so. Rollback: the upgrade is breaking from step 1 on. Its migration replaces the
+unique key on `accounts`, so an older image can no longer import statements; and after a foreign
+statement is booked, it would add that currency to francs. Note it in `docs/upgrading.md`; rolling
+back means restoring the backup. Steps 2-5 are read paths.
 
-## Open questions
+A booking's currency is not always its account's: a phone event can already create a booking in
+another currency on a CHF account. No step may assume the two are equal.
 
-1. Does a zero-movement Yuh section deserve an account of its own, to show a zero balance?
-2. Should exchange spread and fees ever be reported as `finance.fees`?
+## Decided
+
+1. A Yuh section with no movement and zero balances gets no account of its own. Where the account
+   exists it still records the period, or a EUR card payment the bank booked in francs would count
+   twice beside its phone event.
+2. No spread is estimated from an exchange and reported as a fee.

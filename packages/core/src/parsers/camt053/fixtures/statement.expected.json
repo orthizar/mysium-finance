@@ -54,7 +54,7 @@
         "ok": true
       },
       {
-        "name": "account is in CHF (other currencies are not supported)",
+        "name": "balances and entries share one supported currency (CHF, EUR, USD, GBP)",
         "expected": 1,
         "actual": 1,
         "unit": "count",

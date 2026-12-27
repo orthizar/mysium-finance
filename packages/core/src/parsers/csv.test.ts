@@ -99,10 +99,19 @@ test("a malformed JSON mapping fails the gate instead of throwing", () => {
   }
 });
 
-test("a non-CHF mapping is rejected", () => {
-  const s = parseCsv(good, { ...mapping, currency: "EUR" as never });
-  expect(failed(s)[0]).toMatch(/only CHF/);
-  expect(parseCsv(good, mapping).txns.every((t) => t.currency === "CHF")).toBe(true);
+test("a mapping names the export's currency; CHF when it names none", () => {
+  const eur = parseCsv(good, { ...mapping, currency: "EUR" });
+  expect(eur.reconciled).toBe(true);
+  expect(eur.currency).toBe("EUR");
+  expect(eur.txns.every((t) => t.currency === "EUR")).toBe(true);
+  const chf = parseCsv(good, mapping);
+  expect(chf.currency).toBeUndefined();
+  expect(chf.txns.every((t) => t.currency === "CHF")).toBe(true);
+  expect(cleanMapping({ ...mapping, currency: "USD" }).currency).toBe("USD");
+});
+
+test("a currency outside the list is rejected", () => {
+  expect(failed(parseCsv(good, { ...mapping, currency: "JPY" as never }))[0]).toMatch(/currency must be one of/);
 });
 
 test("the account anchor must match the file", () => {
@@ -268,4 +277,21 @@ test("digits as separators, oversized mappings and unknown fields", () => {
 test("formula-looking text is kept as plain text, never evaluated or altered", () => {
   const s = parseCsv(csv([`02.03.2025;03.03.2025;=HYPERLINK("x");Coop;12.30;;1'000.00`], "1'012.30", "1'000.00"), mapping);
   expect(s.txns[0]!.text).toBe('=HYPERLINK("x") Coop');
+});
+
+test("a mapping may read the currency from a cell or a column; a mismatch fails", () => {
+  const cell = { ...mapping, currencyAnchor: { line: 0, column: 3 } };
+  const stating = (code: string) => good.replace("CH00 0000 0000 0000 0000 0", `CH00 0000 0000 0000 0000 0;Currency: ${code}`);
+  const name = "the file states the mapping's currency";
+  expect(parseCsv(stating("CHF"), cell).reconciled).toBe(true);
+  expect(failed(parseCsv(stating("EUR"), cell))).toEqual([name]);
+  expect(failed(parseCsv(good, cell))).toEqual([name]);
+  expect(parseCsv(stating("EUR"), { ...cell, currency: "EUR" }).reconciled).toBe(true);
+  const column: CsvMapping = { ...mapping, columns: { ...mapping.columns, currency: "Details" } };
+  const all = good.replace(/"Dinner; MUSTER ANNA"|Muster AG|Coop/g, "CHF");
+  expect(parseCsv(all, column).reconciled).toBe(true);
+  expect(failed(parseCsv(all.replace(";CHF;", ";EUR;"), column))).toEqual([name]);
+  expect(cleanMapping(column).columns.currency).toBe("Details");
+  expect(cleanMapping(cell).currencyAnchor).toEqual(cell.currencyAnchor);
+  expect(failed(parseCsv(good, { ...mapping, currencyAnchor: { line: 3, column: 0 } }))[0]).toMatch(/^valid mapping: currencyAnchor/);
 });

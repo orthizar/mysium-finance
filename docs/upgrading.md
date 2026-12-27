@@ -3,6 +3,40 @@
 Read the section for your jump, and always back up first. Migrations run forward only: the way back
 is restoring the backup. From 0.5.0 on, [backup.md](backup.md) has the commands.
 
+## Accounts per currency (migration 029)
+
+Once migration 029 has run, an older image can no longer import statements: it expects one account
+per number, and the constraint it relies on is gone. Going back means restoring the backup, also
+while every account is still in CHF.
+
+## Statements in EUR, USD and GBP are read
+
+camt.053 statements in EUR, USD or GBP are booked, in an account of their own per currency. A CSV
+mapping can name its export's currency and where the file states it (Settings, CSV mappings; a file
+whose currency is in doubt waits until you pick the mapping on upload), Yuh statements are booked in each of
+their currencies, and a confirmed scan can book in any of the four. Parser versions change with this:
+a foreign statement that waits in review needs no new upload, open it and press **Read again**. Do the
+same for a Yuh overview that is already imported: only its francs were booked, and reading it again
+adds its other currencies.
+
+Once a foreign statement is booked, an older image would add its amounts to francs, so this is a
+breaking upgrade: going back means restoring the backup.
+
+## CSV export has three amount columns
+
+The bookings export now ends in `Amount,Currency,Amount CHF` (the last one empty without a rate).
+A spreadsheet that read `Amount CHF` as the sixth column reads the booking's own amount there now.
+
+## Exchange rates are fetched by default
+
+From the release that adds exchange rates (RFC 0012), the worker makes a new outbound request: while
+there is money in a currency other than CHF, it asks `https://api.frankfurter.dev` once a day, and
+after an import with older dates, for daily reference rates. The request carries a currency, a date
+range and the rate source, no amounts, accounts or identifiers. Set `FX_SYNC=off` in `.env` to stop
+it (entered rates still apply), or `FX_API_URL` to use a self-hosted instance
+(`lineofflight/frankfurter`, port 8080). With your own `compose.yaml`, pass the three `FX_*`
+settings to `backend` and `worker`.
+
 ## From 0.4.0
 
 The first release after 0.4.0 adds two database roles, row-level security (migrations 008 to 010) and further migrations up to 024,

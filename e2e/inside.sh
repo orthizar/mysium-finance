@@ -23,6 +23,7 @@ done
 token=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
 printf '%s' "$token" >/tmp/internal_token
 export NODE_ENV=production
+export FX_SYNC=off # a test asks nobody outside this container
 export DATABASE_URL="postgres://finance_app:$APP_PASSWORD@127.0.0.1:5432/finance"
 export FINANCE_INTERNAL_TOKEN_FILE=/tmp/internal_token FINANCE_FILES_DIR=/tmp/files
 export OIDC_ISSUER=http://localhost:9000

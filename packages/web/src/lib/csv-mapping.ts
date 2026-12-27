@@ -9,12 +9,15 @@ export interface Cell {
 export interface Mapping {
   name: string;
   account: string;
+  /** Absent means CHF. */
+  currency?: string;
   accountAnchor?: Cell;
+  currencyAnchor?: Cell;
   delimiter?: string;
   skipLines?: number;
   footerLines?: number;
   header?: boolean;
-  columns: { date: Column; valueDate?: Column; text: Column[]; amount?: Column; debit?: Column; credit?: Column; balance: Column };
+  columns: { date: Column; valueDate?: Column; text: Column[]; amount?: Column; debit?: Column; credit?: Column; balance: Column; currency?: Column };
   dateFormat: string;
   number: { thousands?: string; decimal: string };
   sign: "signed" | "inverted" | "unsigned";
@@ -48,6 +51,7 @@ export interface Preview {
 export interface Form {
   name: string;
   account: string;
+  currency: string;
   delimiter: string;
   skipLines: string;
   footerLines: string;
@@ -67,11 +71,14 @@ export interface Form {
   openingBalance: Cell | null;
   closingBalance: Cell | null;
   accountAnchor: Cell | null;
+  currencyAnchor: Cell | null;
+  currencyColumn: Column | null;
 }
 
 export const emptyForm: Form = {
   name: "",
   account: "",
+  currency: "CHF",
   delimiter: ";",
   skipLines: "0",
   footerLines: "0",
@@ -91,11 +98,14 @@ export const emptyForm: Form = {
   openingBalance: null,
   closingBalance: null,
   accountAnchor: null,
+  currencyAnchor: null,
+  currencyColumn: null,
 };
 
 export const toForm = (m: Mapping): Form => ({
   name: m.name,
   account: m.account,
+  currency: m.currency ?? "CHF",
   delimiter: m.delimiter ?? ",",
   skipLines: String(m.skipLines ?? 0),
   footerLines: String(m.footerLines ?? 0),
@@ -115,6 +125,8 @@ export const toForm = (m: Mapping): Form => ({
   openingBalance: m.openingBalance,
   closingBalance: m.closingBalance,
   accountAnchor: m.accountAnchor ?? null,
+  currencyAnchor: m.currencyAnchor ?? null,
+  currencyColumn: m.columns.currency ?? null,
 });
 
 export const count = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s) : 0);
@@ -144,7 +156,9 @@ export function toMapping(f: Form): Mapping {
   return {
     name: f.name.trim(),
     account: f.account,
+    currency: f.currency === "CHF" ? undefined : f.currency,
     accountAnchor: f.accountAnchor ?? undefined,
+    currencyAnchor: f.currencyAnchor ?? undefined,
     delimiter: f.delimiter,
     skipLines: count(f.skipLines),
     footerLines: count(f.footerLines),
@@ -157,6 +171,7 @@ export function toMapping(f: Form): Mapping {
       debit: unsigned ? (f.debit ?? undefined) : undefined,
       credit: unsigned ? (f.credit ?? undefined) : undefined,
       balance: f.balance!,
+      currency: f.currencyColumn ?? undefined,
     },
     dateFormat: f.dateFormat,
     number: { decimal: f.decimal, thousands: f.thousands || undefined },

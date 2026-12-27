@@ -128,7 +128,7 @@
   ],
   "checks": [
     {
-      "name": "account is in CHF (other currencies are not supported)",
+      "name": "each currency section in its own supported currency",
       "expected": 1,
       "actual": 1,
       "unit": "count",

@@ -7,10 +7,10 @@ import { Uploader } from "@/components/upload/uploader";
 export const metadata = { title: "Upload" };
 
 /** Names of the household's CSV mappings. Uploading works without them, so a failure only hides the choice. */
-async function mappingNames(): Promise<string[]> {
+async function mappingNames(): Promise<{ name: string; currency?: string }[]> {
   try {
     const r = await backend("/v1/csv-mappings");
-    return r.ok ? ((await r.json()) as { mappings: { name: string }[] }).mappings.map((m) => m.name) : [];
+    return r.ok ? ((await r.json()) as { mappings: { name: string; currency?: string }[] }).mappings : [];
   } catch (e) {
     unstable_rethrow(e); // the sign-in redirect
     return [];

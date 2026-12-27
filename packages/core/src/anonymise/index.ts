@@ -679,7 +679,7 @@ export function scan(words: Word[], expected: unknown, phrases: string[][], used
   walk(expected);
 }
 
-const counts = (r: ParsedDoc) => (r.kind === "evidence" ? `${r.trades.length}/${r.holdings.length}` : `${r.txns.length}`);
+const counts = (r: ParsedDoc) => (r.kind === "evidence" ? `${r.trades.length}/${r.holdings.length}` : [r, ...(r.others ?? [])].map((s) => s.txns.length).join("/"));
 
 export function anonymise(pdf: PdfText, parserId: string, seed = crypto.getRandomValues(new Uint32Array(1))[0]!): Anonymised {
   const parser = pdfParser(parserId);

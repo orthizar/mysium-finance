@@ -1,5 +1,6 @@
 /** The Transactions table's state: it lives in the URL, and the server does the work. */
 import type { Held } from "./sources";
+import type { Unconverted } from "./unconverted";
 
 export type SortKey = "date" | "name" | "category" | "account" | "amount";
 export type Sort = [SortKey, "asc" | "desc"];
@@ -22,7 +23,11 @@ export interface BookingsView {
 export interface BookingRow {
   id: string;
   booking_date: string;
+  /** In `currency`. */
   amount: string;
+  currency: string;
+  /** In francs; null without a rate. */
+  amount_chf: string | null;
   text: string;
   counterparty: string | null;
   category_id: string;
@@ -50,8 +55,12 @@ export interface BookingsPage {
   page: number;
   size: number;
   /** `YYYY-MM-DD` to that day's net over all matching rows. */
-  days: Record<string, string>;
-  accounts: { id: string; kind: string; number: string; name: string | null }[];
+  /** Null where nothing of the day has a rate. */
+  days: Record<string, string | null>;
+  /** The days whose net leaves a booking out. */
+  unconvertedDays: string[];
+  unconverted: Unconverted[];
+  accounts: { id: string; kind: string; number: string; name: string | null; currency: string }[];
 }
 
 export const SIZES = [25, 50, 100];

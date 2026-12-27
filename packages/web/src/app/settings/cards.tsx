@@ -4,11 +4,11 @@ import { useState, useTransition } from "react";
 import { Field, Select } from "@/components/ui/field";
 import { Section } from "@/components/ui/section";
 import { call, saveError } from "@/lib/call";
-import { kindLabel } from "@/lib/household";
+import { accountName } from "@/lib/household";
 
 export interface Cards {
   cards: { source: string; card: string; waiting: number; accountId: string | null }[];
-  accounts: { id: string; kind: string; number: string; name: string | null }[];
+  accounts: { id: string; kind: string; number: string; name: string | null; currency: string }[];
   discarded: Record<string, number>;
 }
 
@@ -46,7 +46,7 @@ export function PhoneCards({ cards, accounts, discarded }: Cards) {
             </option>
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name || `${kindLabel(a.kind)} ${a.number.replace(/\s+/g, "").slice(-4)}`}
+                {accountName(a)}
               </option>
             ))}
           </Select>

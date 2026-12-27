@@ -25,6 +25,7 @@ const KINDS: Record<string, string> = {
   receipt: "Read a receipt with the model",
   "suggest-categories": "Suggest categories with the model",
   extract: "Read an unknown layout with the model",
+  "fx-sync": "Fetch exchange rates",
 };
 export const kindText = (kind: string) => KINDS[kind] ?? "Background task";
 
@@ -53,6 +54,7 @@ const PROBLEMS: Record<string, string> = {
   photo_metadata: "The photo’s hidden details could not be removed, so it was not sent.",
   bad_answer: "The model gave no usable answer.",
   missing_original: "The stored original file is missing.",
+  rates_unavailable: "The exchange rate source gave no usable answer.",
 };
 export const problemText = (problem: string) => PROBLEMS[problem] ?? "Something went wrong. The server log has the details.";
 

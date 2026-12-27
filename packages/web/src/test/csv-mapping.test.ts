@@ -45,6 +45,16 @@ describe("CSV mapping form", () => {
     expect(JSON.parse(JSON.stringify(toMapping(toForm(mapping))))).toEqual(mapping);
   });
 
+  test("the export's currency is stored, and left out for francs", () => {
+    expect(toMapping(toForm({ ...mapping, currency: "EUR" })).currency).toBe("EUR");
+    expect(toMapping({ ...toForm(mapping), currency: "CHF" }).currency).toBeUndefined();
+  });
+
+  test("where the file states its currency survives a round trip", () => {
+    const checked = { ...mapping, currencyAnchor: { line: 0, column: 2 }, columns: { ...mapping.columns, currency: "Ccy" } };
+    expect(toMapping(toForm(checked))).toMatchObject({ currencyAnchor: { line: 0, column: 2 }, columns: { currency: "Ccy" } });
+  });
+
   test("an export without a balance column cannot be saved", () => {
     expect(formErrors(toForm(mapping))).toEqual({});
     expect(formErrors({ ...toForm(mapping), balance: null }).balance).toMatch(/cannot be imported/);

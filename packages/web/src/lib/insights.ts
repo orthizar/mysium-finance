@@ -27,29 +27,38 @@ export function yearLines(l: Ledger, month: string, have: ReadonlySet<string>) {
   return { year, months, current: months.map(at), previous: months.map((m) => at(addMonths(m, -12))) };
 }
 
-export interface Balance { account: string; period_end: string; closing: string }
+/** `closing` is in the account's currency, `chf` the same at that day's rate (null without one). */
+export interface Balance { account: string; period_end: string; closing: string; chf: string | null }
 
 const lastDay = (ym: string) => `${ym}-${new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5)), 0)).getUTCDate()}`;
 
 /**
- * Month-end balance of all bank accounts for the twelve months to `month`. A month counts only when
- * every known account has a statement ending on its last day (or was closed at zero before), so the
- * line never jumps because an account's statements begin.
+ * Month-end balance in francs of all bank accounts for the twelve months to `month`. A month counts
+ * only when every account has a statement ending on its last day (or was closed at zero before), so
+ * the line never jumps because an account's statements begin. An account with a month-end balance
+ * that has no rate is left out of every month, and listed.
  */
 export function balanceSeries(balances: Balance[], month: string) {
   const byAccount = new Map<string, Balance[]>();
   for (const b of [...balances].sort((a, b) => a.period_end.localeCompare(b.period_end))) byAccount.set(b.account, [...(byAccount.get(b.account) ?? []), b]);
-  return Array.from({ length: 12 }, (_, i) => {
-    const m = addMonths(month, i - 11);
-    const end = lastDay(m);
-    const values = [...byAccount.values()].map((list) => {
+  const months = Array.from({ length: 12 }, (_, i) => addMonths(month, i - 11));
+  const leftOut: string[] = [];
+  const included: (number | null)[][] = [];
+  for (const [account, list] of byAccount) {
+    let unrated = false;
+    const values = months.map((m) => {
+      const end = lastDay(m);
       const last = list.findLast((b) => b.period_end <= end);
       if (!last) return null;
-      if (last.period_end === end) return Number(last.closing);
-      return last === list.at(-1) && Number(last.closing) === 0 ? 0 : null;
+      if (last.period_end !== end) return last === list.at(-1) && Number(last.closing) === 0 ? 0 : null;
+      if (last.chf === null) unrated = true;
+      return Number(last.chf);
     });
-    return { month: m, value: values.length && values.every((v) => v !== null) ? sum(values as number[]) : null };
-  });
+    if (unrated) leftOut.push(account);
+    else included.push(values);
+  }
+  const series = months.map((m, i) => ({ month: m, value: included.length && included.every((v) => v[i] !== null) ? sum(included.map((v) => v[i]!)) : null }));
+  return { series, leftOut };
 }
 
 export interface Fact { id: string; statement: string; numbers: string[] }

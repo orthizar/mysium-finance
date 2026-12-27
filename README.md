@@ -27,8 +27,8 @@ and investment records on your own hardware.
 - **PostFinance PDFs:** account statements, Visa and prepaid card bills, fund savings-plan
   documents, interest and fee closings, and payment confirmations.
 - **Year-end account statements** as PDF from Clientis, Valiant and Raiffeisen.
-- **Yuh PDFs:** monthly account statements and the overview across currencies. Only Swiss francs
-  are booked; a statement in another currency goes to review.
+- **Yuh PDFs:** monthly account statements and the overview across currencies, each currency in an
+  account of its own.
 - **Any bank by camt.053 or CSV.** For CSV you describe the export once (Settings, CSV mappings); it
   needs opening and closing balances to be accepted.
 - **Swiss documents:** the eCH-0196 e-tax statement, the salary certificate (Lohnausweis), the Pillar 3a
@@ -38,7 +38,8 @@ and investment records on your own hardware.
 - **Investment documents:** Swissquote dividend, interest and portfolio documents and Revolut's
   crypto statement are read for distributions and holdings. They never create bookings.
 - **Scans and photos** of account statements are read locally with Tesseract, and are booked only
-  after you have compared them with the image and confirmed.
+  after you have compared them with the image and confirmed. A scan books one currency; a statement
+  with several needs the original file.
 - **See what was parsed.** For PDFs with a text layer, a box is drawn around every parsed booking
   on the rendered page.
 - **Payments from the phone** (optional): an iPhone automation sends each Wallet card payment. It
@@ -119,6 +120,7 @@ Everything is set in `.env`; [`.env.example`](.env.example) documents each setti
 | Own-transfer detection | `FINANCE_OWN_NAMES` | none |
 | Storage of originals | `FINANCE_STORAGE` (`local` or `s3`), `FINANCE_S3_*` | `local` volume |
 | Crypto prices | `FINANCE_PRICES_CRYPTO` (`off` or `kraken`) | `off` |
+| Exchange rates | `FX_SYNC` (`on` or `off`), `FX_API_URL`, `FX_PROVIDER` | `on`, `https://api.frankfurter.dev`, `ECB` |
 | Model inference | `FINANCE_LLM_*`, then a switch under Settings, Household | off |
 | OCR | `FINANCE_OCR*` (needs a Compose override, see `.env.example`) | on, `deu+fra+ita+eng` |
 
@@ -169,9 +171,12 @@ starts; [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-parser) has the checklist for
 ## Privacy
 
 Your data is stored on your own server (or in the S3 storage you configure). The app talks to your
-identity provider, and beyond that only to what you switch on: your S3 endpoint, Kraken's public
-price ticker, and your inference endpoint, for households that opted in. With a hosted inference
-provider, documents leave your server. Never attach real statements to issues: describe the layout,
+identity provider and, while it holds money in a currency other than CHF, to
+[Frankfurter](https://frankfurter.dev) for daily exchange rates: a currency, a date range and the
+rate source, no amounts, accounts or identifiers. `FX_SYNC=off` stops it, and `FX_API_URL` points
+it at your own instance. Beyond that it talks only to what you switch on: your S3 endpoint,
+Kraken's public price ticker, and your inference endpoint, for households that opted in. With a
+hosted inference provider, documents leave your server. Never attach real statements to issues: describe the layout,
 or make a sample with the [anonymiser](CONTRIBUTING.md#the-anonymiser), which runs on your machine
 (PDFs only, not CSV or camt.053 exports).
 

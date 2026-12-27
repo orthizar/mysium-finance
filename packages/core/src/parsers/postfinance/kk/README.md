@@ -30,6 +30,9 @@ PostFinance Visa bill (`KK_Abrechnung_*`), including the prepaid overview.
 Printed totals checked: the summary row (previous + payments + transactions = new balance), "Total
 Zahlungen" and "Total Transaktionen".
 
+Francs only: a heading, title or balance line that names another currency fails a check, so that a
+foreign statement is never booked as francs.
+
 ## Tolerances
 
 - card bill balance rounded to 5 Rappen: the computed sum is rounded and must then equal the printed

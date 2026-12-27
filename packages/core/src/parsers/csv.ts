@@ -1,3 +1,4 @@
+import { CURRENCIES, isCurrency, type Currency } from "../currency";
 import { check, total, type Check, type ParsedStatement, type ParsedTxn } from "./common";
 import type { Parser } from "./contract";
 
@@ -20,8 +21,13 @@ export interface CsvMapping {
   account: string;
   /** Cell outside the booking rows holding the account label (compared without whitespace). */
   accountAnchor?: { line: number; column: number };
-  /** Currency of the export. Only CHF until multi-currency exists. Default "CHF". */
-  currency?: "CHF";
+  /**
+   * Currency of the export, which the file is taken to be in: one mapping, one currency. Default
+   * "CHF". Two mappings that differ only in this both match the same file, so the upload has to pick.
+   */
+  currency?: Currency;
+  /** A cell outside the booking rows that states the file's currency; it must name the mapping's. */
+  currencyAnchor?: { line: number; column: number };
   delimiter?: string; // default ","
   /**
    * Records to skip before the header row. A record is one CSV record: a
@@ -42,6 +48,8 @@ export interface CsvMapping {
     credit?: string | number;
     /** Running balance after each row. Required: it is the document's own total. */
     balance: string | number;
+    /** A column stating each row's currency; every row must name the mapping's. */
+    currency?: string | number;
   };
   /** Date pattern built from DD, MM, YYYY, YY, for example "DD.MM.YYYY". */
   dateFormat: string;
@@ -70,6 +78,9 @@ export interface CsvMapping {
   order: "oldest-first" | "newest-first";
 }
 
+/** Whether the file itself says what currency it is in, as far as this mapping reads it. */
+export const statesCurrency = (m: CsvMapping) => !!m.currencyAnchor || m.columns.currency !== undefined;
+
 /** The account as the PDF parsers store it: no whitespace, upper case. Used for every store and compare. */
 export const normaliseAccount = (a: string) => a.replace(/\s+/g, "").toUpperCase();
 
@@ -88,9 +99,10 @@ export function cleanMapping(m: CsvMapping): CsvMapping {
     closingBalance: cell(m.closingBalance)!,
     order: m.order,
   };
-  for (const k of ["valueDate", "amount", "debit", "credit"] as const) if (c[k] !== undefined) out.columns[k] = c[k];
+  for (const k of ["valueDate", "amount", "debit", "credit", "currency"] as const) if (c[k] !== undefined) (out.columns as unknown as Record<string, unknown>)[k] = c[k];
   if (m.accountAnchor) out.accountAnchor = cell(m.accountAnchor);
   if (m.currency) out.currency = m.currency;
+  if (m.currencyAnchor) out.currencyAnchor = cell(m.currencyAnchor);
   if (m.delimiter !== undefined) out.delimiter = m.delimiter;
   if (m.skipLines !== undefined) out.skipLines = m.skipLines;
   if (m.footerLines !== undefined) out.footerLines = m.footerLines;
@@ -236,7 +248,7 @@ export function validateMapping(input: unknown): string | undefined {
   if (!c || typeof c !== "object") return "columns are required";
   if (!isCol(c.date) || !isCol(c.balance)) return "date and balance columns are required (header name or non-negative index)";
   if (!Array.isArray(c.text) || !c.text.length || !c.text.every(isCol)) return "text must be a non-empty array of header names or indexes";
-  for (const k of ["valueDate", "amount", "debit", "credit"] as const) if (c[k] !== undefined && !isCol(c[k])) return `${k} must be a header name or non-negative index`;
+  for (const k of ["valueDate", "amount", "debit", "credit", "currency"] as const) if (c[k] !== undefined && !isCol(c[k])) return `${k} must be a header name or non-negative index`;
   if (m.sign === "unsigned") {
     if (c.debit === undefined || c.credit === undefined) return "unsigned needs debit and credit columns";
   } else if (m.sign === "signed" || m.sign === "inverted") {
@@ -252,13 +264,14 @@ export function validateMapping(input: unknown): string | undefined {
   if (n.thousands !== undefined && typeof n.thousands !== "string") return "number.thousands must be a string";
   if (/\d/.test(n.decimal) || /\d/.test(n.thousands ?? "")) return "number separators must not be digits";
   if (n.thousands === n.decimal) return "number.thousands and number.decimal must differ";
-  if (m.currency !== undefined && m.currency !== "CHF") return "only CHF is supported until multi-currency exists";
+  if (m.currency !== undefined && !isCurrency(m.currency)) return `currency must be one of ${CURRENCIES.join(", ")}`;
   if (!isCell(m.openingBalance) || !isCell(m.closingBalance)) return "openingBalance and closingBalance are both required ({line, column} integers): one anchor only catches truncation on its own side";
   if (m.accountAnchor !== undefined && !isCell(m.accountAnchor)) return "accountAnchor must be {line, column} integers";
+  if (m.currencyAnchor !== undefined && !isCell(m.currencyAnchor)) return "currencyAnchor must be {line, column} integers";
   const skip = m.skipLines ?? 0;
   const footer = m.footerLines ?? 0;
   const outside = (a: { line: number }) => (a.line >= 0 ? a.line < skip : -a.line <= footer);
-  for (const [k, a] of [["openingBalance", m.openingBalance], ["closingBalance", m.closingBalance], ["accountAnchor", m.accountAnchor]] as const)
+  for (const [k, a] of [["openingBalance", m.openingBalance], ["closingBalance", m.closingBalance], ["accountAnchor", m.accountAnchor], ["currencyAnchor", m.currencyAnchor]] as const)
     if (a && !outside(a)) return `${k} must lie outside the booking rows: 0 <= line < skipLines, or a negative line within footerLines`;
   return undefined;
 }
@@ -294,7 +307,7 @@ export function parseCsv(src: string, mapping: CsvMapping): ParsedStatement {
 function parseCsvUnsafe(src: string, mapping: CsvMapping): ParsedStatement {
   const bad = validateMapping(mapping);
   if (bad) return fail(`valid mapping: ${bad}`, mapping?.account);
-  const currency = "CHF" as const; // validateMapping rejects anything else
+  const currency = mapping.currency ?? "CHF";
 
   const all = parseCsvRows(src, mapping.delimiter ?? ",");
   const anchorCell = (a: { line: number; column: number }): string | undefined =>
@@ -319,18 +332,21 @@ function parseCsvUnsafe(src: string, mapping: CsvMapping): ParsedStatement {
     debit: col(c.debit),
     credit: col(c.credit),
     balance: col(c.balance),
+    currency: col(c.currency),
   };
   const required = [idx.date, idx.balance, ...idx.text, ...(mapping.sign === "unsigned" ? [idx.debit, idx.credit] : [idx.amount])];
   if (required.some((i) => i === undefined || i < 0)) return fail("all mapped columns found in the header", mapping.account);
-  if (idx.valueDate !== undefined && idx.valueDate < 0) return fail("all mapped columns found in the header", mapping.account);
+  if ([idx.valueDate, idx.currency].some((i) => i !== undefined && i < 0) || (c.currency !== undefined && idx.currency === undefined)) return fail("all mapped columns found in the header", mapping.account);
 
   const cell = (r: string[], i: number | undefined) => (i === undefined ? "" : (r[i] ?? "").trim());
   const money = (s: string) => csvRappen(s, mapping.number);
   type Row = { txn: ParsedTxn; balance: number };
   const parsed: Row[] = [];
   let unreadable = 0;
+  let otherCurrency = 0;
   for (const r of rows) {
     if (isBlank(r)) continue; // a blank line between bookings is not a booking
+    if (idx.currency !== undefined && cell(r, idx.currency).toUpperCase() !== currency) otherCurrency++;
     const date = csvDate(cell(r, idx.date), mapping.dateFormat);
     const vd = cell(r, idx.valueDate);
     const valueDate = vd ? csvDate(vd, mapping.dateFormat) : undefined;
@@ -379,10 +395,20 @@ function parseCsvUnsafe(src: string, mapping: CsvMapping): ParsedStatement {
     const norm = (t: string | undefined) => normaliseAccount(t ?? "");
     checks.push(check("account matches the file's", 1, norm(anchorCell(mapping.accountAnchor)) === norm(mapping.account) && norm(mapping.account) !== "" ? 1 : 0, "count"));
   }
+  if (statesCurrency(mapping)) {
+    // The cell may say more than the code ("Currency: EUR"); no other supported code may stand beside it.
+    const codes = mapping.currencyAnchor && (anchorCell(mapping.currencyAnchor) ?? "").toUpperCase().match(/\b[A-Z]{3}\b/g)?.filter(isCurrency);
+    const inCell = !mapping.currencyAnchor || (!!codes?.length && codes.every((x) => x === currency));
+    // Without a row the column states nothing.
+    const inRows = c.currency === undefined || (chrono.length > 0 && otherCurrency === 0);
+    checks.push(check("the file states the mapping's currency", 1, inCell && inRows ? 1 : 0, "count"));
+  }
   const dates = chrono.map((r) => r.txn.date).sort();
   return {
     kind: "account",
     account: normaliseAccount(mapping.account),
+    // Absent means CHF, so franc statements read as before.
+    ...(currency === "CHF" ? {} : { currency }),
     periodStart: dates[0],
     periodEnd: dates.at(-1),
     opening,
