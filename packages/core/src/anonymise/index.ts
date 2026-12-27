@@ -53,9 +53,9 @@ const NAMES: Record<string, string> = {
 /**
  * The parsers this tool covers: all that read a PDF's words, so a new one needs a rule to pass the tests.
  * A tax statement's figures are in the XML it carries, which rewriting words would leave as they are,
- * so it has no rule and `pdfParser` refuses it. The Swissquote and Revolut layouts have none yet.
+ * so it has no rule and `pdfParser` refuses it.
  */
-const NO_RULE = new Set(["ch.ech0196", "swissquote.dividends", "swissquote.interest", "swissquote.portfolio", "revolut.crypto"]);
+const NO_RULE = new Set(["ch.ech0196"]);
 export const pdfParsers = () => registry.filter((p) => p.input !== "text" && !NO_RULE.has(p.id));
 
 /** The PDF parser `id`, or why it cannot be used. */
@@ -309,14 +309,21 @@ function placeholders(sensitive: Sensitive) {
       yield account ? `0000 0000 ${n}` : dotted ? `000.000.${n.slice(1)}` : `ID${n}`;
     }
   }
+  /** Coin symbols and depot numbers, in the shape their parser reads. */
+  const symbols = Array.from({ length: 26 * 27 }, (_, i) => `ZZ${letters(i)}`);
+  const accounts = Array.from({ length: 999 }, (_, i) => String(i + 1).padStart(7, "0"));
   let ibans = 0;
   return {
-    text: (original: string) => claim(`t:${original}`, names()),
-    identifier: (original: string) => claim(`i:${original}`, identifiers(original)),
+    /** `at` sets apart occurrences that must not share a placeholder. */
+    text: (original: string, at = "") => claim(`t:${original}${at}`, names()),
+    identifier: (original: string, at = "") => claim(`i:${original}${at}`, identifiers(original)),
+    symbol: (original: string) => claim(`s:${original}`, symbols),
+    account: (original: string) => claim(`a:${original}`, accounts),
     iban(original: string) {
       const compact = original.replace(/ /g, "");
       // Few allow-listed IBANs exist, so different accounts may share one.
-      const free = SYNTHETIC_IBANS.filter((i) => !sensitive.digits.has(fold(i)));
+      // Not one that happens to hold a number of the document, such as its account number.
+      const free = SYNTHETIC_IBANS.filter((i) => !leaks(spacedIban(i).split(" "), sensitive));
       let out = made.get(`b:${compact}`);
       if (!out) made.set(`b:${compact}`, (out = free[ibans++ % free.length]));
       if (!out) fail("no synthetic IBAN is free");
@@ -357,18 +364,98 @@ const numericDates = (s: string) =>
     return m ? `${d.padStart(2, "0")}.${String(m).padStart(2, "0")}.${y}` : all;
   });
 
+const ENGLISH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "Jan 5, 2025" as figures and back, so that a Revolut statement's dates move like any other. */
+const fromEnglish = (s: string) =>
+  s.replace(/(?<!\p{L})([A-Z][a-z]{2}) (\d{1,2}), (\d{4})(?!\d)/gu, (all, m: string, d: string, y: string) => {
+    const month = ENGLISH.indexOf(m) + 1;
+    return month ? `${d.padStart(2, "0")}.${String(month).padStart(2, "0")}.${y}` : all;
+  });
+const toEnglish = (s: string) =>
+  s.replace(/(?<![\w.])(\d{2})\.(\d{2})\.(\d{4})(?!\w|\.\d)/g, (all, d: string, m: string, y: string) => (ENGLISH[Number(m) - 1] ? `${ENGLISH[Number(m) - 1]} ${Number(d)}, ${y}` : all));
+
+/** The form's amount column starts here, as a share of the page's width. */
+const PILLAR3A_EDGE = 0.83;
+
+/**
+ * A scan's text layer may letter-space the pillar 3a form's amount column ("7 0 5 6 . 0 0"): the
+ * figure, with the thousands that stick out to its left, becomes one word, as the parser reads it.
+ */
+function joinSpaced(words: Word[], edge: number): Word[] {
+  let from = words.findIndex((w) => w.x0 >= edge);
+  if (from < 0 || !words.slice(from).every((w) => /^[\d\s'’.,–—-]+$/.test(w.text))) return words;
+  while (from > 0 && /^[\d\s'’]+$/.test(words[from - 1]!.text) && words[from]!.x0 - words[from - 1]!.x1 < 8) from--;
+  const part = words.slice(from);
+  const text = part.map((w) => w.text).join("").replace(/\s/g, "");
+  return [...words.slice(0, from), { ...part[0]!, text, x1: part.at(-1)!.x1 }];
+}
+
+/** A scan may letter-space the heading over that column too; the parser finds the contribution lines by it. */
+function joinHeading(words: Word[]): Word[] {
+  const heading = "Jahr - Année - Anno";
+  // The French word in the middle is often garbled by the OCR.
+  const from = words.findIndex((_, i) => /^Jahr[-–—][^\d]{3,8}[-–—]Anno$/.test(words.slice(i).map((w) => w.text).join("").replace(/\s/g, "")));
+  if (from < 0) return words;
+  return [...words.slice(0, from), { ...words[from]!, text: heading, x1: words.at(-1)!.x1 }];
+}
+
+/** The coin symbols a document names. They say what someone holds, and their parser wants a symbol back. */
+function coinSymbols(pdf: PdfText, parserId: string): Set<string> {
+  const out = new Set<string>();
+  let summary = false;
+  for (const l of wordLines(pdf.words)) {
+    const t = l.map((w) => w.text).join(" ");
+    if (parserId === "swissquote.portfolio") {
+      const coin = /\bPosition in ([A-Z0-9]{2,10})\b/.exec(t)?.[1];
+      if (coin) out.add(coin);
+    } else if (parserId === "revolut.crypto") {
+      summary ||= t === "Account summary";
+      const first = l[0]!;
+      if (summary && first.x0 < 70 && /^(?=.*[A-Z])[A-Z0-9]{1,10}$/.test(first.text) && !CURRENCIES.has(first.text)) out.add(first.text);
+    }
+  }
+  return out;
+}
+
+/** Right edges of the portfolio valuation's figure columns: units, price, own currency, rate, CHF. */
+const PORTFOLIO_COLUMNS = [80, 481, 630, 693, 779];
+
+/**
+ * The lines that may hold the year heading a 3a form's amount column: on the form's page, just above
+ * the column headings. Anywhere else a "20xx" is a postcode or a reference.
+ */
+function yearHeadings(lines: Row[]): Set<Row> {
+  const out = new Set<Row>();
+  const bare = (l: Row) => l.text.replace(/\s/g, "");
+  for (const page of new Set(lines.map((l) => l.page))) {
+    const own = lines.filter((l) => l.page === page);
+    const total = own.findIndex((l) => /(TotalBeiträge|Totaldescotisations).*3a/i.test(bare(l)));
+    const above = own.slice(0, Math.max(total, 0));
+    const heading = above.filter((l) => /Année|Anno/.test(bare(l))).at(-1);
+    if (!heading) continue;
+    for (const l of above) {
+      const gap = heading.words[0]!.y1 - l.words[0]!.y1;
+      if (gap > 0 && gap <= 40) out.add(l);
+    }
+  }
+  return out;
+}
+
 interface Row extends Line {
   words: Word[];
   tokens: Token[];
 }
 
-function rows(pdf: PdfText, parserId: string, phrases: string[][]): Row[] {
+function rows(pdf: PdfText, parserId: string, phrases: string[][], symbols: Set<string>): Row[] {
   const edge = (pdf.pages[0]?.width ?? 595) * 0.8;
   const salary = parserId === "ch.lohnausweis";
   return wordLines(pdf.words).map((raw) => {
     let words = joinIban(joinThousands(raw));
     // Dates written out ("1. März 2023") become figures, so that they move with the rest.
     if (parserId === "yuh.statement") words = words.map((w) => ({ ...w, text: numericDates(w.text) }));
+    if (parserId === "revolut.crypto") words = words.map((w) => ({ ...w, text: fromEnglish(w.text) }));
+    if (parserId === "ch.pillar3a") words = joinHeading(joinSpaced(words, (pdf.pages[words[0]!.page - 1]?.width ?? 595) * PILLAR3A_EDGE));
     if (salary) {
       // The figure column may be letter-spaced ("4 0 0 0"): one figure per line, as the parser reads it.
       const right = words.filter((w) => w.x0 >= edge && /^[\d\s'’.,-]+$/.test(w.text));
@@ -382,9 +469,23 @@ function rows(pdf: PdfText, parserId: string, phrases: string[][]): Row[] {
       markKept(tokens, phrases);
       // Whole francs in the salary certificate's figure column are amounts too.
       if (salary) for (const t of tokens) if (!t.keep && ws[t.word]!.x0 >= edge && /^-?\d[\d'’]*$/.test(t.text)) t.type = "num";
+      // The valuation drops trailing zeros, down to whole numbers.
+      if (parserId === "swissquote.portfolio")
+        for (const t of tokens) {
+          const w = ws[t.word]!;
+          if (!t.keep && t.text === w.text && /^-?\d[\d'’]*$/.test(t.text) && PORTFOLIO_COLUMNS.some((x) => Math.abs(w.x1 - x) <= 4)) t.type = "num";
+        }
+      // A whole number of coins: "9 ZZA", or alone in the portfolio's quantity column.
+      if (parserId === "revolut.crypto")
+        tokens.forEach((t, i) => {
+          if (t.keep || !/^\d[\d,]*$/.test(t.text)) return;
+          const next = tokens[i + 1];
+          const w = ws[t.word]!;
+          if ((next?.word === t.word && symbols.has(next.text)) || (symbols.has(ws[0]!.text) && w.text === t.text && w.x0 >= 221 && w.x0 < 295)) t.type = "num";
+        });
       return tokens;
     };
-    words = mergeReplaced(words, read(words));
+    words = mergeReplaced(words, read(words), symbols);
     return { page: words[0]!.page, text: words.map((w) => w.text).join(" "), words, tokens: read(words), cells: [] };
   });
 }
@@ -394,10 +495,10 @@ function rows(pdf: PdfText, parserId: string, phrases: string[][]): Row[] {
  * would still tell how long the first was. Only across a word gap (up to the font's size), so
  * columns stay apart.
  */
-function mergeReplaced(words: Word[], tokens: Token[]): Word[] {
+function mergeReplaced(words: Word[], tokens: Token[], symbols: Set<string>): Word[] {
   const kind = (i: number) => {
     const own = tokens.filter((t) => t.word === i);
-    if (!own.length || own.some((t) => t.keep || t.type !== "other")) return undefined;
+    if (!own.length || own.some((t) => t.keep || t.type !== "other" || symbols.has(t.text))) return undefined;
     return own.every((t) => /\d/.test(t.text)) ? "identifier" : own.some((t) => /\d/.test(t.text)) ? undefined : "text";
   };
   const out: Word[] = [];
@@ -416,7 +517,8 @@ function mergeReplaced(words: Word[], tokens: Token[]): Word[] {
 function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random, weeks: number, years: number) {
   // On a health statement the line naming the insured person carries their date of birth.
   const insured = registry.find((p) => p.id === parserId)?.docType === "insurance";
-  const lines = rows(pdf, parserId, phrases);
+  const symbols = coinSymbols(pdf, parserId);
+  const lines = rows(pdf, parserId, phrases, symbols);
   const all = lines.flatMap((l) => l.tokens);
   // The statement's own year: the latest date that is not in the future.
   const thisYear = new Date().getFullYear();
@@ -458,6 +560,16 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
   }
   RULES[parserId]!(lines);
 
+  const headings = parserId === "ch.pillar3a" ? yearHeadings(lines) : new Set<Row>();
+  /** A title's year ("Zinsabschluss 2025") or the one heading the 3a form's amounts; an older one could be a year of birth. */
+  const titleYear = (l: Row, t: Token, w: Word) =>
+    /^20\d\d$/.test(t.text) &&
+    // Without a date in the document there is no telling which years are its own.
+    maxYear > 0 &&
+    Number(t.text) >= maxYear - 1 &&
+    Number(t.text) <= maxYear + 1 &&
+    (/^(Zinsabschluss|E-Steuerauszug|Kostenbeteiligung|Jahr|Année|Anno)$/.test(l.tokens[l.tokens.indexOf(t) - 1]?.text ?? "") ||
+      (headings.has(l) && w.text === t.text && w.x0 >= (pdf.pages[l.page - 1]?.width ?? 595) * PILLAR3A_EDGE));
   const words: Word[] = [];
   let replaced = 0;
   let kept = 0;
@@ -480,19 +592,25 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
           placeheld ||= !f;
           if (f) value = f.whole ? format(Math.round(f.value / 100), 0, f.trailing, f.separator) : format(f.value, f.dp, f.trailing, f.separator);
           else if (t.type === "iban") value = make.iban(t.text);
-          // A title's year ("Zinsabschluss 2025"); an older one could be a year of birth.
-          else if (/^20\d\d$/.test(t.text) && Number(t.text) >= maxYear - 1 && /^(Zinsabschluss|E-Steuerauszug|Kostenbeteiligung|Jahr|Année|Anno)$/.test(l.tokens[l.tokens.indexOf(t) - 1]?.text ?? "")) value = String(Number(t.text) - Math.max(years, 1));
+          else if (titleYear(l, t, w)) value = String(Number(t.text) - Math.max(years, 1));
           else if (/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(t.text)) value = make.isin(t.text);
+          else if (symbols.has(t.text)) value = make.symbol(t.text);
+          else if (parserId === "swissquote.portfolio" && /^\d+$/.test(t.text) && l.tokens[l.tokens.indexOf(t) - 1]?.text === "Kontonummer") value = make.account(t.text);
           else if (/^\d+(,\d+)?%$/.test(t.text)) value = `${r.int(1, 9)},${r.int(1, 9)}%`;
           else {
             // A run of words (or of numbers) is one value: "Pizzeria Roma", "0000 0000 0000".
             const digit = /\d/.test(t.text);
-            while (own[k + 1] && !own[k + 1]!.keep && own[k + 1]!.type === "other" && /\d/.test(own[k + 1]!.text) === digit) {
+            let longest = t.text.length;
+            while (own[k + 1] && !own[k + 1]!.keep && own[k + 1]!.type === "other" && /\d/.test(own[k + 1]!.text) === digit && !symbols.has(own[k + 1]!.text)) {
+              longest = Math.max(longest, own[k + 1]!.text.length);
               end = own[++k]!.end;
               replaced++;
             }
             const phrase = w.text.slice(t.start, end);
-            value = digit ? make.identifier(phrase) : make.text(phrase);
+            // Letter-spaced text: one placeholder per letter would be a cipher anyone can solve, so
+            // such scraps are told apart by where they stand, not by what they say.
+            const at = longest <= 1 ? `@${l.text}@${t.word}:${t.start}` : "";
+            value = digit ? make.identifier(phrase, at) : make.text(phrase, at);
           }
         }
         changed ||= value !== w.text.slice(t.start, end);
@@ -505,7 +623,8 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
         // A placeholder's width comes from the font size, not from how wide the original was.
         const width = (placeheld ? (w.y1 - w.y0) * 0.5 : (w.x1 - w.x0) / Math.max(w.text.length, 1)) * out.length;
         // A figure is right-aligned to its column; text keeps its left edge and stays clear of the next word.
-        if (own.length === 1 && own[0]!.type === "num") x0 = x1 - width;
+        // (Revolut aligns its columns left, but for the last one.)
+        if (own.length === 1 && own[0]!.type === "num" && (parserId !== "revolut.crypto" || w.x0 >= 450)) x0 = x1 - width;
         else {
           const next = l.words[i + 1];
           x1 = Math.max(x0 + 1, next ? Math.min(x0 + width, next.x0 - 2) : x0 + width);
@@ -515,7 +634,12 @@ function attempt(pdf: PdfText, parserId: string, phrases: string[][], r: Random,
       words.push({ page: w.page, text: out, x0: round(x0), y0: round(w.y0), x1: round(x1), y1: round(w.y1) });
     });
   }
-  return { words, used, sensitive, replaced, kept };
+  // The scan reads dates as figures; the statement gets them back as it prints them.
+  const printedAs = parserId === "revolut.crypto" ? words.map((w) => ({ ...w, text: toEnglish(w.text) })) : words;
+  // Whole numbers that are figures (coins, francs without Rappen): the scan looks for them by themselves.
+  const wholes = new Set([...figures].filter(([, f]) => f.whole).map(([t]) => String(Math.abs(parseCell(t.text).value))));
+  wholes.delete("0");
+  return { words: printedAs, checked: words, used, wholes, sensitive, replaced, kept };
 }
 
 function fail(message: string): never {
@@ -527,7 +651,7 @@ function fail(message: string): never {
  * a date, a figure the original does not print, or free of the original's replaced values; and the
  * parsed result holds none of the original amounts.
  */
-export function scan(words: Word[], expected: unknown, phrases: string[][], used: Set<string>, sensitive: Sensitive) {
+export function scan(words: Word[], expected: unknown, phrases: string[][], used: Set<string>, sensitive: Sensitive, wholes = new Set<string>()) {
   for (const line of wordLines(words)) {
     const tokens = tokenise(line);
     markKept(tokens, phrases);
@@ -537,15 +661,19 @@ export function scan(words: Word[], expected: unknown, phrases: string[][], used
       if (t.type === "num") {
         const c = parseCell(t.text);
         if (c.value && used.has(key(c.value, c.dp))) fail("an original amount is still in the output");
-      } else rest.push(t.text);
+      } else {
+        // A whole number carries no decimals to be recognised as a figure by.
+        if (/^-?[1-9][\d'’,]*$/.test(t.text) && wholes.has(t.text.replace(/[-'’,]/g, ""))) fail("an original amount is still in the output");
+        rest.push(t.text);
+      }
     }
     if (leaks(rest, sensitive)) fail("a replaced value is still in the output");
   }
   const walk = (v: unknown, name = "") => {
-    // Counts and yes/no results are not amounts.
-    if (typeof v === "number" && v && name !== "payments" && used.has(key(Math.round(v), 2))) fail("an original amount is in the expected result");
+    // Counts, yes/no results, units and prices are not amounts (the words that print them are checked above).
+    if (typeof v === "number" && v && !["payments", "units", "price"].includes(name) && used.has(key(Math.round(v), 2))) fail("an original amount is in the expected result");
     else if (v && typeof v === "object" && (v as { unit?: string }).unit !== "count") {
-      for (const [k, child] of Object.entries(v)) if (k !== "boxes" && k !== "box") walk(child, k);
+      for (const [k, child] of Object.entries(v)) if (k !== "boxes" && k !== "box" && k !== "tolerance") walk(child, k);
     }
   };
   walk(expected);
@@ -597,7 +725,7 @@ export function anonymise(pdf: PdfText, parserId: string, seed = crypto.getRando
         reason = "the parser no longer recognises the anonymised document (title missing from the boilerplate?)";
         continue;
       }
-      scan(out.words, expected, phrases, out.used, out.sensitive);
+      scan(out.checked, expected, phrases, out.used, out.sensitive, out.wholes);
       return { fixture, expected, summary: { replaced: out.replaced, kept: out.kept, weeks } };
     } catch (e) {
       if (!(e instanceof AnonymiseError)) fail("internal error while anonymising");

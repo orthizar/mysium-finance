@@ -1,3 +1,11 @@
+---
+boilerplate:
+  - "Kupon-/Dividenden- und Quellensteuerauszug vom"
+  - "vom {d} bis {d}"
+  - "^ IBAN {b} $"
+  - "Swissquote Bank"
+  - "Gesamteinträge in CHF"
+---
 # swissquote.dividends
 
 Coupon, dividend and withholding-tax statement of Swissquote (and Yuh). Evidence only: each entry is a
@@ -10,7 +18,5 @@ Printed figures checked: the withholding tax and the net amount of all entries a
 
 One Rappen on each of the two totals when there are several entries: each line is rounded on its own while the bank totals unrounded values.
 One Rappen on a currency conversion (the printed rate is rounded).
-
-The anonymiser has no rule for this layout yet: do not share a real document; write fixtures by hand with invented values.
 
 Fixtures in `fixtures/` are synthetic and dedicated to the public domain under CC0-1.0.

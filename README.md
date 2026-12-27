@@ -35,6 +35,8 @@ and investment records on your own hardware.
   contribution certificate (the federal form) and the benefit statements of two health insurers
   (Visana, SWICA), with franchise progress where printed. They
   are evidence: they never create bookings.
+- **Investment documents:** Swissquote dividend, interest and portfolio documents and Revolut's
+  crypto statement are read for distributions and holdings. They never create bookings.
 - **Scans and photos** of account statements are read locally with Tesseract, and are booked only
   after you have compared them with the image and confirmed. A scan books one currency; a statement
   with several needs the original file.
@@ -55,9 +57,11 @@ and investment records on your own hardware.
 - **Households.** Several people in one instance, with shared and private accounts, enforced a
   second time by Postgres row-level security. Health insurer statements and salary certificates are
   private to whoever uploaded them unless that person shares them; documents uploaded before this
-  default keep the visibility they had.
+  default keep the visibility they had. A Swissquote or Revolut document that names a private
+  account becomes private too.
 - **Investments:** fund holdings, a fee ledger, and prices from statements, manual entry or CSV
-  import. Crypto price quotes can come from Kraken; crypto holdings are not imported yet.
+  import. Crypto holdings come from the Revolut crypto statement; price quotes can come from
+  Kraken.
 - **Deleting a document** removes what only it showed, and then the stored original.
 
 **Optional model features (off by default)**
@@ -69,15 +73,15 @@ have measured it on your own bookings). Every answer waits for a person.
 
 ### How far it has been tested
 
-The automated tests use synthetic documents only. Treat these as untested on real data: camt.053
-and CSV exports, the e-tax statement, Pillar 3a certificates of providers other than the one insurer
-tried, booking a scanned statement, receipts and every model
-provider, and Kraken prices. The salary certificate has been checked against one real PDF with a
-text layer; on one real scan, OCR misread the amounts and the document went to review
-([#68](https://github.com/orthizar/mysium-finance/issues/68)). Reports and
+The automated tests use synthetic documents only. Some parsers have also been checked locally
+against real documents; [the roadmap lists the results](ROADMAP.md#tested-on-real-documents). Treat
+these as untested on real data: camt.053 and CSV exports, Pillar 3a certificates of providers other
+than the one insurer tried, booking a scanned statement, receipts and every model provider, and
+Kraken prices. On one real scan of a salary certificate, OCR misread the amounts and the document
+went to review ([#68](https://github.com/orthizar/mysium-finance/issues/68)). Reports and
 [anonymised samples](CONTRIBUTING.md#the-anonymiser) are very welcome
 ([#59](https://github.com/orthizar/mysium-finance/issues/59)). More banks are welcome too, see
-[CONTRIBUTING.md](CONTRIBUTING.md). Where this is going: [ROADMAP.md](ROADMAP.md).
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Quickstart
 
