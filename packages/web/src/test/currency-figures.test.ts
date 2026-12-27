@@ -5,7 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { money } from "../lib/format";
 import { noBalance, noMonthEnd } from "../lib/balance-gap";
 
-mock.module("next/navigation", () => ({ useRouter: () => ({ refresh() {} }) }));
+// Module mocks outlive their file, so the other exports stay real.
+const navigation = await import("next/navigation");
+mock.module("next/navigation", () => ({ ...navigation, useRouter: () => ({ refresh() {} }) }));
 const { Scan } = await import("../app/documents/[id]/scan");
 const { Extraction } = await import("../app/documents/[id]/extraction");
 
