@@ -11,11 +11,12 @@ while every account is still in CHF.
 
 ## Statements in EUR, USD and GBP are read
 
-camt.053 statements in EUR, USD or GBP are booked, in an account of their own per currency, and a CSV
-mapping can name its export's currency (Settings, CSV mappings). Parser
-versions change with this: a foreign statement that waits in review needs no new upload, open it and
-press **Read again**. Do the same for a Yuh overview that is already imported: only its francs were
-booked, and reading it again adds its other currencies.
+camt.053 statements in EUR, USD or GBP are booked, in an account of their own per currency. A CSV
+mapping can name its export's currency (Settings, CSV mappings), Yuh statements are booked in each of
+their currencies, and a confirmed scan can book in any of the four. Parser versions change with this:
+a foreign statement that waits in review needs no new upload, open it and press **Read again**. Do the
+same for a Yuh overview that is already imported: only its francs were booked, and reading it again
+adds its other currencies.
 
 Once a foreign statement is booked, an older image would add its amounts to francs, so this is a
 breaking upgrade: going back means restoring the backup.

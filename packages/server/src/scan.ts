@@ -23,6 +23,8 @@ const dayAfter = (s: string) => new Date(Date.parse(s) + 86_400_000).toISOString
 /** What a person confirms: account, period, balances and every line. */
 export function scanHash(r: ParsedStatement): string {
   const data = [normaliseAccount(r.account), r.periodStart, r.periodEnd, r.opening, r.closing, r.txns.map((t) => [t.date, t.valueDate ?? null, t.purchaseDate ?? null, t.amount, t.text, t.details])];
+  // Named only outside francs, so that what was confirmed before stays confirmed.
+  if (r.currency && r.currency !== "CHF") data.push(r.currency);
   return createHash("sha256").update(JSON.stringify(data)).digest("hex");
 }
 

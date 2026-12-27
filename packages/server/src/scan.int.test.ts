@@ -106,6 +106,31 @@ integration("statements from scans", (database) => {
     expect((await confirm("s-book", id)).status).toBe(409);
   });
 
+  test("a confirmed scan in another currency books into that account; a francs confirmation does not cover it", async () => {
+    const eur = () => {
+      const d = doc(JAN) as unknown as { txns: object[] };
+      return { ...d, currency: "EUR", txns: d.txns.map((t) => ({ ...t, currency: "EUR" })) } as unknown as ParsedDoc;
+    };
+    const id = await file("s-eur", "scan.pdf");
+    await scan(id, doc(JAN));
+    expect((await confirm("s-eur", id)).status).toBe(200);
+    await scan(id, eur());
+    expect(await rows("s-eur")).toEqual([]);
+    expect((await current(id)).summary).toMatchObject({ currency: "EUR", scan: { booked: false } });
+    await book("s-eur", id, eur());
+    expect(await rows("s-eur")).toEqual(once(JAN));
+    expect([...(await sql()`select currency from accounts where household_id = ${hid(sql(), "s-eur")}`)]).toEqual([{ currency: "EUR" }]);
+  });
+
+  test("a scan holding several currencies is not booked", async () => {
+    const d = { ...(doc(JAN) as object), others: [{ ...(doc([COFFEE]) as object), currency: "EUR" }] } as unknown as ParsedDoc;
+    const id = await file("s-multi", "scan.pdf");
+    await scan(id, d);
+    expect(await failed(id)).toContain("a scan with one currency (upload the original to book several)");
+    expect((await current(id)).summary.scan.bookable).toBe(false);
+    expect(await rows("s-multi")).toEqual([]);
+  });
+
   test("a changed reading (amount errors that cancel) returns to review and books nothing", async () => {
     const id = await file("s-changed", "scan.pdf");
     await book("s-changed", id, doc(JAN));
