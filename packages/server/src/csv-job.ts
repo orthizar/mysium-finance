@@ -1,4 +1,4 @@
-import { db, decodeCsv, orm, parseCsv, schema, validateMapping, versionOf, type Check, type CsvMapping, type ParsedStatement, type Scoped } from "@finance/core";
+import { db, decodeCsv, normaliseAccount, orm, parseCsv, schema, statesCurrency, validateMapping, versionOf, type Check, type CsvMapping, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull } = orm;
 import { stillWanted } from "./choice";
 import { keepingUserData, lockReparse } from "./keep-user-data";
@@ -8,7 +8,7 @@ import { type Run } from "./scope";
 import { settle } from "./settle";
 import { blobs } from "./store";
 
-const { files, parses, settings, transactions, statements } = schema;
+const { accounts, files, parses, settings, transactions, statements } = schema;
 
 /** A CSV may only be a few MB of text; anything larger is not a bank export. Here, not in request.ts: ingest.ts reads it while loading. */
 export const MAX_CSV_BYTES = 5 * 1024 * 1024;
@@ -46,6 +46,9 @@ export function pickMapping(text: string, all: CsvMapping[], only?: string): Pic
   if (!mappings.length) return { ok: false, matched: false, reason: "no CSV mapping is registered for this account owner", checks: [] };
   const tried = mappings.filter((m) => !checkStorable(m)).map((m) => ({ m, s: parseCsv(text, m) }));
   const hits = tried.filter((t) => t.s.reconciled);
+  // Of two that differ only in currency, the one the file itself confirms is meant.
+  const sure = hits.filter((h) => statesCurrency(h.m));
+  if (sure.length === 1 && hits.every((h) => h === sure[0] || h.s.currency !== sure[0]!.s.currency)) return { ok: true, mapping: sure[0]!.m, statement: sure[0]!.s };
   if (hits.length === 1) return { ok: true, mapping: hits[0]!.m, statement: hits[0]!.s };
   if (hits.length > 1) return { ok: false, matched: true, reason: `ambiguous: ${hits.map((h) => h.m.name).join(", ")} all match`, checks: [] };
   // The checks shown are those of a mapping that names this file's account, then of the one failing least.
@@ -53,6 +56,24 @@ export function pickMapping(text: string, all: CsvMapping[], only?: string): Pic
   const failed = (s: ParsedStatement) => s.checks.filter((c) => !c.ok).length;
   const best = tried.sort((a, b) => Number(claims(b.s)) - Number(claims(a.s)) || failed(a.s) - failed(b.s))[0];
   return { ok: false, matched: !!best && claims(best.s), reason: "no registered CSV mapping matches this file and reconciles", checks: best?.s.checks ?? [] };
+}
+
+/**
+ * Whether the account of a mapping could be in another currency than the mapping's: another mapping
+ * reads it in one, or the household has it in one. A file already booked in this currency is settled.
+ */
+async function currencyInDoubt(tx: Parameters<typeof coverageOf>[0], householdId: string, fileId: string, mappings: CsvMapping[], m: CsvMapping): Promise<boolean> {
+  const number = normaliseAccount(m.account);
+  const currency = m.currency ?? "CHF";
+  const held = await tx.select({ currency: accounts.currency }).from(accounts).where(and(eq(accounts.householdId, householdId), eq(accounts.number, number)));
+  if (!mappings.some((x) => normaliseAccount(x.account) === number && (x.currency ?? "CHF") !== currency) && !held.some((a) => a.currency !== currency)) return false;
+  const [booked] = await tx
+    .select({ id: statements.id })
+    .from(statements)
+    .innerJoin(accounts, and(eq(accounts.id, statements.accountId), eq(accounts.householdId, householdId)))
+    .where(and(eq(statements.householdId, householdId), eq(statements.fileId, fileId), eq(accounts.number, number), eq(accounts.currency, currency)))
+    .limit(1);
+  return !booked;
 }
 
 const rawText = async (sha256: string) => decodeCsv(await blobs().get({ sha256 }));
@@ -65,8 +86,10 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
     const [row] = await db(sql).select({ csvMapping: files.csvMapping }).from(files).where(and(eq(files.id, fileId), eq(files.householdId, file.householdId)));
     return { mappings: await loadMappings(sql, file.householdId), chosen: row?.csvMapping };
   });
-  // A picked mapping that was deleted since falls back to the automatic choice, which is gated the same way.
-  const pick = pickMapping(await rawText(file.sha256), mappings, mappings.find((m) => m.name === chosen)?.name);
+  // A picked mapping that was deleted since is not replaced by another: it may have said another currency.
+  const pick: Pick = chosen && !mappings.some((m) => m.name === chosen)
+    ? { ok: false, matched: true, reason: `the CSV mapping picked for this file (${chosen}) no longer exists: upload the file again and pick one`, checks: [] }
+    : pickMapping(await rawText(file.sha256), mappings, chosen ?? undefined);
   await run((sql) => db(sql).transaction(async (tx) => {
     // Existing bookings are replaced only by a parse that reconciles and is not already covered:
     // a deleted or edited mapping must not wipe good data, so otherwise they stay and only a review parse is recorded.
@@ -89,7 +112,13 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
       return review(pick.checks, pick.reason);
     }
     const r = pick.statement;
-    const cover = (await foreignAccount(tx, file, r.account))
+    const foreign = await foreignAccount(tx, file, r.account);
+    // The export does not say its currency and this account could be in another: the uploader picks.
+    if (!foreign && !chosen && !statesCurrency(pick.mapping) && (await currencyInDoubt(tx, hid, fileId, mappings, pick.mapping))) {
+      await state("review");
+      return review(r.checks, "this export does not say its currency, and the account could be in another: upload the file again and pick the mapping for its currency", { account: r.account, kind: r.kind, count: 0 }, "csv:" + pick.mapping.name);
+    }
+    const cover = foreign
       ? accountRegistered()
       : await coverageOf(tx, file.householdId, r.account, r.currency ?? "CHF", { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId, file.privateTo ?? file.uploadedBy);
     // Scans of the period are replaced by this original, or keep it in review (RFC 0009).

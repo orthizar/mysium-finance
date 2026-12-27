@@ -75,3 +75,15 @@ test("a statement that names no bank, or a bank only as a payee, is claimed by n
 test("a misread clientis.ch address is still recognised", () => {
   expect(claims(named(without(closing.words, "www.clientis.ch"), "www.musterbank.cüentis.ch", 40))).toEqual(["clientis"]);
 });
+
+const FRANCS = "no currency but francs named";
+const failed = (s: { checks: { name: string; ok: boolean }[] }) => s.checks.filter((c) => !c.ok).map((c) => c.name);
+
+test("a statement that names another currency in its header, title or balance rows is not read as francs", () => {
+  const eur = closing.words.map((w) => (w.text === "CHF" ? { ...w, text: "EUR" } : w));
+  expect(failed(parseKontoauszug({ pages: closing.pages, words: eur }))).toEqual([FRANCS]);
+  for (const [text, y1] of [["Kontokorrent in EUR", 60], ["Währung: USD", 60], ["E U R - K o n t o", 60]] as const)
+    expect(failed(parseKontoauszug(pdf(named(turnover.words, text, y1))))).toEqual([FRANCS]);
+  // A payment in euros inside a booking's text says nothing about the account.
+  expect(parseKontoauszug(pdf([...turnover.words, { ...detail, text: "EUR 12.00 zum Kurs 0.95" }])).reconciled).toBe(true);
+});

@@ -36,7 +36,8 @@ and investment records on your own hardware.
   (Visana, SWICA), with franchise progress where printed. They
   are evidence: they never create bookings.
 - **Scans and photos** of account statements are read locally with Tesseract, and are booked only
-  after you have compared them with the image and confirmed.
+  after you have compared them with the image and confirmed. A scan books one currency; a statement
+  with several needs the original file.
 - **See what was parsed.** For PDFs with a text layer, a box is drawn around every parsed booking
   on the rendered page.
 - **Payments from the phone** (optional): an iPhone automation sends each Wallet card payment. It

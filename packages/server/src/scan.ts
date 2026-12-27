@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 
 import { movingUserData, type Unmoved } from "./keep-user-data";
 import { visibleTo } from "./scope";
-import { accountRegistered, chained, foreignAccount, lockStatements, overlaps, type Period } from "./statements";
+import { accountRegistered, chained, emptyStatement, foreignAccount, lockStatements, overlaps, type Period } from "./statements";
 
 const { and, eq, gte, lte, ne, sql } = orm;
 const { accounts, files, parses, statements, transactions } = schema;
@@ -23,6 +23,8 @@ const dayAfter = (s: string) => new Date(Date.parse(s) + 86_400_000).toISOString
 /** What a person confirms: account, period, balances and every line. */
 export function scanHash(r: ParsedStatement): string {
   const data = [normaliseAccount(r.account), r.periodStart, r.periodEnd, r.opening, r.closing, r.txns.map((t) => [t.date, t.valueDate ?? null, t.purchaseDate ?? null, t.amount, t.text, t.details])];
+  // Named only outside francs, so that what was confirmed before stays confirmed.
+  if (r.currency && r.currency !== "CHF") data.push(r.currency);
   return createHash("sha256").update(JSON.stringify(data)).digest("hex");
 }
 
@@ -40,14 +42,17 @@ interface StoredRow extends Period {
   end: string | null;
 }
 
-/** Every statement of the account (number and currency) in the household, private ones included, other than this file's. */
+/**
+ * Every statement of the account (number and currency) in the household, private ones included, other
+ * than this file's. Empty ones are left out: a scan cannot book anything twice against them.
+ */
 async function statementsOf(tx: Tx, householdId: string, number: string, currency: string, exceptFile: string): Promise<StoredRow[]> {
   const rows = await tx
-    .select({ fileId: statements.fileId, viaOcr: statements.viaOcr, start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing })
+    .select({ fileId: statements.fileId, viaOcr: statements.viaOcr, start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, empty: emptyStatement })
     .from(statements)
     .innerJoin(accounts, and(eq(accounts.id, statements.accountId), eq(accounts.householdId, householdId)))
     .where(and(eq(statements.householdId, householdId), eq(accounts.number, number), eq(accounts.currency, currency), ne(statements.fileId, exceptFile)));
-  return rows.map((x) => ({ ...x, opening: Number(x.opening), closing: Number(x.closing) }));
+  return rows.filter((x) => !x.empty).map((x) => ({ ...x, opening: Number(x.opening), closing: Number(x.closing) }));
 }
 
 const collides = (a: Period, b: Period) => overlaps(a, b) && !chained(a, b) && !chained(b, a);

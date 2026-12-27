@@ -22,7 +22,7 @@ const SKIPPED: Record<string, string> = {
 };
 
 /** `onNavigate` closes the sheet around it when a link leads away; `onProblem` reports a failed or skipped file. */
-export function Uploader({ mappings, onNavigate, onProblem }: { mappings: string[]; onNavigate?: () => void; onProblem?: () => void }) {
+export function Uploader({ mappings, onNavigate, onProblem }: { mappings: { name: string; currency?: string }[]; onNavigate?: () => void; onProblem?: () => void }) {
   const router = useRouter();
   const camera = useRef<HTMLInputElement>(null);
   const [mapping, setMapping] = useState("");
@@ -65,8 +65,8 @@ export function Uploader({ mappings, onNavigate, onProblem }: { mappings: string
           <Select value={mapping} disabled={busy} onChange={(e) => setMapping(e.target.value)}>
             <option value="">Automatic (the one that reconciles)</option>
             {mappings.map((m) => (
-              <option key={m} value={m}>
-                {m}
+              <option key={m.name} value={m.name}>
+                {`${m.name} (${m.currency ?? "CHF"})`}
               </option>
             ))}
           </Select>

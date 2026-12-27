@@ -64,6 +64,11 @@ describe("statement reading", () => {
   test("figures that add up and are printed pass the host's checks", async () => {
     expect((await askStatement(fake(() => answer), pdf)).reconciled).toBe(true);
   });
+  test("a supported currency passes, another one does not", async () => {
+    expect((await askStatement(fake(() => ({ ...answer, currency: "EUR" })), pdf)).reconciled).toBe(true);
+    const r = await askStatement(fake(() => ({ ...answer, currency: "JPY" })), pdf);
+    expect(r.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["currency is one of CHF, EUR, USD, GBP"]);
+  });
   test("invented figures that add up do not", async () => {
     const r = await askStatement(fake(() => ({ ...answer, closing: 90000, bookings: [{ date: "2025-13-02", amount: -10000, text: "x" }] })), pdf);
     expect(r.reconciled).toBe(false);

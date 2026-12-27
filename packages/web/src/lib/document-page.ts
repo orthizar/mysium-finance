@@ -128,6 +128,18 @@ export function countingNote({ kind, archived, evidence, booked }: { kind: strin
 /** Money checks stored before checks had a unit, that are not marked as a total. */
 const MONEY_FIELD = /^(opening \+ bookings = closing|(sum of all entries|net of entries|credit sum|debit sum) matches file|Ziffer \d+ subtotal = its lines|certificate \d+ repeats (gross|net) \(\d+\))$/;
 
+/**
+ * The currency a check's figures are in. A document with several sections or statements names it in
+ * the check ("EUR: …", "statement 2 (… EUR, …): …"); else it is the one the document is shown in.
+ */
+export function checkCurrency(name: string, shown?: string): string | undefined {
+  const section = /^(CHF|EUR|USD|GBP): /.exec(name)?.[1];
+  if (section) return section;
+  // A statement's label names its currency only when it is not francs.
+  const statement = /^statement \d+ \([^,]*?(?: (EUR|USD|GBP))?, /.exec(name);
+  return statement ? (statement[1] ?? "CHF") : shown;
+}
+
 /** A failed check's figure, by its unit. A check stored without one (until the document is read again) is judged by kind and name. */
 export function checkFigure(c: { name: string; expected: number; actual: number; unit?: "money" | "count"; kind?: "total" | "field" }, v: number, currency?: string): string {
   if (c.unit) return c.unit === "money" ? money(v, false, currency) : String(v);

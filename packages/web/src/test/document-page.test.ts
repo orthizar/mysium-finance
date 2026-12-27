@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { checkFigure, countingNote, fieldItems } from "../lib/document-page";
+import { checkCurrency, checkFigure, countingNote, fieldItems } from "../lib/document-page";
 import { money } from "../lib/format";
 
 const box = { page: 1, x0: 0, y0: 0, x1: 1, y1: 1 };
@@ -51,4 +51,12 @@ test("a check stored before units existed is still read from its kind and name",
   expect(of("fee totals found", 1, "total")).toBe("1");
   // The few figures the parsers check without calling them totals.
   for (const name of ["opening + bookings = closing", "net of entries matches file", "debit sum matches file", "Ziffer 2 subtotal = its lines", "certificate 2 repeats net (11)"]) expect(of(name, 5000, "field")).toBe(money(5000));
+});
+
+test("a check of another section or statement is shown in that one's currency", () => {
+  expect(checkCurrency("EUR: debits = Total Belastung", undefined)).toBe("EUR");
+  expect(checkCurrency("CHF: debits = Total Belastung", "USD")).toBe("CHF");
+  expect(checkCurrency("statement 2 (CH9300762011623852957 EUR, 2025-01-01 to 2025-01-31): opening + entries = closing", undefined)).toBe("EUR");
+  expect(checkCurrency("statement 1 (no account, ? to ?): opening + entries = closing", "USD")).toBe("CHF");
+  expect(checkCurrency("opening + bookings = closing", "USD")).toBe("USD");
 });

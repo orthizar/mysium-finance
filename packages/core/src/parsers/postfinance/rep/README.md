@@ -22,6 +22,9 @@ PostFinance account statement (Kontoauszug, `REP_*`), and the single-booking Buc
 Printed totals checked: opening balance + bookings = closing balance, and the "Total" line for
 credits and debits. A Buchungsnachweis has no balance; it is a proof and never books.
 
+Francs only: a heading, title or balance line that names another currency fails a check, so that a
+foreign statement is never booked as francs.
+
 ## Tolerances
 
 None.

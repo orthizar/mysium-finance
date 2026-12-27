@@ -1,6 +1,6 @@
 import { validIban } from "../iban";
 import { lines, mergeWords, type PdfText, type Word } from "../pdf";
-import { box, check, isoDate, joinThousands, rappen, sum, text, total, type Check, type ParsedStatement, type ParsedTxn } from "./common";
+import { box, check, francsOnly, isoDate, joinThousands, namesForeign, rappen, sum, text, total, type Check, type ParsedStatement, type ParsedTxn } from "./common";
 import type { DocInput, Parser } from "./contract";
 
 /** Scans put the cells of one row a few points apart. */
@@ -67,6 +67,9 @@ export function parseKontoauszug(pdf: PdfText): ParsedStatement {
   // IBANs above the table on this page: the account is printed there; below it are payees.
   let above: string[] = [];
   let headed = false;
+  // Lines naming another currency: in the headings, the title above them and the balance rows.
+  let foreign = 0;
+  let foreignAbove = 0;
 
   const close = (value: number) => {
     if (closing !== undefined && closing !== value) closingErrors++;
@@ -82,6 +85,7 @@ export function parseKontoauszug(pdf: PdfText): ParsedStatement {
       cur = undefined;
       above = [];
       headed = false;
+      foreignAbove = 0;
     }
     const found = /CH\d{2}[0-9A-Z]{17}/.exec(compact)?.[0];
     const account = found && validIban(found) ? found : undefined;
@@ -91,8 +95,12 @@ export function parseKontoauszug(pdf: PdfText): ParsedStatement {
       [periodStart, periodEnd] = [isoDate(per[1]!), isoDate(per[2]!)];
       periods.add(`${periodStart} ${periodEnd}`);
     }
+    // Above the table it counts once the page turns out to have one: a page of terms does not.
+    if (!headed && namesForeign(text(line))) foreignAbove++;
 
     if (isTableHeader(compact)) {
+      if (!headed) foreign += foreignAbove;
+      else if (namesForeign(text(line))) foreign++;
       const at = (re: RegExp) => line.find((w) => re.test(compactLine(w.text)));
       const debit = at(/Be[lt]astung/);
       const credit = at(/Gutschrift/);
@@ -138,6 +146,8 @@ export function parseKontoauszug(pdf: PdfText): ParsedStatement {
       .join(" ");
     // A mark read from the margin may precede a label; a label may also start in the date column.
     const row = compactLine(label || text(dateWs)).replace(/^[^A-Za-z]+/, "");
+    // A second header line, or a row of the balances; a booking's own lines may name any currency.
+    if ((opening === undefined || (!date && [ROWS.opening, ROWS.turnover, ROWS.closing].some((r) => r.test(row))) || ROWS.per.test(compact)) && namesForeign(text(line))) foreign++;
 
     if (ROWS.opening.test(row)) {
       // Repeated as a carry-over on a further page: only the first one opens the account.
@@ -196,6 +206,7 @@ export function parseKontoauszug(pdf: PdfText): ParsedStatement {
     if (outside) checks.push(check("bookings outside the period", 0, outside, "count"));
   }
   if (periods.size > 1) checks.push(check("one statement per document", 1, periods.size, "count"));
+  checks.push(...francsOnly(foreign));
   // Two IBANs: two accounts in one file, or a payment's own IBAN that cannot be told apart.
   if (ibans.size !== 1) checks.push(check("one account number", 1, ibans.size, "count"));
   return {

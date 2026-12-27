@@ -6,6 +6,7 @@ import { BadAnswer, CALL_TIMEOUT_MS, inferenceTargetFromEnv, type Inference, typ
 import { check, rappen, total, type Check, type ParsedStatement } from "./parsers/common";
 import { enforce } from "./parsers/host";
 import { wordLines, type PdfText } from "./pdf";
+import { CURRENCIES, isCurrency } from "./currency";
 
 /** Recorded with each suggestion. A change of the prompt or schema needs a new one, and a new measurement. */
 export const CATEGORY_PROMPT_VERSION = "category-1";
@@ -192,7 +193,7 @@ export async function askStatement(inference: Inference, pdf: PdfText): Promise<
       total("opening balance plus the bookings is the closing balance", a.closing, a.opening + bookings.reduce((n, b) => n + b.amount, 0), "money"),
       check("opening and closing balance are printed in the document", 2, found([a.opening, a.closing]), "count"),
       check("amounts printed in the document (count of bookings)", bookings.length, found(bookings.map((b) => b.amount)), "count"),
-      check("currency is CHF", 1, currency === "CHF" ? 1 : 0, "count"),
+      check(`currency is one of ${CURRENCIES.join(", ")}`, 1, isCurrency(currency) ? 1 : 0, "count"),
     ],
   };
   const { reconciled, checks } = enforce(statement);

@@ -1,5 +1,5 @@
 import { wordLines, type PdfText, type Word } from "../../../pdf";
-import { box, check, isoDate, joinThousands, rappen, sum, text, total, type ParsedStatement, type ParsedTxn } from "../../common";
+import { box, check, francsOnly, isoDate, joinThousands, namesForeign, rappen, sum, text, total, type ParsedStatement, type ParsedTxn } from "../../common";
 import { detector, type Parser } from "../../contract";
 
 /**
@@ -38,6 +38,10 @@ export function parseRep(pdf: PdfText): ParsedStatement {
   let proof = false;
   let afterClosing = false;
   const periods = new Set<string>();
+  // Lines naming another currency: above the table, in its header and on the balance rows.
+  let foreign = 0;
+  let foreignAbove = 0;
+  let headed = false;
 
   for (const line of wordLines(pdf.words)) {
     const lt = text(line);
@@ -45,7 +49,11 @@ export function parseRep(pdf: PdfText): ParsedStatement {
       page = line[0]!.page;
       headerSeen = false;
       cur = undefined;
+      headed = false;
+      foreignAbove = 0;
     }
+    // Above the table it counts once the page turns out to have one.
+    if (!headed && namesForeign(lt)) foreignAbove++;
     if (/^Buchungsnachweis/.test(lt)) proof = true;
     const iban = /^IBAN\s*(CH[\d ]+)/.exec(lt);
     if (iban && !account) account = iban[1]!.replace(/\s/g, "");
@@ -55,6 +63,9 @@ export function parseRep(pdf: PdfText): ParsedStatement {
     if (per && !headerSeen) periods.add(`${periodStart} ${periodEnd}`);
 
     if (isStatementHeader(lt)) {
+      if (!headed) foreign += foreignAbove;
+      else if (namesForeign(lt)) foreign++;
+      headed = true;
       const at = (label: string) => line.find((w) => w.text.startsWith(label));
       const found: [Col, string, number][] = [
         ["credit", "Gutschrift", 0],
@@ -96,6 +107,8 @@ export function parseRep(pdf: PdfText): ParsedStatement {
     const debit = amt("debit");
     const saldo = amt("saldo");
     const label = text(textWs);
+    // A second header line, or a row of the balances; a booking's own lines may name any currency.
+    if ((opening === undefined && !txns.length || /^(Kontostand|Total\b)/.test(label)) && namesForeign(lt)) foreign++;
 
     if (/^Kontostand/.test(label)) {
       if (saldo === undefined) continue;
@@ -150,6 +163,7 @@ export function parseRep(pdf: PdfText): ParsedStatement {
   // The list goes on past the last balance: the rest of it, and its own closing, are missing.
   if (afterClosing) checks.push(check("no bookings after the closing balance", 1, 0, "count"));
   if (periods.size > 1) checks.push(check("one statement per document", 1, periods.size, "count"));
+  checks.push(...francsOnly(foreign));
   return {
     kind: "account",
     account,
