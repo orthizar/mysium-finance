@@ -3,7 +3,7 @@
 # Next.js is built and served by Bun (verified with Next 16.5.1 on Bun 1.4.5).
 # If an upgrade regresses, the symptom is a process that boots and answers 500
 # to every dynamic request — smoke-test a dynamic route, not just the port.
-FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS build
+FROM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645 AS build
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY packages/core/package.json packages/core/
@@ -14,7 +14,7 @@ COPY packages/web packages/web
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN cd packages/web && bun --bun ./node_modules/.bin/next build
 
-FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
+FROM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645
 LABEL org.opencontainers.image.source="https://github.com/orthizar/mysium-finance" org.opencontainers.image.licenses="AGPL-3.0-only"
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=8080 HOSTNAME=0.0.0.0

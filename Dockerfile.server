@@ -1,7 +1,7 @@
 # finance-server: the backend (default) and the worker (`command: worker`).
 # Bun installs and runs; TypeScript is executed directly, so there is no build stage.
 # Types are checked in CI, not here. Base image pinned by tag and digest.
-FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b
+FROM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645
 LABEL org.opencontainers.image.source="https://github.com/orthizar/mysium-finance" org.opencontainers.image.licenses="AGPL-3.0-only"
 WORKDIR /app
 # Optional OCR for photos and scanned PDFs (about 60 MB). Build with --build-arg WITH_OCR=false for a
