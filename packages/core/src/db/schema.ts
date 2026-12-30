@@ -182,7 +182,7 @@ export const statements = pgTable(
     closing: rappen("closing").notNull(),
     reconciled: boolean().notNull(),
     viaOcr: boolean("via_ocr").notNull().default(false), // 022_scan_confirm
-    openingDated: boolean("opening_dated").notNull().default(false), // 034_overlapping_documents
+    openingDated: boolean("opening_dated").notNull().default(false), // 036_overlapping_documents
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
   },
@@ -668,7 +668,7 @@ export const fxHistory = pgTable(
 // 026_booking_sources (RFC 0010): every sighting of a payment
 export type SourceKind = "statement" | "camt053" | "csv" | "receipt" | "confirmation" | "wallet" | "notification";
 
-/** One document's reading of a booking it shows (034). */
+/** One document's reading of a booking it shows (036). */
 export interface SourceLine {
   text: string;
   details: string[];
@@ -704,7 +704,7 @@ export const bookingSources = pgTable(
     dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
     kept: jsonb().$type<KeptInput>(),
     createdAt: createdAt(),
-    /** 034: what this document read of the booking; null for events and receipts. */
+    /** 036: what this document read of the booking; null for events and receipts. */
     line: jsonb().$type<SourceLine>(),
   },
   (t) => [

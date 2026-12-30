@@ -3,13 +3,13 @@ import { expect, test } from "bun:test";
 import { seedCategories } from "./categorise-job";
 import { DATABASE_URL, freshDb, migrateBefore, SKIP_REASON } from "./int-support";
 
-/** 034 backfills each source's own line, past row-level security. Synthetic data only. */
+/** 036 backfills each source's own line, past row-level security. Synthetic data only. */
 const run = DATABASE_URL || process.env.REQUIRE_DATABASE ? test : test.skip;
 
-run(`034 keeps what is stored and gives each owning source its line${DATABASE_URL ? "" : `. ${SKIP_REASON}`}`, async () => {
+run(`036 keeps what is stored and gives each owning source its line${DATABASE_URL ? "" : `. ${SKIP_REASON}`}`, async () => {
   const db = await freshDb({ migrate: false });
   try {
-    await migrateBefore(db.owner, "034");
+    await migrateBefore(db.owner, "036");
     const { sql } = db;
     const [h] = await sql`insert into households (name) values ('MUSTER') returning id`;
     const file = async (kind: string) =>

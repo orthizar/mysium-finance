@@ -37,7 +37,7 @@ A document is held (`review`) when
 A camt.053 is not taken to cover its first day (without a period element, nor its last), nor a CSV
 export its first and last.
 
-Data model (migration 034): `booking_sources.line` keeps each document's own reading of a booking
+Data model (migration 036): `booking_sources.line` keeps each document's own reading of a booking
 (text, details, boxes, dates), and `statements.opening_dated` marks a period taken from the
 balances; statements stored earlier count as having a stated period. `transactions.file_id` names one of the sources. The document page
 shows a booking in that document's words.
@@ -66,7 +66,7 @@ security of `booking_sources`.
 
 ## Rollout and compatibility
 
-Migration 034 backfills `line` for the owning file of each booking. Documents read before it have
+Migration 036 backfills `line` for the owning file of each booking. Documents read before it have
 no source for bookings stored under another file; they are read again when that file is deleted.
 Before downgrading, note that older code deletes a shared booking with its owning file.
 
