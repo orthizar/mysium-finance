@@ -1,6 +1,5 @@
 import "./int-env";
 import { enqueueCategorise, householdOfJob } from "./categorise-job";
-import { coverageOf } from "./statements";
 import { counterparty, db as drizzle, merchantKey, type CsvMapping, type Extracted, type ParsedDoc, type Sql } from "@finance/core";
 import { expect, test } from "bun:test";
 import { Hono } from "hono";
@@ -579,16 +578,6 @@ integration("household scoping", (db) => {
     app.route("/v1", fileRoutes());
     expect((await app.request("/v1/files", { method: "POST", body: form })).status).toBe(200);
     expect((await sql`select uploaded_by from files where sha256 = ${(await blobs().put(new TextEncoder().encode("%PDF-web upload bytes"))).sha256}`)[0]!.uploaded_by).toBe(w.anna);
-  });
-
-  test("the overlap check considers only statements the file's viewer may see", async () => {
-    const { sql } = db();
-    await setup();
-    const period = { start: "2025-03-01", end: "2025-03-31", kind: "camt053" };
-    const run = (viewer: string | null) => drizzle(sql).transaction((tx) => coverageOf(tx, w.A, IBAN_PRIVATE, "CHF", period, w.f.shared, viewer));
-    expect((await run(w.anna)).ok).toBe(false); // anna's own private statement overlaps
-    expect((await run(w.bea)).ok).toBe(true);
-    expect((await run(null)).ok).toBe(true);
   });
 
   test("a duplicate upload answers the same whether the existing file is shared or private to someone else", async () => {

@@ -48,9 +48,9 @@ const queued = async (db: Db, sha256: string) => (await db.sql`select count(*)::
 const IBAN = "CH9300762011623852957";
 const txn = (text: string, amount = -4275) => ({ date: "2025-01-10", amount, text, details: [], boxes: [] });
 /** Parse a stored file as a January statement with these bookings. */
-const read = (db: Db, fileId: string, txns: unknown[]) =>
+const read = (db: Db, fileId: string, txns: unknown[], to = "2025-01-31", account = IBAN) =>
   parseFile(db.sql, fileId, async () => ({ pdf: { pages: [{ width: 595, height: 842 }], words: [{ page: 1, text: "Saldo", x0: 1, y0: 1, x1: 2, y1: 2 }] }, ocr: false }), () =>
-    ({ kind: "account", account: IBAN, reconciled: true, checks: [], opening: 0, closing: 0, periodStart: "2025-01-01", periodEnd: "2025-01-31", txns }) as unknown as ParsedDoc);
+    ({ kind: "account", account, reconciled: true, checks: [], opening: 0, closing: (txns as { amount: number }[]).reduce((a, t) => a + t.amount, 0), periodStart: "2025-01-01", periodEnd: to, txns }) as unknown as ParsedDoc);
 const evidenceDoc = () =>
   ({ kind: "evidence", doc: "dep", date: "2025-03-31", fields: {}, boxes: [], checks: [], reconciled: true, txns: [], holdings: [], trades: [{ kind: "buy", date: "2025-03-14", isin: "CH0000000001", name: "Muster Fonds", units: 1, price: 1, gross: 100, commission: 5, tax: 0, total: -105 }] }) as unknown as ParsedDoc;
 const statementFile = (db: Db, owner: string, name: string) => addFile(db.sql, owner, name, "rep", "application/pdf", pdf(owner + name));
@@ -59,20 +59,25 @@ const textsOf = async (db: Db, fileId: string) => (await db.sql`select text from
 const idOf = async (db: Db, fileId: string, text: string) => (await db.sql`select id from transactions where file_id = ${fileId} and text = ${text}`)[0]!.id as string;
 
 integration("deleting a file another document also supports", (db) => {
-  test("queues a parse of the files that lost a booking to it, and that parse keeps the user's work", async () => {
+  test("a shared booking moves to the other file at once, and a later parse keeps the user's work", async () => {
     const first = await statementFile(db(), "re-anna", "first");
     const second = await statementFile(db(), "re-anna", "second");
     const unrelated = await statementFile(db(), "re-anna", "unrelated");
-    await read(db(), first, [txn("Pizzeria Roma")]);
-    const own = [txn("Pizzeria Roma"), txn("Essen", -100), txn("Zurueck", 100)];
+    // The first ends on the 15th; what the second shows beyond that is new, not a contradiction.
+    await read(db(), first, [txn("Pizzeria Roma")], "2025-01-15");
+    const later = (text: string, amount: number) => ({ ...txn(text, amount), date: "2025-01-20" });
+    const own = [txn("Pizzeria Roma"), later("Essen", -100), later("Zurueck", 100)];
     await read(db(), second, own);
-    await read(db(), unrelated, [txn("Miete", -5)]);
+    // Another account: on this one it would be held for lacking the bookings above.
+    await read(db(), unrelated, [txn("Miete", -5)], "2025-01-31", "CH5604835012345678009");
     expect(await textsOf(db(), second)).toEqual(["Essen", "Zurueck"]);
     await db().sql`update transactions set category_id = 'food.groceries', category_source = 'user', category_confidence = 1 where file_id = ${second} and text = 'Essen'`;
     await db().sql`insert into reimbursements (household_id, expense_id, income_id) values (${hid(db().sql, "re-anna")}, ${await idOf(db(), second, "Essen")}, ${await idOf(db(), second, "Zurueck")})`;
 
     expect((await api(db())("re-anna", "DELETE", `/files/${first}`)).status).toBe(200);
-    expect([await reparsesOf(db(), second), await reparsesOf(db(), unrelated)]).toEqual([1, 0]);
+    // The shared booking moved to the second at once: nothing to read again.
+    expect([await reparsesOf(db(), second), await reparsesOf(db(), unrelated)]).toEqual([0, 0]);
+    expect(await textsOf(db(), second)).toEqual(["Essen", "Pizzeria Roma", "Zurueck"]);
     await read(db(), second, own);
     expect(await textsOf(db(), second)).toEqual(["Essen", "Pizzeria Roma", "Zurueck"]);
     const [essen] = await db().sql`select category_id, category_source from transactions where file_id = ${second} and text = 'Essen'`;

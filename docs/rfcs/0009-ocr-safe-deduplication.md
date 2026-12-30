@@ -29,8 +29,8 @@ All of these, decided inside the existing per-account advisory lock:
 2. A valid IBAN (mod-97), period start and end, opening and closing balance.
 3. The account already exists, or the user confirms the number as new. A misread IBAN would
    otherwise open a second account that no overlap check can see.
-4. **No overlap:** no stored statement of any kind overlaps the period (chained boundaries are
-   allowed, as in `chained()`), and the account has no booking dated inside it.
+4. **No contradiction** with what other documents of the account show. Until
+   [RFC 0013](0013-overlapping-documents.md) this condition refused any overlap.
 5. Where a stored neighbour is adjacent, its balance must chain. A gap is allowed and shown.
 6. The user presses "Book from scan" after seeing the lines beside the image. Totals cannot
    catch a misread date or text, or two amount errors that cancel.
@@ -46,8 +46,8 @@ arrives:
 
 - if its period **covers** an OCR statement's period, that statement and its bookings are deleted
   and the original is booked, in one transaction;
-- if it only **partly** overlaps one, the original goes to review and names the scan to delete;
-  nothing is mixed.
+- if it only **partly** overlaps one, both are kept where they agree and the original is held where
+  they contradict (RFC 0013; before it, any partial overlap was held).
 
 This runs for every source, including PDF against PDF, where today only the dedupe key applies.
 The scan's file and parse remain, marked "replaced by" the original. A user's category, rule and

@@ -9,7 +9,8 @@ import { rawHeaders } from "../raw";
 import { asHint } from "../route";
 import { isPersonal } from "../sharing";
 import { categoriesOf, counted, ctxOf, dbOf, lockPrivacy, netsSpending, txOf, visible, visibleIncomeIds } from "../scope";
-import { settleInRequest } from "../settle";
+import { asWorker, settleInRequest } from "../settle";
+import { handOver } from "../statements";
 import { MAX_UPLOAD, uploadsOf } from "../request";
 import { fail } from "./errors";
 import { blobs } from "../store";
@@ -18,7 +19,7 @@ export { MAX_UPLOAD };
 
 import type { Env } from "../identity";
 const { and, asc, desc, eq, ilike, inArray, gt, isNotNull, isNull, notInArray, or, sql: q } = orm;
-const { accounts, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, transactions, transactionsChf, receipts } = schema;
+const { accounts, bookingSources, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, transactions, transactionsChf, receipts } = schema;
 
 /** The state of a file's latest parse job. */
 const latestJob = q<string | null>`(select ${jobsTable.status} from ${jobsTable} where ${jobsTable.kind} = 'parse' and ${jobsTable.payload}->>'fileId' = ${files.id}::text order by ${jobsTable.id} desc limit 1)`;
@@ -147,9 +148,18 @@ export function fileRoutes() {
       })
       .from(transactions)
       .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
-      .where(and(eq(transactions.fileId, file.id), visible(transactions, ctx)))
+      // Every booking the document shows, also those stored under another one (RFC 0013).
+      .where(and(or(eq(transactions.fileId, file.id), q`exists (select 1 from ${bookingSources} where ${bookingSources.transactionId} = ${transactions.id} and ${bookingSources.fileId} = ${file.id} and ${bookingSources.kind} in ('statement', 'camt053', 'csv'))`), visible(transactions, ctx)))
       .orderBy(asc(transactions.bookingDate), asc(transactions.id));
-    const transactionsOut = txns.map((t) => ({ ...t, booking_date: asDate(t.booking_date), value_date: asDate(t.value_date) }));
+    const own = new Map(
+      (await d.select({ id: bookingSources.transactionId, line: bookingSources.line }).from(bookingSources).where(and(eq(bookingSources.fileId, file.id), visible(bookingSources, ctx)))).map((s) => [s.id, s.line]),
+    );
+    // In the document's own words and places.
+    const worded = txns.map((t) => {
+      const line = own.get(t.id);
+      return line ? { ...t, text: line.text, details: line.details, boxes: line.boxes } : t;
+    });
+    const transactionsOut = worded.map((t) => ({ ...t, booking_date: asDate(t.booking_date), value_date: asDate(t.value_date) }));
     const open = file.state !== "parsed" && !(await hasRecords(c, file.id));
     const actions = {
       classify: open && readable(file.mime) ? registry.map((r) => ({ id: r.id, kind: r.kind })) : [],
@@ -227,7 +237,9 @@ export function fileRoutes() {
     await dbOf(c).select({ id: transactions.id }).from(transactions).where(and(eq(transactions.fileId, id), visible(transactions, ctx))).for("update");
     const [others] = await sql`select file_has_foreign_private_rows(${id}) as found`;
     if (others?.found !== false) return fail(c, "others_private");
-    // What another document also shows was stored once: read those again when this one is gone.
+    // What another document also shows stays, under that one, with everything entered about it.
+    await asWorker(sql, ctx.householdId, ctx.userId, (tx) => handOver(tx, ctx.householdId, id, true));
+    // Read again what was held for contradicting this one, or read before every source was recorded.
     for (const f of await sql`select files_supporting(${id}) as id`) await jobs.enqueue(sql, "parse", { fileId: f.id }, "cpu", ctx.householdId);
     await dbOf(c).delete(files).where(and(eq(files.id, id), visible(files, ctx)));
     // Phone events the file's lines confirmed are unconfirmed again, at once.

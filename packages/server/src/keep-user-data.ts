@@ -5,8 +5,9 @@
 import { orm, schema, type Db, type Tx } from "@finance/core";
 
 import { visible, type Ctx } from "./scope";
+import { shownElsewhere } from "./statements";
 
-const { and, desc, eq, inArray, isNull, ne, or, sql } = orm;
+const { and, desc, eq, inArray, isNull, ne, not, or, sql } = orm;
 const { accounts, categories, files, parses, receipts, reimbursements, reparseCarry, transactions } = schema;
 
 /** A booking as it was, with what it takes to recognise it among new ones. */
@@ -120,7 +121,8 @@ async function setAside(tx: Tx, householdId: string, fileId: string) {
   const locked = await tx
     .select({ id: transactions.id, source: transactions.categorySource, category: transactions.categoryId })
     .from(transactions)
-    .where(and(eq(transactions.householdId, householdId), eq(transactions.fileId, fileId)))
+    // What another document shows stays on its row (statements.ts, `release`): nothing to set aside.
+    .where(and(eq(transactions.householdId, householdId), eq(transactions.fileId, fileId), not(shownElsewhere(fileId))))
     .for("update");
   if (!locked.length) return;
   const ids = locked.map((r) => r.id);

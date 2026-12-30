@@ -322,12 +322,12 @@ integration("events: deletion, re-reading and what a person entered", (database)
     await w.pay(o, "80.00", "Pizzeria Roma");
     const [booking] = await w.rows(o);
     await w.ok(o, "POST", `/transactions/${booking!.id}/category`, { category: "food.restaurants" });
-    await w.upload(o, statement([[2, 4000, "TWINT MUSTER ANNA"]], -9, 3), "back.pdf");
+    await w.upload(o, statement([[2, 4000, "TWINT MUSTER ANNA"]], 2, 3), "back.pdf");
     const income = await w.idOf(o, "TWINT MUSTER ANNA");
     await w.ok(o, "POST", `/transactions/${booking!.id}/reimbursements`, { incomeId: income });
     expect(await w.spent(o)).toBe(4000);
     // Confirmed: category and payback move to the statement line.
-    const konto = await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]]));
+    const konto = await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]], -9, 1));
     const linked = async () => (await w.sql`select e.text, e.category_id as cat from reimbursements r join transactions e on e.id = r.expense_id where r.household_id = ${hid(w.sql, o)}`).map((r) => `${r.text} ${r.cat}`);
     expect(await linked()).toEqual(["KAUF Roma food.restaurants"]);
     expect(await w.spent(o)).toBe(4000);
@@ -337,7 +337,7 @@ integration("events: deletion, re-reading and what a person entered", (database)
     expect(await linked()).toEqual(["Pizzeria Roma food.restaurants"]);
     expect(await w.spent(o)).toBe(4000);
     // And uploading it again confirms it again, once.
-    await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]]), "again.pdf");
+    await w.upload(o, statement([[1, -8000, "KAUF Roma", 0]], -9, 1), "again.pdf");
     expect((await w.rows(o)).filter((r) => r.amount === -8000).length).toBe(1);
     expect(await linked()).toEqual(["KAUF Roma food.restaurants"]);
     expect(await w.spent(o)).toBe(4000);

@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "0fe1d56c-33fc-4d77-b99b-4f76dca3c3c9",
+  "id": "08700a85-edd5-442a-baac-d5e6c13346e2",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -3172,6 +3172,19 @@
       "notNull": true,
       "dimensions": 0,
       "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "booking_sources",
+      "name": "line",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
       "generated": null,
       "identity": null,
       "entityType": "columns"

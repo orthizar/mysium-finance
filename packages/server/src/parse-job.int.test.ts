@@ -1,3 +1,4 @@
+import { CONFLICT } from "./statements";
 import { BlobNotFoundError, registry, type CsvMapping, type Extracted, type ParsedDoc } from "@finance/core";
 import { expect, spyOn, test } from "bun:test";
 
@@ -11,7 +12,7 @@ import { blobs } from "./store";
 const IBAN = "CH9300762011623852957";
 const IBAN_SPACED = "CH93 0076 2011 6238 5295 7";
 const NS = "urn:iso:std:iso:20022:tech:xsd:camt.053.001.08";
-const COVERAGE = "period not already booked from another statement";
+const AGREEMENT = ["no booking another document shows is missing from this document", "no booking of this document is missing from another that covers its day", "end-of-day balances agree with other documents"];
 
 const words: Extracted["pdf"] = { pages: [{ width: 595, height: 842 }], words: [{ page: 1, text: "Saldo", x0: 60, y0: 90, x1: 110, y1: 100 }] };
 const noWords: Extracted["pdf"] = { pages: [{ width: 595, height: 842 }], words: [] };
@@ -163,7 +164,7 @@ integration("parse job", (db) => {
     expect(p).toMatchObject({ parser: "postfinance.rep", status: "ok", error: null });
     expect(p.pages).toEqual(words.pages);
     expect(p.summary).toEqual({ account: IBAN_SPACED, kind: "account", proof: false, periodStart: "2025-01-01", periodEnd: "2025-01-31", opening: 100000, closing: 80525, count: 3 });
-    expect(checkNames(p)).toEqual(["opening + entries = closing", COVERAGE]);
+    expect(checkNames(p)).toEqual(["opening + entries = closing", ...AGREEMENT]);
   });
 
   test("a card bill is booked without a coverage check, and an account number seen again updates its kind", async () => {
@@ -426,8 +427,8 @@ integration("parse job", (db) => {
     expect(await rowCounts(sql, owner)).toMatchObject({ statements: 2, transactions: 3 });
     expect(await n(sql`select count(*)::int as n from transactions where file_id = ${id}`)).toBe(3);
     const p = await currentParse(sql, id);
-    expect(p).toMatchObject({ status: "review", parser: "csv:Example Bank", error: null, pages: [] });
-    expect(p.checks.filter((c: { ok: boolean }) => !c.ok).map((c: { name: string }) => c.name)).toEqual([COVERAGE]);
+    expect(p).toMatchObject({ status: "review", parser: "csv:Example Bank", error: CONFLICT, pages: [] });
+    expect(p.checks.filter((c: { ok: boolean }) => !c.ok).map((c: { name: string }) => c.name)).toEqual([AGREEMENT[1]]);
     expect(p.summary).toEqual({ account: IBAN, kind: "account", proof: false, periodStart: "2025-01-05", periodEnd: "2025-01-15", opening: 100000, closing: 80525, count: 3 });
     expect(await parseCount(sql, id)).toBe(2);
   });

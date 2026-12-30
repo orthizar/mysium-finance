@@ -86,9 +86,10 @@ section is recorded as covering its period, so that a card payment in that curre
 booked in francs is not counted a second time from the phone (RFC 0010). The same applies to an
 account opened after the document was read.
 
-A monthly statement and an overview print the same bookings wrapped differently, so a second Yuh
-statement over an already booked period of the same currency is kept in review
-(`server/src/statements.ts`).
+A monthly statement and an overview print the same bookings wrapped differently. Both are accepted:
+a booking they share is stored once, matched on date and amount, and a statement that contradicts
+another is held ([RFC 0013](../../../../../../docs/rfcs/0013-overlapping-documents.md)). Yuh periods
+include both end days.
 
 No spread is worked out from an exchange: both legs are transfers between one's own accounts.
 

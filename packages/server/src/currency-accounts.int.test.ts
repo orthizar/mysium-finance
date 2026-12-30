@@ -1,11 +1,11 @@
-import { db, migrate, type Extracted, type ParsedDoc } from "@finance/core";
+import { db, migrate, type Extracted, type ParsedDoc, type ParsedStatement } from "@finance/core";
 import { expect, test } from "bun:test";
 import { Hono } from "hono";
 
 import type { Env } from "./identity";
 import { addFile, asOwner, freshDb, hid, integration, migrateBefore, ownerMiddleware, parseFile, routes } from "./int-support";
 import { accountRoutes } from "./routes/accounts";
-import { coverageOf } from "./statements";
+import { agreement } from "./statements";
 
 // RFC 0012 step 1: accounts per number and currency. No parser reads a foreign currency yet, so the
 // parse results here are made by hand. Synthetic data only: MUSTER ANNA, example IBAN.
@@ -68,12 +68,14 @@ integration("foreign-currency accounts (RFC 0012 step 1)", (database) => {
     expect(await accountsOf(owner)).toEqual([]);
   });
 
-  test("coverage looks at the account's currency only", async () => {
+  test("documents are compared within the account's currency only", async () => {
     const owner = "c-cover";
     const { householdId } = await asOwner(sql(), owner);
     const id = await file(owner);
     await parse(id, doc([COFFEE]));
-    const ask = async (currency: string) => (await db(sql()).transaction((tx) => coverageOf(tx, householdId, IBAN, currency, { start: "2025-01-01", end: "2025-01-31", kind: "camt053" }, crypto.randomUUID(), null))).ok;
+    // A month without any booking contradicts what the account of that currency shows.
+    const none = (currency: string) => ({ kind: "account", account: IBAN, currency, reconciled: true, checks: [], opening: 0, closing: 0, periodStart: "2025-01-01", periodEnd: "2025-01-31", txns: [] }) as unknown as ParsedStatement;
+    const ask = async (currency: string) => (await db(sql()).transaction((tx) => agreement(tx, householdId, none(currency), "rep", crypto.randomUUID()))).checks.every((c) => c.ok);
     expect(await ask("CHF")).toBe(false);
     expect(await ask("EUR")).toBe(true);
   });

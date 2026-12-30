@@ -218,7 +218,6 @@ integration("statements from scans", (database) => {
     await scan(s, doc(MISREAD));
     await original(o, doc(JAN));
     expect(await rows(owner)).toEqual(once(JAN));
-    expect(await failed(s)).toContain("no stored statement covers this period");
     expect((await confirm(owner, s)).status).toBe(409);
   });
 
@@ -236,15 +235,24 @@ integration("statements from scans", (database) => {
     expect((await sql()`select count(*)::int as n from transactions where file_id = ${o} and category_source = 'user'`)[0]!.n).toBe(0);
   });
 
-  test("original then scan: the scan is refused", async () => {
+  test("original then scan: the scan books nothing twice, and a misread date is refused", async () => {
     const owner = "o-then-s";
     const o = await file(owner, "konto.pdf");
     await original(o, doc(JAN));
     const s = await file(owner, "scan.pdf");
     await scan(s, doc(MISREAD));
-    expect(await current(s)).toMatchObject({ status: "review", error: SCAN_BLOCKED, summary: { scan: { bookable: false } } });
-    expect(await failed(s)).toEqual(["no stored statement covers this period", "no booking is already dated inside this period"]);
-    expect((await confirm(owner, s)).status).toBe(409);
+    expect(await current(s)).toMatchObject({ status: "review", error: SCAN_CONFIRM, summary: { scan: { bookable: true } } });
+    await book(owner, s, doc(MISREAD));
+    expect(await rows(owner)).toEqual(once(JAN));
+    // The original keeps its own wording, and reading it again asks for nothing.
+    await original(o, doc(JAN));
+    expect(await current(o)).toMatchObject({ status: "ok" });
+    expect((await sql()`select distinct file_id from transactions where household_id = ${hid(sql(), owner)}`).map((r) => r.file_id)).toEqual([o]);
+
+    const other = await file(owner, "misdated.pdf");
+    await scan(other, doc([MISREAD[0]!, MISREAD[1]!, ["2025-01-21", -500, "Kaffee"]]));
+    expect(await current(other)).toMatchObject({ status: "review", error: SCAN_BLOCKED, summary: { scan: { bookable: false } } });
+    expect((await confirm(owner, other)).status).toBe(409);
     expect(await rows(owner)).toEqual(once(JAN));
   });
 
@@ -267,7 +275,6 @@ integration("statements from scans", (database) => {
       const o = await file(owner, "konto.pdf");
       await Promise.all([scan(s, doc(MISREAD)), original(o, doc(JAN))]);
       expect(await rows(owner)).toEqual(once(JAN));
-      expect((await statementsOf(owner)).length).toBe(1);
     }
   });
 
@@ -285,7 +292,7 @@ integration("statements from scans", (database) => {
     expect((await sql()`select count(*)::int as n from reparse_carry where household_id = ${hid(sql(), owner)}`)[0]!.n).toBe(0);
   });
 
-  test("two scans of one month, also concurrently: only one books", async () => {
+  test("two scans of one month, also concurrently: each booking once", async () => {
     const owner = "s-two";
     const a = await file(owner, "a.jpg", "rep", "image/jpeg");
     const b = await file(owner, "b.jpg", "rep", "image/jpeg");
@@ -295,20 +302,20 @@ integration("statements from scans", (database) => {
     await confirm(owner, b);
     await Promise.all([scan(a, doc(JAN)), scan(b, doc(MISREAD))]);
     expect(await rows(owner)).toEqual(once(JAN));
-    expect((await statementsOf(owner)).length).toBe(1);
+    expect((await statementsOf(owner)).length).toBe(2);
   });
 
-  test("two scans that only partly overlap: the second is refused", async () => {
+  test("two scans that contradict each other where they overlap: the second is refused", async () => {
     const owner = "s-partial-scans";
     const a = await file(owner, "a.pdf");
     const b = await file(owner, "b.pdf");
     await book(owner, a, doc(JAN));
     await scan(b, doc([["2025-02-05", -100, "Kino"]], { start: "2025-01-15", end: "2025-02-14", opening: AFTER_JAN }));
-    expect(await failed(b)).toContain("no stored statement covers this period");
+    expect(await failed(b)).toContain("no booking another document shows is missing from this document");
     expect(await rows(owner)).toEqual(once(JAN));
   });
 
-  test("an original that only partly overlaps a scan goes to review; removing the scan's bookings lets it book", async () => {
+  test("an original that contradicts a scan goes to review; removing the scan's bookings lets it book", async () => {
     const owner = "s-partial";
     const s = await file(owner, "scan.pdf");
     await book(owner, s, doc(JAN));
@@ -319,7 +326,7 @@ integration("statements from scans", (database) => {
     await original(o, doc(wide, half));
     expect(await rows(owner)).toEqual(once(JAN));
     expect(await current(o)).toMatchObject({ status: "review", summary: { blockedBy: [s] } });
-    expect(await failed(o)).toEqual(["no partly overlapping scan (remove the bookings of scan.pdf first)"]);
+    expect(await failed(o)).toEqual(["no booking another document shows is missing from this document", "end-of-day balances agree with other documents"]);
     await sql()`delete from jobs`;
     expect((await http(owner, "POST", `/files/${s}/unbook-scan`)).status).toBe(200);
     expect(await queued()).toEqual([s]);
@@ -521,11 +528,11 @@ integration("statements from scans", (database) => {
     await book("s-derived2", s, doc([["2025-01-10", -8100, "x"], ["2025-01-12", 4100, "y"], COFFEE]));
     o = await camt("s-derived2", doc(JAN, inner));
     expect((await current(o)).summary.replaces).toEqual([s]);
-    // Neither: a booking of the scan the export does not have. Nothing is touched.
+    // Neither: a booking of the scan lies outside the export. The export books, the scan stays.
     s = await file("s-derived3", "scan.pdf");
     await book("s-derived3", s, doc(JAN));
     o = await camt("s-derived3", doc([DINNER, BACK], { start: "2025-01-10", end: "2025-01-12" }));
-    expect((await current(o)).summary.blockedBy).toEqual([s]);
+    expect(await current(o)).toMatchObject({ status: "ok" });
     expect(await rows("s-derived3")).toEqual(once(JAN));
   });
 
@@ -559,7 +566,7 @@ integration("statements from scans", (database) => {
     await scan(s, doc(JAN));
     await confirm(owner, s);
     const o = await file(owner, "konto.pdf");
-    await original(o, doc(JAN));
+    await original(o, doc([...JAN, ["2025-01-25", -100, "Kiosk"]]));
     await scan(s, doc(JAN));
     expect((await sql()`select ocr_confirmed from files where id = ${s}`)[0]!.ocr_confirmed).toBeNull();
     // Also when the parser cannot read it at all.

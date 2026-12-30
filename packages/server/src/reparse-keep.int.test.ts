@@ -220,7 +220,8 @@ integration("re-parse keeps what a person entered", (database) => {
     const owner = "k-stable";
     const first = await file(owner, "one.pdf");
     const second = await file(owner, "two.pdf");
-    await parse(first, doc([COFFEE]));
+    // An undated reading claims no day as complete, so the second file's extra Kaffee is no contradiction.
+    await parse(first, doc([COFFEE], { periodStart: undefined, periodEnd: undefined }));
     await parse(second, doc([COFFEE, COFFEE])); // its first Kaffee is already booked by the other file
     await setCategory(owner, (await rows(owner)).find((r) => r.file_id === second)!.id);
     await sql()`delete from files where id = ${first}`;

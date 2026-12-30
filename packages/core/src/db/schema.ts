@@ -667,6 +667,17 @@ export const fxHistory = pgTable(
 // 026_booking_sources (RFC 0010): every sighting of a payment
 export type SourceKind = "statement" | "camt053" | "csv" | "receipt" | "confirmation" | "wallet" | "notification";
 
+/** One document's reading of a booking it shows (034). */
+export interface SourceLine {
+  text: string;
+  details: string[];
+  boxes: unknown;
+  valueDate: string | null;
+  purchaseDate: string | null;
+  categoryHint: string | null;
+  fx: unknown;
+}
+
 export const bookingSources = pgTable(
   "booking_sources",
   {
@@ -692,6 +703,8 @@ export const bookingSources = pgTable(
     dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
     kept: jsonb().$type<KeptInput>(),
     createdAt: createdAt(),
+    /** 034: what this document read of the booking; null for events and receipts. */
+    line: jsonb().$type<SourceLine>(),
   },
   (t) => [
     foreignKey({ name: "booking_sources_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),

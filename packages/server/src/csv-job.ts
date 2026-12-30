@@ -3,12 +3,12 @@ const { and, eq, isNull } = orm;
 import { stillWanted } from "./choice";
 import { keepingUserData, lockReparse } from "./keep-user-data";
 import { replaceScans, scansUnder } from "./scan";
-import { accountRegistered, coverageOf, foreignAccount, storeStatement } from "./statements";
+import { accountRegistered, agreement, CONFLICT, foreignAccount, handOver, release, storeStatement } from "./statements";
 import { type Run } from "./scope";
 import { settle } from "./settle";
 import { blobs } from "./store";
 
-const { accounts, files, parses, settings, transactions, statements } = schema;
+const { accounts, files, parses, settings, statements } = schema;
 
 /** A CSV may only be a few MB of text; anything larger is not a bank export. Here, not in request.ts: ingest.ts reads it while loading. */
 export const MAX_CSV_BYTES = 5 * 1024 * 1024;
@@ -62,7 +62,7 @@ export function pickMapping(text: string, all: CsvMapping[], only?: string): Pic
  * Whether the account of a mapping could be in another currency than the mapping's: another mapping
  * reads it in one, or the household has it in one. A file already booked in this currency is settled.
  */
-async function currencyInDoubt(tx: Parameters<typeof coverageOf>[0], householdId: string, fileId: string, mappings: CsvMapping[], m: CsvMapping): Promise<boolean> {
+async function currencyInDoubt(tx: Parameters<typeof agreement>[0], householdId: string, fileId: string, mappings: CsvMapping[], m: CsvMapping): Promise<boolean> {
   const number = normaliseAccount(m.account);
   const currency = m.currency ?? "CHF";
   const held = await tx.select({ currency: accounts.currency }).from(accounts).where(and(eq(accounts.householdId, householdId), eq(accounts.number, number)));
@@ -91,10 +91,10 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
     ? { ok: false, matched: true, reason: `the CSV mapping picked for this file (${chosen}) no longer exists: upload the file again and pick one`, checks: [] }
     : pickMapping(await rawText(file.sha256), mappings, chosen ?? undefined);
   await run((sql) => db(sql).transaction(async (tx) => {
-    // Existing bookings are replaced only by a parse that reconciles and is not already covered:
+    // Existing bookings are replaced only by a parse that reconciles and contradicts no other document:
     // a deleted or edited mapping must not wipe good data, so otherwise they stay and only a review parse is recorded.
     const hid = file.householdId;
-    // Before the file row and before coverageOf's statement lock: the same order as in parse-job, or two jobs deadlock.
+    // Before the file row and before agreement's statement lock: the same order as in parse-job, or two jobs deadlock.
     await lockReparse(tx, hid);
     if (!(await stillWanted(tx, file))) return;
     const state = (to: "parsed" | "review" | "held") => tx.update(files).set({ state: to }).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
@@ -118,24 +118,26 @@ export async function parseCsvFile(run: Run, file: { id: string; householdId: st
       await state("review");
       return review(r.checks, "this export does not say its currency, and the account could be in another: upload the file again and pick the mapping for its currency", { account: r.account, kind: r.kind, count: 0 }, "csv:" + pick.mapping.name);
     }
-    const cover = foreign
-      ? accountRegistered()
-      : await coverageOf(tx, file.householdId, r.account, r.currency ?? "CHF", { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing, kind: "csv" }, fileId, file.privateTo ?? file.uploadedBy);
-    // Scans of the period are replaced by this original, or keep it in review (RFC 0009).
-    const scans = cover.ok ? await scansUnder(tx, hid, r, fileId, file.privateTo ?? file.uploadedBy) : undefined;
-    const checks = [...r.checks, cover, ...(scans && !scans.check.ok ? [scans.check] : [])];
+    // Scans of the period are replaced by this original (RFC 0009).
+    const scans = foreign ? undefined : await scansUnder(tx, hid, r, fileId);
+    // Overlapping documents are accepted where they agree (RFC 0013).
+    const cover = foreign ? undefined : await agreement(tx, hid, r, "csv", fileId, scans!.covered);
+    const added = cover?.checks ?? [accountRegistered()];
+    const agrees = added.every((c) => c.ok);
+    const checks = [...r.checks, ...added];
     const [last] = await tx.select({ summary: parses.summary }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid), eq(parses.current, true)));
     const listed = (last?.summary as { unmoved?: unknown[] } | undefined)?.unmoved ?? [];
     const summary = { account: r.account, ...(r.currency && r.currency !== "CHF" ? { currency: r.currency } : {}), kind: r.kind, proof: false, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: r.opening, closing: r.closing, count: r.txns.length };
-    await state(cover.ok && scans!.check.ok ? "parsed" : "review");
-    if (!cover.ok || !scans!.check.ok) return review(checks, null, { ...summary, ...(scans?.partial.length ? { blockedBy: scans.partial } : {}) }, "csv:" + pick.mapping.name);
+    await state(agrees ? "parsed" : "review");
+    if (!agrees) return review(checks, cover ? CONFLICT : null, { ...summary, ...(cover?.scans.length ? { blockedBy: cover.scans } : {}) }, "csv:" + pick.mapping.name);
     await keepingUserData(tx, file, async () => {
       await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-      await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid)));
+      await release(tx, hid, fileId);
       await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid)));
       const unmoved = [...listed, ...(await replaceScans(tx, hid, scans!.covered, fileId, () => storeStatement(tx, file, r)))];
       await tx.insert(parses).values({ fileId, householdId: file.householdId, parser: "csv:" + pick.mapping.name, parserVersion: versionOf("csv"), consentKeys: true, status: "ok", checks, pages: [], summary: { ...summary, ...(unmoved.length ? { unmoved } : {}) } });
     });
+    await handOver(tx, hid, fileId);
     await settle(tx, hid);
   }));
 }
