@@ -1,6 +1,7 @@
-import { alias, bigintsToStrings, CATEGORIES, computeAggregates, jobs, merchantKey, orm, schema, VALID, type Db, } from "@finance/core";
+import { alias, bigintsToStrings, CATEGORIES, computeAggregates, EXPORT_DEPOT, jobs, merchantKey, orm, schema, VALID, type Db, } from "@finance/core";
 import { Hono, type Context } from "hono";
 import { DEPOT_NUMBER, depotId, depotLabels, depotLists, resolveFees, totalFees } from "../fee-key";
+import { countedOnce } from "../crypto-export";
 import { forgetHeld } from "../keep-user-data";
 import { bookingCounts } from "./booking-counts";
 import { insightsWindow, lastCompleteMonth, toMonthCategories } from "./insights-rows";
@@ -237,6 +238,7 @@ export function money() {
         private: q<boolean>`${fees.privateTo} is not null`,
         dedupeKey: fees.dedupeKey,
         fileId: fees.fileId,
+        uploadedAt: files.uploadedAt,
       })
       .from(fees)
       .innerJoin(feesChf, eq(feesChf.id, fees.id))
@@ -252,8 +254,12 @@ export function money() {
    * `depots`: the depot numbers the caller can see; `sharedDepots`: those to offer for a shared fee.
    */
   app.get("/fees", async (c) => {
-    const rows = resolveFees(await feeRowsOf(c));
-    const items = rows.map(({ dedupeKey: _, fileId: __, ...r }) => r);
+    const all = await feeRowsOf(c);
+    // A crypto export's overlapping files each hold their rows: each fee counts once.
+    const exported = (r: (typeof all)[number]) => r.account === EXPORT_DEPOT;
+    const once = new Set(countedOnce(all.filter(exported).map((r) => ({ ...r, uploadedAt: r.uploadedAt! }))).map((r) => r.id));
+    const rows = resolveFees(all.filter((r) => !exported(r) || once.has(r.id)));
+    const items = rows.map(({ dedupeKey: _, fileId: __, uploadedAt: ___, ...r }) => r);
     const counted = rows.filter((r) => r.countedUnder === null);
     const rated = counted.flatMap((r) => (r.amountChf === null ? [] : [{ date: r.date, kind: r.kind as "commission", amount: r.amountChf }]));
     const unconverted = unconvertedOf(counted.filter((r) => r.amountChf === null).map((r) => ({ currency: r.currency, amount: r.amount, count: 1 })));

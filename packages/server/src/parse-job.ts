@@ -376,9 +376,12 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
     return exists(table, and(comparable(table), isNull(table.account), position)!);
   };
 
+  // A crypto export's rows are all kept, file by file, and counted once when read (crypto-export.ts):
+  // deleting or unticking one export then leaves what the others hold.
+  const perFile = r.doc === "revolut_crypto_csv";
   for (const t of r.trades) {
     const dedupeKey = tradeKey(t);
-    if (await stored(trades, eq(trades.dedupeKey, dedupeKey))) continue;
+    if (!perFile && (await stored(trades, eq(trades.dedupeKey, dedupeKey)))) continue;
     await tx
       .insert(trades)
       .values({
@@ -407,7 +410,7 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
     const same = account
       ? and(eq(fees.householdId, hid), eq(fees.dedupeKey, f.dedupeKey))!
       : and(comparable(fees), isNull(fees.account), eq(fees.dedupeKey, f.dedupeKey))!;
-    if (await exists(fees, same)) continue;
+    if (!perFile && (await exists(fees, same))) continue;
     await tx
       .insert(fees)
       .values({ ...own, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, currency: f.currency ?? "CHF", amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
@@ -425,11 +428,8 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
       .values({ ...own, account: depot, source, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
       .onConflictDoNothing();
   }
-  // Quantities without a value (a crypto export). The first stored for a day and coin stays.
+  // Quantities without a value (a crypto export): the newest export's count (routes/prices.ts).
   for (const h of r.quantities ?? []) {
-    const position = and(eq(holdings.asOf, h.date), eq(holdings.isin, h.isin), eq(holdings.source, "export"))!;
-    const content = and(position, eq(holdings.units, h.units))!;
-    if (await stored(holdings, content, position, account)) continue;
     await tx
       .insert(holdings)
       .values({ ...own, source: "export", asOf: h.date, isin: h.isin, name: h.name, currency: "CHF", units: h.units })

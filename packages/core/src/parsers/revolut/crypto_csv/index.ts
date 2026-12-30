@@ -88,6 +88,8 @@ function excess(q: { v: bigint; places: number }, p: { v: bigint; places: number
   return above > 0n ? above : below > 0n ? below : 0n;
 }
 
+/** The one documented tolerance (README): on "Revolut X" rows, whose value is the money that moved. */
+const ROUNDING = "Revolut X orders: the printed value may be one cent off quantity × price";
 /** One cent in the units of `excess`. */
 const CENT = (SCALE / 100n) * SCALE;
 
@@ -113,7 +115,7 @@ export function parseCryptoCsv(data: string | Uint8Array, allTime = false): Pars
   const header = rows.shift()?.join(",") === HEADER;
   const unreadable: string[] = [];
   const wrong: string[] = [];
-  const setAside: string[] = [];
+  let rounded = 0;
   const trades: ParsedTrade[] = [];
   const moves: Move[] = [];
   const rewards = new Map<string, bigint>();
@@ -160,9 +162,8 @@ export function parseCryptoCsv(data: string | Uint8Array, allTime = false): Pars
     const fee = f ? minor(f) : 0;
     if (gross === undefined || fee === undefined) return bad("an amount without two decimals");
     const off = excess(q, p, v);
-    if (off > CENT) return void wrong.push(`row ${line}`);
-    // Never imported as money: one cent off is how Revolut X rounds some orders, but it does not say so.
-    if (off > 0n) return void setAside.push(`row ${line} (${at.slice(0, 10)}, ${symbol} ${type}): quantity × price differs from the value by up to one cent`);
+    if (off > (type.endsWith(" - Revolut X") ? CENT : 0n)) return void wrong.push(`row ${line}`);
+    if (off > 0n) rounded++; // the printed value is what is imported
     if (!t.trade) return;
 
     count[t.trade === "buy" ? "buys" : "sells"]++;
@@ -203,6 +204,7 @@ export function parseCryptoCsv(data: string | Uint8Array, allTime = false): Pars
     // The export prints no totals: each row against its own figures is all there is (README).
     total(wrong.length ? `quantity × price = value in every row (${wrong.slice(0, 5).join(", ")})` : "quantity × price = value in every row", 0, wrong.length, "count"),
     check("the export has rows", 1, rows.length ? 1 : 0, "count"),
+    { name: `Revolut X rows within one cent (${rounded} used it)`, expected: 0, actual: rounded ? 1 : 0, unit: "money", ok: true, tolerance: { rappen: 1, reason: ROUNDING } },
   ];
   let quantities: ParsedQuantity[] = [];
   if (allTime) {
@@ -218,9 +220,10 @@ export function parseCryptoCsv(data: string | Uint8Array, allTime = false): Pars
     periodEnd: last?.slice(0, 10) ?? "",
     rows: rows.length,
     ...count,
-    setAside: setAside.length,
+    rounded,
+    // The time of the last row: which of two all-time exports is the newer one.
+    lastRow: last ?? "",
   };
-  setAside.forEach((why, i) => (fields[`setAside:${i + 1}`] = why));
   for (const [symbol, units] of [...rewards].sort(([a], [b]) => a.localeCompare(b))) fields[`reward:${symbol}`] = plain(units);
   // Says that holdings were derived, also when every coin was sold.
   if (allTime) fields.holdings = quantities.length;

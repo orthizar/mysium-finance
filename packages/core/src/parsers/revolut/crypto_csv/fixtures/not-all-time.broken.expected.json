@@ -12,7 +12,8 @@
     "rewards": 0,
     "fundings": 0,
     "foreignTrades": 0,
-    "setAside": 0,
+    "rounded": 0,
+    "lastRow": "2025-01-06T09:05:00",
     "holdings": 0
   },
   "trades": [
@@ -79,6 +80,17 @@
       "actual": 1,
       "unit": "count",
       "ok": true
+    },
+    {
+      "name": "Revolut X rows within one cent (0 used it)",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "tolerance": {
+        "rappen": 1,
+        "reason": "Revolut X orders: the printed value may be one cent off quantity × price"
+      }
     },
     {
       "name": "no coin goes below zero (BTC on 2025-01-06: this is not an all-time export, or a movement is missing; untick \"all-time export\")",

@@ -28,6 +28,20 @@ alter table holdings drop constraint if exists holdings_value_check;
 --> statement-breakpoint
 alter table holdings add constraint holdings_value_check check (source = 'export' or (price is not null and value is not null));
 --> statement-breakpoint
+-- A crypto export keeps its rows file by file (counted once when read), so its rows are left out of
+-- the one-row-per-depot indexes.
+drop index if exists trades_depot_key;
+--> statement-breakpoint
+create unique index if not exists trades_depot_key on trades (household_id, dedupe_key, account) where account is not null and account <> 'Revolut Crypto';
+--> statement-breakpoint
+drop index if exists fees_depot_key;
+--> statement-breakpoint
+create unique index if not exists fees_depot_key on fees (household_id, dedupe_key) where account is not null and account <> 'Revolut Crypto';
+--> statement-breakpoint
+drop index if exists holdings_depot_key;
+--> statement-breakpoint
+create unique index if not exists holdings_depot_key on holdings (household_id, as_of, isin, account, source) where account is not null and source <> 'export';
+--> statement-breakpoint
 -- As transactions_chf (033): the rate of the trade's day, null without one. `t.*` is fixed when the
 -- view is created: a migration that adds a column creates the view again.
 create or replace view trades_chf with (security_invoker = true) as

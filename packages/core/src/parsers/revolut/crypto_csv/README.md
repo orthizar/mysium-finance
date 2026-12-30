@@ -32,11 +32,8 @@ An unknown type or an unreadable row sends the whole file to review.
 
 ## The row check
 
-Quantity x price must equal the value within what the three figures are rounded to. A row further
-off than that by more than one cent sends the file to review. A row off by **up to one cent** more (seen
-on a Revolut X order, where the value is what the dollar balance was debited) is not imported as a
-trade or fee, and the document names it. Its quantity still counts, because the coins moved.
-Revolut documents no such rounding, so it is not accepted as a tolerance.
+Quantity x price must equal the value within what the three figures are rounded to, or the file goes
+to review (see Tolerances for the one exception).
 
 For a coin priced below half a cent the printed price is `0.00` and the check says little.
 
@@ -58,15 +55,22 @@ entered price); without one they have no value.
 ### Never counted twice
 
 - The export names no holder, so all exports share one depot, `Revolut Crypto`: **one Revolut crypto
-  account per household**. A second person's export replaces the first's when it is newer.
+  account per household**. Only the newest all-time export counts, wholly: newest by the time of its
+  last row, then by upload. A second person's export therefore replaces the first's when it is newer.
 - With a PDF statement of one holder, the export is the same depot: the newer counts, the statement
   on the same day. With statements of two or more holders the export is not counted, since nobody
-  can say whose it is.
-- Trades and fees have keys made of the time of day and the figures, so overlapping exports add
-  nothing twice.
+  can say whose it is. A coin of the export is valued with the newest price known, a statement's
+  printed one included.
+- Every export keeps its own trades and fees, and each is counted once when read, so deleting or
+  unticking one export changes nothing the others hold. Two rows of different files are the same when
+  coin, quantity and money agree and their times differ by whole quarter hours within 26 hours (the
+  time is printed in the downloader's zone). Rows of one file are never merged.
 
 ## Tolerances
 
-None.
+- **Revolut X orders: the printed value may be one cent off quantity × price.** Only rows of type
+  `Buy - Revolut X` and `Sell - Revolut X`, one cent beyond printed precision. The printed value is
+  what is imported: it is what the dollar balance was debited. Revolut does not document this; the
+  maintainer accepted it. The document shows how many rows used it.
 
 Fixtures in `fixtures/` are invented and dedicated to the public domain under CC0-1.0.

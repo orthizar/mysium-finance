@@ -6,14 +6,14 @@
     "periodEnd": "2025-04-04",
     "rows": 11,
     "buys": 3,
-    "sells": 1,
+    "sells": 2,
     "sends": 1,
     "stakes": 2,
     "rewards": 2,
     "fundings": 1,
-    "foreignTrades": 2,
-    "setAside": 1,
-    "setAside:1": "row 12 (2025-04-04, ETH Sell - Revolut X): quantity × price differs from the value by up to one cent",
+    "foreignTrades": 3,
+    "rounded": 1,
+    "lastRow": "2025-04-04T10:00:00",
     "reward:ADA": "1250.5",
     "reward:ETH": "0.00001",
     "holdings": 3
@@ -74,6 +74,20 @@
       "tax": 0,
       "total": 29703,
       "ref": "2025-04-01T10:00:00#0"
+    },
+    {
+      "kind": "sell",
+      "date": "2025-04-04",
+      "isin": "crypto:ETH",
+      "name": "ETH",
+      "exactUnits": "0.01",
+      "exactPrice": "3000",
+      "currency": "USD",
+      "gross": 2999,
+      "commission": 2,
+      "tax": 0,
+      "total": 2997,
+      "ref": "2025-04-04T10:00:00#0"
     }
   ],
   "holdings": [],
@@ -129,6 +143,17 @@
       "actual": 1,
       "unit": "count",
       "ok": true
+    },
+    {
+      "name": "Revolut X rows within one cent (1 used it)",
+      "expected": 0,
+      "actual": 1,
+      "unit": "money",
+      "ok": true,
+      "tolerance": {
+        "rappen": 1,
+        "reason": "Revolut X orders: the printed value may be one cent off quantity × price"
+      }
     },
     {
       "name": "no coin goes below zero",

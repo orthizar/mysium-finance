@@ -12,7 +12,8 @@
     "rewards": 0,
     "fundings": 0,
     "foreignTrades": 0,
-    "setAside": 0
+    "rounded": 0,
+    "lastRow": "2025-01-05T09:05:00"
   },
   "trades": [],
   "holdings": [],
@@ -49,6 +50,17 @@
       "actual": 1,
       "unit": "count",
       "ok": true
+    },
+    {
+      "name": "Revolut X rows within one cent (0 used it)",
+      "expected": 0,
+      "actual": 0,
+      "unit": "money",
+      "ok": true,
+      "tolerance": {
+        "rappen": 1,
+        "reason": "Revolut X orders: the printed value may be one cent off quantity × price"
+      }
     }
   ],
   "reconciled": false,

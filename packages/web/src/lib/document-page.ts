@@ -87,7 +87,7 @@ const LABEL: Record<string, string> = {
   rewards: "Rewards (not valued)",
   fundings: "Dollar payments into Revolut X",
   foreignTrades: "Trades priced in dollars",
-  setAside: "Rows not imported",
+  rounded: "Revolut X rows a cent off",
   holdings: "Coins held",
 };
 
@@ -105,7 +105,7 @@ const NOT_MONEY: Record<string, (v: number) => string> = {
   rewards: String,
   fundings: String,
   foreignTrades: String,
-  setAside: String,
+  rounded: String,
   holdings: String,
   costShareYear: String,
   rate: (v) => `${v} %`,
@@ -121,12 +121,12 @@ const TIERS: Record<string, string> = {
 export function fieldItems(fields: Fields, boxes: { label: string; box: Box }[]) {
   return Object.entries(fields)
     // Zero says nothing, except how much of the franchise or co-pay is used up.
-    .filter(([k, v]) => v !== "" && (v !== 0 || k === "franchiseUsed" || k === "coPayUsed"))
+    .filter(([k, v]) => k !== "lastRow" && v !== "" && (v !== 0 || k === "franchiseUsed" || k === "coPayUsed"))
     .map(([key, v]) => {
       const plain = NOT_MONEY[key];
-      // Per coin and per row, named in the key.
+      // Per coin, named in the key.
       const [group, of] = key.split(":");
-      if (of) return { id: key, title: group === "reward" ? `Rewards in ${of}` : "Row not imported", value: "", sub: String(v), boxes: [] };
+      if (of && group === "reward") return { id: key, title: `Rewards in ${of}`, value: "", sub: String(v), boxes: [] };
       if (key === "tiers") return { id: key, title: LABEL[key]!, value: "", sub: TIERS[String(v)] ?? String(v), boxes: [] };
       const text = typeof v === "string" || plain !== undefined;
       const shown = typeof v === "string" ? (/^\d{4}-\d{2}-\d{2}$/.test(v) ? day(v) : v) : plain?.(v);

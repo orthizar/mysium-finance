@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "97fc1368-20a4-4090-8ed5-7a3f15d3eae0",
+  "id": "e879c275-0144-47e8-9777-3c5cf5162a96",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -6554,7 +6554,7 @@
         }
       ],
       "isUnique": true,
-      "where": "\"account\" is not null",
+      "where": "\"account\" is not null and \"account\" <> 'Revolut Crypto'",
       "with": "",
       "method": "btree",
       "entityType": "indexes"
@@ -6656,7 +6656,7 @@
         }
       ],
       "isUnique": true,
-      "where": "\"account\" is not null",
+      "where": "\"account\" is not null and \"source\" <> 'export'",
       "with": "",
       "method": "btree",
       "entityType": "indexes"
@@ -6952,7 +6952,7 @@
         }
       ],
       "isUnique": true,
-      "where": "\"account\" is not null",
+      "where": "\"account\" is not null and \"account\" <> 'Revolut Crypto'",
       "with": "",
       "method": "btree",
       "entityType": "indexes"

@@ -323,7 +323,7 @@ export const trades = pgTable(
     foreignKey({ name: "trades_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "trades_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
     check("trades_kind_check", sql`${t.kind} in ('buy', 'sell', 'reinvest', 'distribution', 'fee')`),
-    uniqueIndex("trades_depot_key").on(t.householdId, t.dedupeKey, t.account).where(sql`${t.account} is not null`),
+    uniqueIndex("trades_depot_key").on(t.householdId, t.dedupeKey, t.account).where(sql`${t.account} is not null and ${t.account} <> 'Revolut Crypto'`),
     index("trades_dedupe").on(t.householdId, t.dedupeKey),
     index("trades_isin").on(t.householdId, t.isin, t.tradeDate),
   ],
@@ -354,7 +354,7 @@ export const holdings = pgTable(
     foreignKey({ name: "holdings_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "holdings_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "holdings_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
-    uniqueIndex("holdings_depot_key").on(t.householdId, t.asOf, t.isin, t.account, t.source).where(sql`${t.account} is not null`),
+    uniqueIndex("holdings_depot_key").on(t.householdId, t.asOf, t.isin, t.account, t.source).where(sql`${t.account} is not null and ${t.source} <> 'export'`),
     index("holdings_position").on(t.householdId, t.asOf, t.isin),
   ],
 );
@@ -603,7 +603,7 @@ export const fees = pgTable(
     foreignKey({ name: "fees_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
     check("fees_kind_check", sql`${t.kind} in ('commission', 'custody')`),
     check("fees_amount_check", sql`${t.amount} > 0`),
-    uniqueIndex("fees_depot_key").on(t.householdId, t.dedupeKey).where(sql`${t.account} is not null`), // the key holds the number
+    uniqueIndex("fees_depot_key").on(t.householdId, t.dedupeKey).where(sql`${t.account} is not null and ${t.account} <> 'Revolut Crypto'`), // the key holds the number
     index("fees_dedupe").on(t.householdId, t.dedupeKey),
     index("fees_household_date").on(t.householdId, t.feeDate),
   ],
