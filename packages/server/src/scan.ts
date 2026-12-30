@@ -5,11 +5,10 @@ import { check, normaliseAccount, orm, schema, validIban, type Check, type Parse
 import { createHash } from "node:crypto";
 
 import { movingUserData, type Unmoved } from "./keep-user-data";
-import { visibleTo } from "./scope";
-import { accountRegistered, chained, emptyStatement, foreignAccount, lockStatements, overlaps, type Period } from "./statements";
+import { accountRegistered, agreement, chained, emptyStatement, foreignAccount, handOver, lockStatements, overlaps, release, type Period } from "./statements";
 
-const { and, eq, gte, lte, ne, sql } = orm;
-const { accounts, files, parses, statements, transactions } = schema;
+const { and, eq, ne, sql } = orm;
+const { accounts, bookingSources, files, parses, statements, transactions } = schema;
 
 export const SCAN_CONFIRM = "read from a scan: compare every line with the image, then press Book from scan";
 export const SCAN_CHANGED = "the scan was read differently from what was confirmed: check it again";
@@ -74,7 +73,7 @@ export interface Gate {
  * account's statement lock, so two files cannot both pass. `confirmedBy` is who is confirming, where
  * this would be the first booking: an account private to somebody else is refused.
  */
-export async function scanGate(tx: Tx, file: { id: string; householdId: string; uploadedBy: string | null }, r: ParsedStatement, confirmedBy?: string): Promise<Gate> {
+export async function scanGate(tx: Tx, file: { id: string; householdId: string; uploadedBy: string | null; kind: string }, r: ParsedStatement, confirmedBy?: string): Promise<Gate> {
   const hid = file.householdId;
   const number = normaliseAccount(r.account ?? "");
   const currency = r.currency ?? "CHF";
@@ -96,16 +95,9 @@ export async function scanGate(tx: Tx, file: { id: string; householdId: string; 
   if (period) {
     checks.push(check("every booking is dated inside the period", 0, r.txns.filter((t) => !isoDay(t.date) || t.date < start || t.date > end || (!!t.valueDate && !isoDay(t.valueDate))).length, "count"));
     const own = { start, end, opening: r.opening, closing: r.closing };
+    // A scan may overlap what is stored where the two agree (RFC 0013).
+    checks.push(...(await agreement(tx, hid, r, file.kind, file.id)).checks);
     const stored = await statementsOf(tx, hid, number, currency, file.id);
-    checks.push(check("no stored statement covers this period", 0, stored.filter((s) => collides(own, s)).length, "count"));
-    // A booking on the day shared with a chained neighbour is that neighbour's.
-    const shared = new Set([...stored.filter((s) => chained(s, own)).map((s) => `${s.fileId}|${start}`), ...stored.filter((s) => chained(own, s)).map((s) => `${s.fileId}|${end}`)]);
-    const inside = await tx
-      .select({ file: transactions.fileId, date: transactions.bookingDate })
-      .from(transactions)
-      .innerJoin(accounts, and(eq(accounts.id, transactions.accountId), eq(accounts.householdId, hid)))
-      .where(and(eq(transactions.householdId, hid), eq(accounts.number, number), eq(accounts.currency, currency), ne(transactions.fileId, file.id), gte(transactions.bookingDate, start), lte(transactions.bookingDate, end)));
-    checks.push(check("no booking is already dated inside this period", 0, inside.filter((t) => !shared.has(`${t.file}|${t.date}`)).length, "count"));
 
     const prevEnd = stored.flatMap((s) => (s.end && s.end < start ? [s.end] : [])).sort().at(-1);
     const nextStart = stored.flatMap((s) => (s.start && s.start > end ? [s.start] : [])).sort()[0];
@@ -132,35 +124,33 @@ export interface ScanSummary {
 export const scanLines = (r: ParsedStatement): ScanSummary["lines"] => r.txns.map((t) => ({ date: t.date, amount: t.amount, text: t.text, details: t.details, boxes: t.boxes }));
 
 export interface Coverage {
-  check: Check;
   /** Scans whose bookings the original holds: it may take their place. */
   covered: string[];
-  /** Scans only partly inside it: a person has to remove their bookings first. */
-  partial: string[];
 }
 
 /**
- * The scanned statements of the account that a text original's period touches. A scan is covered,
+ * The scanned statements of the account that a text original may take the place of. A scan is covered,
  * and so may be deleted for the original, when its bookings are certainly in the original: the
  * period lies inside the original's; or (a camt.053 or CSV period runs from booking to booking) the
  * balances are equal and every scanned booking is dated inside the original's period; or every
  * scanned booking has its own booking of the same date and amount in the original. Booking text is
- * never compared. Call after `coverageOf`, which takes the account's lock. The failed check names a
- * partly overlapping scan where the original's viewer may see it.
+ * never compared. Any other scan is reconciled like every document (statements.ts, `agreement`).
  */
-export async function scansUnder(tx: Tx, householdId: string, r: ParsedStatement, exceptFile: string, viewer: string | null): Promise<Coverage> {
+export async function scansUnder(tx: Tx, householdId: string, r: ParsedStatement, exceptFile: string): Promise<Coverage> {
   const own = { start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing };
   const hits = (await statementsOf(tx, householdId, normaliseAccount(r.account), r.currency ?? "CHF", exceptFile)).filter((s) => s.viaOcr && collides(own, s));
   // Each booking of the original stands for one scanned booking only.
   const left = new Map<string, number>();
   for (const t of r.txns) left.set(`${t.date}|${t.amount}`, (left.get(`${t.date}|${t.amount}`) ?? 0) + 1);
   const covered = new Set<string>();
-  const partial = new Set<string>();
   for (const s of hits) {
     const lines = await tx
-      .select({ date: transactions.bookingDate, amount: transactions.amount })
-      .from(transactions)
-      .where(and(eq(transactions.householdId, householdId), eq(transactions.fileId, s.fileId)));
+      .select({ date: transactions.bookingDate, amount: transactions.amount, owner: transactions.fileId })
+      .from(bookingSources)
+      .innerJoin(transactions, eq(transactions.id, bookingSources.transactionId))
+      .where(and(eq(bookingSources.householdId, householdId), eq(bookingSources.fileId, s.fileId), eq(bookingSources.kind, "statement")));
+    // A scan that only shows what other documents hold has nothing to be replaced.
+    if (lines.length && !lines.some((l) => l.owner === s.fileId)) continue;
     const want = new Map<string, number>();
     for (const t of lines) want.set(`${t.date}|${t.amount}`, (want.get(`${t.date}|${t.amount}`) ?? 0) + 1);
     const dated = !!own.start && !!own.end;
@@ -170,15 +160,9 @@ export async function scansUnder(tx: Tx, householdId: string, r: ParsedStatement
     if (within || balanced || matched) {
       covered.add(s.fileId);
       for (const [k, n] of want) left.set(k, Math.max(0, (left.get(k) ?? 0) - n));
-    } else partial.add(s.fileId);
+    }
   }
-  const names: string[] = [];
-  for (const id of partial) {
-    const [f] = await tx.select({ name: files.name }).from(files).where(and(eq(files.id, id), visibleTo(files, householdId, viewer)));
-    names.push(f?.name ?? "a scan of another member");
-  }
-  const name = names.length ? `no partly overlapping scan (remove the bookings of ${names.join(", ")} first)` : "no partly overlapping scan";
-  return { check: check(name, 0, partial.size, "count"), covered: [...covered], partial: [...partial] };
+  return { covered: [...covered] };
 }
 
 /**
@@ -193,7 +177,9 @@ export async function replaceScans(tx: Tx, householdId: string, covered: string[
   }
   return movingUserData(tx, householdId, covered, original, async () => {
     for (const scan of covered) {
-      await tx.delete(transactions).where(and(eq(transactions.fileId, scan), eq(transactions.householdId, householdId)));
+      // What another document also shows stays, under that one.
+      await handOver(tx, householdId, scan, true);
+      await release(tx, householdId, scan);
       await tx.delete(statements).where(and(eq(statements.fileId, scan), eq(statements.householdId, householdId), eq(statements.viaOcr, true)));
       await tx.update(files).set({ ocrConfirmed: null, state: "review" }).where(and(eq(files.id, scan), eq(files.householdId, householdId)));
       await tx

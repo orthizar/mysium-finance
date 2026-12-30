@@ -102,10 +102,18 @@ with the database.
 cascade, its parses, statements, bookings, trades, holdings, fees and payback links. Any member who
 sees the file may delete it, except when it holds rows private to another member (a cascade ignores
 row-level security, so the request is refused with 409 `others_private`; the same when a payback
-link of one of its bookings points to or from another member's private one). Accounts stay. A booking,
-trade or fee that another document also shows was stored once, so the same transaction queues a parse
-of those documents (`files_supporting`) and it returns. A parse keeps the categories the user set and
-the payback links of the bookings it replaces; those of the deleted file's own rows go with it.
+link of one of its bookings points to or from another member's private one). Accounts stay. A booking
+that another document also shows moves to that document and keeps everything entered about it. For a
+trade or fee that another document also shows, and for documents held for contradicting the deleted
+one, the same transaction queues a parse (`files_supporting`). A parse keeps the categories the user
+set and the payback links of the bookings it replaces; those of the deleted file's own rows go with it.
+
+**Overlapping documents** ([RFC 0013](rfcs/0013-overlapping-documents.md)). Every document that
+reconciles is accepted. A booking several documents show is stored once, matched per account and
+currency on date and amount with multiplicity, and each document is a source of it
+(`booking_sources`, with its own wording in `line`). A document that contradicts another (a booking
+missing on a day both fully cover, or different end-of-day balances) waits in review and books
+nothing.
 
 **One bucket or directory per instance.** An instance knows only its own database. Two instances
 (production and staging, say) on the same bucket and `FINANCE_S3_PREFIX`, or the same directory, will
@@ -201,7 +209,7 @@ a PDF that has one.
 - **Booked only after a person confirms** (RFC 0009, `packages/server/src/scan.ts`). Only account
   statements: card bills, proofs, trades, fees and holdings read by OCR never book. All checks must
   pass (one against a printed total), with a valid IBAN, a period, both balances, every booking
-  dated inside the period, no stored statement or booking in that period, and chaining balances
+  dated inside the period, no contradiction with other documents (RFC 0013), and chaining balances
   with an adjacent statement. The user compares the lines with the image and presses *Book from
   scan* (a new account number is confirmed separately). `files.ocr_confirmed` holds a hash of what
   was confirmed: a reparse books again only for the same reading.

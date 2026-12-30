@@ -79,7 +79,9 @@ const counts = async (sql: any, owner: string) => {
 };
 const parseOf = async (sql: any, fileId: string) => (await sql`select status, checks, parser from parses where file_id = ${fileId} and current`)[0]!;
 const failedChecks = (p: { checks: { name: string; ok: boolean }[] }) => p.checks.filter((c) => !c.ok).map((c) => c.name);
-const COVERAGE = "period not already booked from another statement";
+const DISAGREE = "end-of-day balances agree with other documents";
+/** How many documents show each booking of an owner. */
+const shown = async (sql: any, owner: string) => (await sql`select count(*)::int as n from booking_sources where household_id = ${hid(sql, owner)} group by transaction_id order by 1`).map((r: any) => r.n as number);
 
 integration("statements", (db) => {
   test("a reconciled PDF statement books once, and a re-parse replaces its bookings", async () => {
@@ -144,7 +146,7 @@ integration("statements", (db) => {
     expect(await counts(sql, owner)).toEqual({ accounts: 1, statements: 2, transactions: 4 });
   });
 
-  test("a camt.053 whose opening does not follow the previous closing is an overlap: evidence only, in review", async () => {
+  test("a camt.053 whose opening contradicts the previous closing is held: evidence only, in review", async () => {
     const { sql } = db();
     const owner = "camt-broken-chain";
     await parseFile(sql, await addFile(sql, owner, "2025-01.xml", "camt053", "application/xml", camtJan), extract);
@@ -152,11 +154,11 @@ integration("statements", (db) => {
     await parseFile(sql, feb, extract);
     const p = await parseOf(sql, feb);
     expect(p.status).toBe("review");
-    expect(failedChecks(p).some((n: string) => n.includes(COVERAGE))).toBe(true);
+    expect(failedChecks(p).some((n: string) => n.includes(DISAGREE))).toBe(true);
     expect(await counts(sql, owner)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
   });
 
-  test("a EUR camt.053 books into its own account beside the franc one, and only its own currency covers it", async () => {
+  test("a EUR camt.053 books into its own account beside the franc one, and only its own currency is compared with it", async () => {
     const { sql } = db();
     const owner = "o-eur";
     const chf = await addFile(sql, owner, "chf.xml", "camt053", "application/xml", camtJan);
@@ -166,7 +168,7 @@ integration("statements", (db) => {
     const got = await sql`select currency, count(*)::int as n from transactions where household_id = ${hid(sql, owner)} group by currency order by currency`;
     expect(got.map((r) => [r.currency, r.n])).toEqual([["CHF", 3], ["EUR", 3]]);
     const [p] = await sql`select status, summary from parses where file_id = ${again} and current`;
-    expect(p!.status).toBe("review");
+    expect(p!.status).toBe("ok");
     const [f] = await sql`select summary from parses where file_id = ${eur} and current`;
     expect(f!.summary).toMatchObject({ currency: "EUR", opening: 100000, closing: 80525 });
   });
@@ -241,68 +243,32 @@ integration("statements", (db) => {
     expect(await currencies(sql, owner)).toEqual(["CHF 3", "EUR 1"]);
   });
 
-  test("camt.053 after the PDF of the same month: evidence only", async () => {
+  test("a camt.053 and a PDF of the same month book once, in either order", async () => {
     const { sql } = db();
-    const owner = "pdf-then-camt";
-    await parseFile(sql, await addFile(sql, owner, "konto.pdf", "rep", "application/pdf", "pdf-then-camt"), extract, pdfParse(pdfStatement()));
-    const x = await addFile(sql, owner, "2025-01.xml", "camt053", "application/xml", camtJan);
-    await parseFile(sql, x, extract);
-    expect((await parseOf(sql, x)).status).toBe("review");
-    expect(failedChecks(await parseOf(sql, x)).some((n: string) => n.includes(COVERAGE))).toBe(true);
-    expect(await counts(sql, owner)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
-    expect((await sql`select count(*)::int as n from transactions where file_id = ${x}`)[0]!.n).toBe(0);
+    for (const [owner, camtFirst] of [["pdf-then-camt", false], ["camt-then-pdf", true]] as const) {
+      const x = await addFile(sql, owner, "2025-01.xml", "camt053", "application/xml", camtJan);
+      const p = await addFile(sql, owner, "konto.pdf", "rep", "application/pdf", owner);
+      const run = [() => parseFile(sql, x, extract), () => parseFile(sql, p, extract, pdfParse(pdfStatement()))];
+      for (const step of camtFirst ? run : [...run].reverse()) await step();
+      expect((await parseOf(sql, x)).status).toBe("ok");
+      expect((await parseOf(sql, p)).status).toBe("ok");
+      expect(await counts(sql, owner)).toEqual({ accounts: 1, statements: 2, transactions: 3 });
+      expect(await shown(sql, owner)).toEqual([2, 2, 2]);
+    }
   });
 
-  test("PDF after the camt.053 of the same month: evidence only, in review", async () => {
-    const { sql } = db();
-    const owner = "camt-then-pdf";
-    await parseFile(sql, await addFile(sql, owner, "2025-01.xml", "camt053", "application/xml", camtJan), extract);
-    const pdf = await addFile(sql, owner, "konto.pdf", "rep", "application/pdf", "camt-then-pdf");
-    await parseFile(sql, pdf, extract, pdfParse(pdfStatement()));
-    const p = await parseOf(sql, pdf);
-    expect(p.status).toBe("review");
-    expect(failedChecks(p)).toContain(COVERAGE);
-    expect(await counts(sql, owner)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
-  });
-
-  test("a CSV (mapped upload) against camt.053 and PDF of the same month, in either order", async () => {
+  test("a CSV (mapped upload), a camt.053 and a PDF of the same month book once", async () => {
     const { sql } = db();
     const call = await routes(sql);
-    // csv after camt
-    const o1 = "csv-after-camt";
-    expect((await call(o1, "PUT", "/csv-mappings", csvMapping)).status).toBe(200);
-    await parseFile(sql, await addFile(sql, o1, "2025-01.xml", "camt053", "application/xml", camtJan), extract);
-    const c1 = await addFile(sql, o1, "export.csv", "csv", "text/csv", csvJan);
-    await parseFile(sql, c1, extract);
-    expect((await parseOf(sql, c1)).status).toBe("review");
-    expect(failedChecks(await parseOf(sql, c1)).some((n: string) => n.includes(COVERAGE))).toBe(true);
-    expect(await counts(sql, o1)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
-    // camt after csv
-    const o2 = "camt-after-csv";
-    await call(o2, "PUT", "/csv-mappings", csvMapping);
-    const c2 = await addFile(sql, o2, "export.csv", "csv", "text/csv", csvJan);
-    await parseFile(sql, c2, extract);
-    expect(await parseOf(sql, c2)).toMatchObject({ status: "ok", parser: "csv:Example Bank" });
-    expect(await counts(sql, o2)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
-    const x2 = await addFile(sql, o2, "2025-01.xml", "camt053", "application/xml", camtJan);
-    await parseFile(sql, x2, extract);
-    expect((await parseOf(sql, x2)).status).toBe("review");
-    expect(await counts(sql, o2)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
-    // csv after pdf, and pdf after csv
-    const o3 = "csv-after-pdf";
-    await call(o3, "PUT", "/csv-mappings", csvMapping);
-    await parseFile(sql, await addFile(sql, o3, "konto.pdf", "rep", "application/pdf", "csv-after-pdf"), extract, pdfParse(pdfStatement()));
-    const c3 = await addFile(sql, o3, "export.csv", "csv", "text/csv", csvJan);
-    await parseFile(sql, c3, extract);
-    expect((await parseOf(sql, c3)).status).toBe("review");
-    expect(await counts(sql, o3)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
-    const o4 = "pdf-after-csv";
-    await call(o4, "PUT", "/csv-mappings", csvMapping);
-    await parseFile(sql, await addFile(sql, o4, "export.csv", "csv", "text/csv", csvJan), extract);
-    const p4 = await addFile(sql, o4, "konto.pdf", "rep", "application/pdf", "pdf-after-csv");
-    await parseFile(sql, p4, extract, pdfParse(pdfStatement()));
-    expect((await parseOf(sql, p4)).status).toBe("review");
-    expect(await counts(sql, o4)).toEqual({ accounts: 1, statements: 1, transactions: 3 });
+    const owner = "three-layouts";
+    expect((await call(owner, "PUT", "/csv-mappings", csvMapping)).status).toBe(200);
+    const c = await addFile(sql, owner, "export.csv", "csv", "text/csv", csvJan);
+    await parseFile(sql, c, extract);
+    expect(await parseOf(sql, c)).toMatchObject({ status: "ok", parser: "csv:Example Bank" });
+    await parseFile(sql, await addFile(sql, owner, "2025-01.xml", "camt053", "application/xml", camtJan), extract);
+    await parseFile(sql, await addFile(sql, owner, "konto.pdf", "rep", "application/pdf", owner), extract, pdfParse(pdfStatement()));
+    expect(await counts(sql, owner)).toEqual({ accounts: 1, statements: 3, transactions: 3 });
+    expect(await shown(sql, owner)).toEqual([3, 3, 3]);
   });
 
   test("a CSV re-parse replaces its own bookings, and a deleted mapping keeps them", async () => {
@@ -333,13 +299,13 @@ integration("statements", (db) => {
     expect(await counts(sql, owner)).toEqual({ accounts: 0, statements: 0, transactions: 0 });
   });
 
-  test("concurrent parses of two sources of one account cannot both book (advisory lock)", async () => {
+  test("concurrent parses of two sources of one account book once (advisory lock)", async () => {
     const { sql } = db();
     const owner = "race";
     const x = await addFile(sql, owner, "2025-01.xml", "camt053", "application/xml", camtJan);
     const p = await addFile(sql, owner, "konto.pdf", "rep", "application/pdf", "race");
     await Promise.all([parseFile(sql, x, extract), parseFile(sql, p, extract, pdfParse(pdfStatement()))]);
-    expect((await counts(sql, owner)).statements).toBe(1);
+    expect((await counts(sql, owner)).statements).toBe(2);
     expect((await counts(sql, owner)).transactions).toBe(3);
   });
 

@@ -47,6 +47,11 @@ export interface ParsedStatement {
   currency?: Currency;
   periodStart?: string;
   periodEnd?: string;
+  /**
+   * The document states no period: the dates are those of its balances (camt.053 without `FrToDt`),
+   * so the first one is the day the statement before it closed, and neither day need be complete.
+   */
+  openingDated?: true;
   opening: number;
   closing: number;
   txns: ParsedTxn[];

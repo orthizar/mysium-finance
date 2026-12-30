@@ -4,6 +4,7 @@
     "account": "CH9300762011623852957",
     "periodStart": "2025-01-01",
     "periodEnd": "2025-01-31",
+    "openingDated": true,
     "opening": 100000,
     "closing": 295726,
     "txns": [

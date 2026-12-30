@@ -37,15 +37,14 @@ integration("Yuh statements in several currencies", (database) => {
     expect(await booked("y-all")).toEqual([["CHF", 1], ["EUR", 1]]);
   });
 
-  test("a monthly statement and an overview cover each other currency by currency", async () => {
+  test("a monthly statement and an overview book each payment once, currency by currency", async () => {
     await upload("y-month", "eur.pdf", monthly({ currency: "EUR", opening: "100.00", pages: [[card("-25.00", "05.03.2026")]] }));
     const year = await upload("y-month", "2026.pdf", overview([CHF, EUR]));
-    // The euros are booked already; the francs are not.
+    // The euros are booked already and gain a source; the francs are new.
     expect(await booked("y-month")).toEqual([["CHF", 1], ["EUR", 1]]);
-    expect((await parse(year)).status).toBe("review");
-    expect(await failed(year)).toEqual(["EUR: period not already booked from another statement"]);
+    expect((await parse(year)).status).toBe("ok");
     const chf = await upload("y-month", "chf.pdf", monthly({ opening: "500.00", pages: [[card("-45.50")]] }));
-    expect((await parse(chf)).status).toBe("review");
+    expect((await parse(chf)).status).toBe("ok");
     expect(await booked("y-month")).toEqual([["CHF", 1], ["EUR", 1]]);
   });
 

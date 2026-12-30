@@ -99,7 +99,7 @@ export async function dress(tx: Tx, hid: string, bookingId: string) {
   const name = phone?.merchant || counterparty(t.text, t.details);
   await tx
     .update(transactions)
-    .set({ counterparty: name, merchant: merchantKey(name), purchaseDate: phone ? phone.date : line ? line.purchaseDate : t.purchaseDate })
+    .set({ counterparty: name, merchant: merchantKey(name), purchaseDate: phone ? phone.date : line ? (line.purchaseDate ?? sources.find((s) => s.line?.purchaseDate)?.purchaseDate ?? null) : t.purchaseDate })
     .where(and(eq(transactions.id, t.id), eq(transactions.householdId, hid)));
 }
 

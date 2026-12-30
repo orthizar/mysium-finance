@@ -129,6 +129,7 @@ function statement(st: XmlNode): ParsedStatement {
     ...(currency === "CHF" ? {} : { currency }),
     periodStart: frm ?? opDay ?? dates[0],
     periodEnd: to ?? clDay ?? dates.at(-1),
+    ...(!frm && opDay ? { openingDated: true as const } : {}),
     opening: opening?.value ?? 0,
     closing: closing?.value ?? 0,
     txns,

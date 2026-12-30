@@ -10,7 +10,7 @@ import { feeRows, tradeKey } from "./fee-key";
 import { keepingUserData, type Unmoved } from "./keep-user-data";
 import { detectAll, docTypeFor, route, type Route } from "./route";
 import { readConfirmation, replaceScans, SCAN_BLOCKED, SCAN_CHANGED, SCAN_CONFIRM, SCAN_REPLACE, SCAN_REPLACED, scanGate, scanHash, scanLines, scansUnder } from "./scan";
-import { accountRegistered, coverageOf, foreignAccount, foreignAccountIds, labelChecks, outside, privateOwners, storeStatement, type EmptySection } from "./statements";
+import { accountRegistered, agreement, CONFLICT, foreignAccount, foreignAccountIds, handOver, heldAccounts, keptAccounts, labelChecks, outside, privateOwners, release as releaseBookings, storeStatement, type EmptySection } from "./statements";
 import { visibleTo, type Run } from "./scope";
 import { settle } from "./settle";
 import { applySharing, followAccount, heldInDoubt, isPersonal, maybePersonal } from "./sharing";
@@ -166,15 +166,18 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
     // Nothing parsed, nothing to replace the rows with: what the file booked before stays. Except
     // that taking back a scan's confirmation removes its bookings, whatever this reading finds.
-    if (r || (booked && !confirmedAs)) {
+    const releaseRows = async (held: string[] = []) => {
       // Rows in an account that is now private to somebody else stay as they are.
-      const kept = await foreignAccountIds(tx, file);
-      await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
+      const kept = [...(await foreignAccountIds(tx, file)), ...held];
+      await releaseBookings(tx, hid, fileId, kept);
       await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
       await tx.delete(trades).where(and(eq(trades.fileId, fileId), eq(trades.householdId, hid)));
       await tx.delete(fees).where(and(eq(fees.fileId, fileId), eq(fees.householdId, hid)));
       await tx.delete(holdings).where(and(eq(holdings.fileId, fileId), eq(holdings.householdId, hid)));
-    }
+    };
+    // A statement's text reading releases only once it is known to agree (below).
+    const textStatement = !!r && !ocr && r.kind !== "evidence";
+    if (!textStatement && (r || (booked && !confirmedAs))) await releaseRows();
     const base = { fileId, householdId: file.householdId, parser: parserId(kind), parserVersion: versionOf(parserId(kind)), consentKeys: true };
     await tx.update(files).set({ kind }).where(and(eq(files.id, fileId), eq(files.householdId, hid)));
     const mark = (state: FileState) => setState(tx, file, state, { docType: routed.ambiguous ? null : docTypeFor(kind), detection: routed.candidates });
@@ -268,22 +271,24 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
     const added: Check[] = [];
     if (taken) added.push(accountRegistered());
     const blockedBy: string[] = [];
+    let conflict = false;
     let held: string[] = [];
     const storable: { part: ParsedStatement; covered: string[] }[] = [];
+    const heldParts: ParsedStatement[] = [];
     for (const part of books && !taken ? parts : []) {
       // Nothing to count twice and no scan to replace.
       if (part.coverageOnly) {
         storable.push({ part, covered: [] });
         continue;
       }
-      const cover = part.kind === "account"
-        ? await coverageOf(tx, file.householdId, part.account, part.currency ?? "CHF", { start: part.periodStart, end: part.periodEnd, opening: part.opening, closing: part.closing, kind: file.kind }, fileId, viewerOf(file))
-        : undefined;
-      // Scans of the period are replaced by this original, or keep it in review (RFC 0009).
-      const scans = part.kind === "account" ? await scansUnder(tx, hid, part, fileId, viewerOf(file)) : undefined;
+      // Scans of the period are replaced by this original (RFC 0009).
+      const scans = part.kind === "account" ? await scansUnder(tx, hid, part, fileId) : undefined;
+      // Overlapping documents are accepted where they agree (RFC 0013).
+      const cover = part.kind === "account" ? await agreement(tx, hid, part, file.kind, fileId, scans?.covered) : undefined;
+      const agrees = cover?.checks.every((c) => c.ok) ?? true;
       // A text PDF may be a scan with a text layer of its own: it takes a scan's place only when a person says so.
       let waits: string[] = [];
-      if (scans?.check.ok && (cover?.ok ?? true) && scans.covered.length) {
+      if (scans?.covered.length && agrees) {
         const [own] = await tx.select({ privateTo: accounts.privateTo }).from(accounts).where(and(eq(accounts.householdId, hid), eq(accounts.number, normaliseAccount(part.account))));
         const allowed = !!replace && scans.covered.every((id) => replace.scans.includes(id)) && (!own?.privateTo || own.privateTo === replace.userId);
         if (!allowed) {
@@ -292,14 +297,21 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
           if (own?.privateTo) await followAccount(tx, file, own.privateTo);
         }
       }
-      if (cover) added.push(label(part, cover));
-      if (scans && !scans.check.ok) added.push(label(part, scans.check));
-      blockedBy.push(...(scans?.partial ?? []));
-      if ((cover?.ok ?? true) && (scans?.check.ok ?? true) && !waits.length) storable.push({ part, covered: scans?.covered ?? [] });
+      if (cover) added.push(...cover.checks.map((c) => label(part, c)));
+      conflict ||= !agrees;
+      blockedBy.push(...(cover?.scans ?? []));
+      if (agrees && !waits.length) storable.push({ part, covered: scans?.covered ?? [] });
+      else heldParts.push(part);
     }
     if (held.length) added.push(check("replacing the bookings from a scan is confirmed", 1, 0, "count"));
+    // A reading held against other documents replaces nothing: what the file booked before stays. One
+    // that fails its own totals has no heldParts, and its rows go.
+    const none = heldParts.length > 0 && !storable.some((x) => !x.part.coverageOnly);
+    const keep = await heldAccounts(tx, hid, fileId, heldParts, none);
+    await releaseRows(keep);
+    const stays = await keptAccounts(tx, hid, keep);
     const unmoved: Unmoved[] = [];
-    for (const { part, covered } of storable) unmoved.push(...(await replaceScans(tx, hid, covered, fileId, () => storeStatement(tx, file, part))));
+    for (const { part, covered } of storable.filter((x) => !stays(x.part))) unmoved.push(...(await replaceScans(tx, hid, covered, fileId, () => storeStatement(tx, file, part))));
     const checks = [...r.checks, ...added];
     const listed = [...((last?.summary as { unmoved?: unknown[] } | undefined)?.unmoved ?? []), ...unmoved];
     const addedOk = added.every((c) => c.ok);
@@ -312,7 +324,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       status: addedOk ? status : "review",
       checks,
       pages: pdf.pages,
-      error: held.length ? SCAN_REPLACE : null,
+      error: held.length ? SCAN_REPLACE : conflict ? CONFLICT : null,
       summary: {
         ...(held.length ? { replaces: held } : {}),
         account: r.account, ...currencyOf(shown), kind: r.kind, proof: !!r.proof, periodStart: r.periodStart, periodEnd: r.periodEnd, opening: shown.opening, closing: shown.closing, count: parts.reduce((n, p) => n + p.txns.length, 0),
@@ -327,6 +339,8 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
       const [kept] = await tx.select({ id: statements.id }).from(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, file.householdId), eq(statements.viaOcr, true))).limit(1);
       if (!kept) await tx.update(files).set({ ocrConfirmed: null }).where(and(eq(files.id, fileId), eq(files.householdId, file.householdId), eq(files.ocrConfirmed, confirmedAs)));
     }
+    // A booking this reading no longer shows, but another document does, moves to that one.
+    await handOver(tx, file.householdId, fileId);
     // New lines may confirm phone events, and lines that went leave them unconfirmed again.
     await settle(tx, file.householdId);
   }));
@@ -344,7 +358,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
  * same scope, but only when no row of its depot exists anywhere in the household, so the insert
  * that follows cannot fail and leave nothing behind.
  */
-async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow, r: ParsedEvidence) {
+async function storeEvidence(tx: Parameters<typeof agreement>[0], file: FileRow, r: ParsedEvidence) {
   const hid = file.householdId;
   const account = r.account ?? null;
   const own = { householdId: hid, privateTo: file.privateTo, fileId: file.id, account };
@@ -454,22 +468,35 @@ async function parseCamtFile(run: Run, file: FileRow) {
     if (!(await stillWanted(tx, file))) return;
     const [last] = await tx.select({ summary: parses.summary }).from(parses).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid), eq(parses.current, true)));
     await tx.update(parses).set({ current: false }).where(and(eq(parses.fileId, fileId), eq(parses.householdId, hid)));
-    if (!error) {
-      const kept = await foreignAccountIds(tx, file);
-      await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, hid), outside(transactions.accountId, kept)));
-      await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
-    }
     const perStmt: Check[][] = [];
     const blockedBy: string[] = [];
+    let conflict = false;
     const unmoved: unknown[] = [...((last?.summary as { unmoved?: unknown[] } | undefined)?.unmoved ?? [])];
+    const storable: ParsedStatement[] = [];
+    const heldParts: ParsedStatement[] = [];
     for (const s of stmts) {
-      // A statement that fails its own balances, or whose period is already booked, creates no bookings.
+      // A statement that fails its own balances, or contradicts another document, creates no bookings.
       const taken = !!s.account && (await foreignAccount(tx, file, s.account));
-      const cover = taken ? accountRegistered() : s.account ? await coverageOf(tx, file.householdId, s.account, s.currency ?? "CHF", { start: s.periodStart, end: s.periodEnd, opening: s.opening, closing: s.closing, kind: "camt053" }, fileId, viewerOf(file)) : undefined;
-      const scans = s.reconciled && !taken && s.account ? await scansUnder(tx, hid, s, fileId, viewerOf(file)) : undefined;
-      perStmt.push([...s.checks, ...(cover ? [cover] : []), ...(scans && !scans.check.ok ? [scans.check] : [])]);
-      blockedBy.push(...(scans?.partial ?? []));
-      if (s.reconciled && cover?.ok && (scans?.check.ok ?? true)) unmoved.push(...(await replaceScans(tx, hid, scans?.covered ?? [], fileId, () => storeStatement(tx, file, s))));
+      const scans = s.reconciled && !taken && s.account ? await scansUnder(tx, hid, s, fileId) : undefined;
+      const cover = !taken && s.account ? await agreement(tx, hid, s, "camt053", fileId, scans?.covered) : undefined;
+      const agrees = !!cover && cover.checks.every((c) => c.ok);
+      perStmt.push([...s.checks, ...(taken ? [accountRegistered()] : []), ...(cover?.checks ?? [])]);
+      conflict ||= !!cover && !agrees;
+      blockedBy.push(...(cover?.scans ?? []));
+      if (s.reconciled && agrees) storable.push(s);
+      else if (s.reconciled) heldParts.push(s);
+    }
+    if (!error) {
+      // A statement held against other documents replaces nothing: its account keeps what was booked.
+      const keep = await heldAccounts(tx, hid, fileId, heldParts, heldParts.length > 0 && !storable.length);
+      const kept = [...(await foreignAccountIds(tx, file)), ...keep];
+      await releaseBookings(tx, hid, fileId, kept);
+      await tx.delete(statements).where(and(eq(statements.fileId, fileId), eq(statements.householdId, hid), outside(statements.accountId, kept)));
+      const stays = await keptAccounts(tx, hid, keep);
+      for (const s of storable.filter((x) => !stays(x))) {
+        const { covered } = await scansUnder(tx, hid, s, fileId);
+        unmoved.push(...(await replaceScans(tx, hid, covered, fileId, () => storeStatement(tx, file, s))));
+      }
     }
     const checks = labelChecks(stmts, perStmt);
     const ok = !error && stmts.length > 0 && stmts.every((s) => s.reconciled) && checks.every((c) => c.ok);
@@ -487,9 +514,10 @@ async function parseCamtFile(run: Run, file: FileRow) {
       checks,
       pages: [],
       summary: { account: first?.account ?? "", ...currencyOf(first), kind: "account", proof: false, periodStart: first?.periodStart, periodEnd: last1?.periodEnd, opening: first?.opening ?? 0, closing: last1?.closing ?? 0, count: stmts.reduce((n, s) => n + s.txns.length, 0), statements: stmts.length, accounts: stmts.flatMap((s) => (s.account ? [s.account] : [])), ...(blockedBy.length ? { blockedBy } : {}), ...(unmoved.length ? { unmoved } : {}) },
-      error,
+      error: error ?? (conflict ? CONFLICT : null),
     });
     });
+    await handOver(tx, file.householdId, fileId);
     await settle(tx, file.householdId);
   }));
 }

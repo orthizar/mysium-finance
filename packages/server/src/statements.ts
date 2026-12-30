@@ -1,90 +1,178 @@
 import { visibleTo } from "./scope";
-import { accountKey, check, counterparty, isCurrency, normaliseAccount, orm, schema, type Check, type ParsedStatement, type Tx } from "@finance/core";
+import { accountKey, check, counterparty, isCurrency, normaliseAccount, orm, schema, type Check, type ParsedStatement, type SourceLine, type Tx } from "@finance/core";
+import { chained, overlaps, type Period } from "./periods";
+import { contradictions, matchLines, type Doc, type Known } from "./reconcile";
+import { dress } from "./settle";
 import { followAccount } from "./sharing";
-const { and, eq, isNull, isNotNull, ne, notInArray, sql } = orm;
+const { and, eq, inArray, isNull, isNotNull, not, notInArray, sql } = orm;
 
-const { accounts, files, parses, statements, transactions } = schema;
+const { accounts, bookingSources, files, parses, statements, transactions } = schema;
 
-/** A statement's period as ISO dates, inclusive; a missing bound is open. */
-export interface Period {
-  start?: string | null;
-  end?: string | null;
-  /** Balances in Rappen, where known; they let a shared boundary day be told from a real overlap. */
-  opening?: number;
-  closing?: number;
-}
-
-export const overlaps = (a: Period, b: Period) =>
-  (a.start ?? "") <= (b.end ?? "9999-12-31") && (b.start ?? "") <= (a.end ?? "9999-12-31");
-
-/**
- * `next` follows `prev` and they share only the boundary day: a bank without a period element
- * dates the next opening balance with the day the previous one closed. That is no overlap when
- * the balances chain exactly (the previous closing is the next opening), since the next
- * statement's entries then start after the boundary. Any other shared day stays an overlap.
- */
-export const chained = (prev: Period, next: Period) =>
-  !!prev.start && !!prev.end && !!next.start && !!next.end &&
-  prev.start < prev.end && next.start < next.end &&
-  prev.end === next.start &&
-  prev.closing !== undefined && prev.closing === next.opening;
+export { chained, overlaps, type Period };
 
 /** Whether a stored statement holds no booking and no balance: it only says what its days hold. */
-export const emptyStatement = sql<boolean>`${statements.opening} = 0 and ${statements.closing} = 0 and not exists (select 1 from ${transactions} where ${transactions.fileId} = ${statements.fileId} and ${transactions.accountId} = ${statements.accountId})`;
+export const emptyStatement = sql<boolean>`${statements.opening} = 0 and ${statements.closing} = 0 and not exists (select 1 from ${bookingSources} join ${transactions} on ${transactions.id} = ${bookingSources.transactionId} where ${bookingSources.fileId} = ${statements.fileId} and ${transactions.accountId} = ${statements.accountId})`;
 
-/** A stored statement's period and the kind of file it came from. */
-export interface Stored extends Period {
-  kind: string;
-  /** It holds no booking and both balances are zero, so nothing can be booked twice against it. */
-  empty?: boolean;
-}
-
-/**
- * Sources whose booking texts differ from every other source's, so the per-booking dedupe key is blind to
- * them. Yuh prints the same booking in a monthly statement and in an overview, wrapped differently.
- */
-const reworded = (kind: string) => kind === "camt053" || kind === "csv" || kind === "yuh";
-
-/**
- * Whether a statement may create bookings given the statements already stored for the same
- * household and account. A camt.053 or a CSV export words its booking texts differently from the
- * PDF of the same month (and from each other), so the per-booking dedupe key cannot catch
- * those pairs: any overlap in period keeps the new statement as evidence only, and the failed
- * check sends it to review. Adjacent periods whose balances chain are no overlap.
- *
- * The check applies only where the dedupe key is blind: when the new or the stored statement
- * is a camt.053 or a CSV, in either order. PDF against PDF is left to the dedupe key, as before.
- */
-export function coverage(s: Period & { kind: string }, existing: Stored[]): Check {
-  // Yuh prints periods that include both end days, so a day two statements share is in both.
-  const chains = (e: Stored) => s.kind !== "yuh" && e.kind !== "yuh" && (chained(e, s) || chained(s, e));
-  const relevant = existing.filter((e) => !e.empty && (reworded(s.kind) || reworded(e.kind)) && overlaps(s, e) && !chains(e));
-  return check("period not already booked from another statement", 0, relevant.length, "count");
-}
+/** The sources that are documents' lines; the others are receipts, confirmations and phone events. */
+const isLine = inArray(bookingSources.kind, ["statement", "camt053", "csv"]);
+/** Another document than `fileId` shows this booking too. */
+export const shownElsewhere = (fileId: string) =>
+  sql<boolean>`exists (select 1 from ${bookingSources} where ${bookingSources.transactionId} = ${transactions.id} and ${bookingSources.kind} in ('statement', 'camt053', 'csv') and ${bookingSources.fileId} <> ${fileId})`;
 
 /** One decision at a time per household, account number (normalised) and currency, until the transaction ends. */
 export async function lockStatements(tx: Tx, householdId: string, number: string, currency: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`statement|${householdId}|${accountKey(number, currency)}`}, 0))`);
 }
 
-/**
- * `coverage` against what the database holds for this household, account number and currency. Statements of
- * `exceptFile` are ignored, and so are statements read from a scan: an original replaces them (scan.ts). The per-account advisory lock serialises parses of the same
- * account, so two files cannot both pass.
- */
-export async function coverageOf(tx: Tx, householdId: string, account: string, currency: string, s: Period & { kind: string }, exceptFile: string, viewer: string | null): Promise<Check> {
-  const number = normaliseAccount(account);
-  await lockStatements(tx, householdId, number, currency);
+/** The dedupe key without its counter: account, date, amount and the text as worded. */
+const keyBase = (number: string, currency: string, t: { date: string; amount: number; text: string }) =>
+  [accountKey(number, currency), t.date, t.amount, t.text.toLowerCase().replace(/\s+/g, " ")].join("|");
+
+interface Booked extends Known {
+  key: string;
+}
+type StoredDoc = Doc & { viaOcr: boolean };
+
+/** What the household has of one account: its statements, and its bookings with the files that show them. */
+async function stored(tx: Tx, householdId: string, accountId: string) {
+  const docs: StoredDoc[] = (
+    await tx
+      .select({ file: statements.fileId, kind: files.kind, start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, viaOcr: statements.viaOcr, openingDated: statements.openingDated, empty: emptyStatement })
+      .from(statements)
+      .innerJoin(files, and(eq(files.id, statements.fileId), eq(files.householdId, householdId)))
+      .where(and(eq(statements.householdId, householdId), eq(statements.accountId, accountId)))
+  )
+    .filter((d) => !d.empty)
+    .map((d) => ({ ...d, opening: Number(d.opening), closing: Number(d.closing) }));
   const rows = await tx
-    .select({
-      start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, kind: files.kind,
-      empty: emptyStatement,
-    })
+    .select({ id: transactions.id, fileId: transactions.fileId, date: transactions.bookingDate, amount: transactions.amount, text: transactions.text, key: transactions.dedupeKey, shownBy: bookingSources.fileId })
+    .from(transactions)
+    .leftJoin(bookingSources, and(eq(bookingSources.transactionId, transactions.id), isLine))
+    .where(and(eq(transactions.householdId, householdId), eq(transactions.accountId, accountId), isNotNull(transactions.fileId)))
+    .orderBy(transactions.bookingDate, transactions.dedupeKey);
+  const books = new Map<string, Booked>();
+  for (const r of rows) {
+    const b = books.get(r.id) ?? { id: r.id, fileId: r.fileId!, date: r.date, amount: Number(r.amount), text: r.text, key: r.key, shownBy: [] };
+    if (r.shownBy && !b.shownBy.includes(r.shownBy)) b.shownBy.push(r.shownBy);
+    books.set(r.id, b);
+  }
+  return { docs, books: [...books.values()] };
+}
+
+const linesOf = (r: ParsedStatement) => r.txns.map((t) => ({ date: t.date, amount: t.amount, text: t.text }));
+const docOf = (r: ParsedStatement, file: string, kind: string): Doc => ({ file, kind, start: r.periodStart, end: r.periodEnd, openingDated: r.openingDated, opening: r.opening, closing: r.closing });
+const match = (number: string, currency: string, next: Doc, r: ParsedStatement, books: Booked[], docs: StoredDoc[]) =>
+  matchLines<Booked>(next, linesOf(r), books, docs, (l) => ("key" in l ? (l as Booked).key.slice(0, (l as Booked).key.lastIndexOf("|")) : keyBase(number, currency, l)));
+
+export const CONFLICT = "contradicts a document already booked: nothing was booked from this one. Compare the two and delete the wrong one";
+
+export interface Agreement {
+  checks: Check[];
+  /** The scanned statements among those contradicted: this file is read again when they go. */
+  scans: string[];
+}
+
+/**
+ * Whether a statement agrees with what the other documents of its account show (reconcile.ts).
+ * `except` names statements that are about to be replaced. Takes the account's statement lock.
+ */
+export async function agreement(tx: Tx, householdId: string, r: ParsedStatement, kind: string, fileId: string, except: string[] = []): Promise<Agreement> {
+  const number = normaliseAccount(r.account);
+  const currency = r.currency ?? "CHF";
+  await lockStatements(tx, householdId, number, currency);
+  const [account] = await tx.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.householdId, householdId), eq(accounts.number, number), eq(accounts.currency, currency)));
+  const out = new Set([fileId, ...except]);
+  const had = account ? await stored(tx, householdId, account.id) : { docs: [], books: [] };
+  const docs = had.docs.filter((d) => !out.has(d.file));
+  const books = had.books.map((b) => ({ ...b, shownBy: b.shownBy.filter((f) => !out.has(f)) })).filter((b) => b.shownBy.length);
+  const next = docOf(r, fileId, kind);
+  const c = contradictions(next, linesOf(r), books, docs, match(number, currency, next, r, books, docs));
+  return {
+    checks: [
+      check("no booking another document shows is missing from this document", 0, c.missing, "count"),
+      check("no booking of this document is missing from another that covers its day", 0, c.extra, "count"),
+      check("end-of-day balances agree with other documents", 0, c.balance, "count"),
+    ],
+    scans: c.files.filter((f) => docs.some((d) => d.file === f && d.viaOcr)),
+  };
+}
+
+/**
+ * Before a file is read again: its bookings go, except those another document shows, which stay with
+ * everything a person entered about them. Accounts in `kept` are left as they are.
+ */
+export async function release(tx: Tx, householdId: string, fileId: string, kept: string[] = []) {
+  await tx.delete(transactions).where(and(eq(transactions.fileId, fileId), eq(transactions.householdId, householdId), outside(transactions.accountId, kept), not(shownElsewhere(fileId))));
+  const mine = await tx
+    .select({ id: bookingSources.id })
+    .from(bookingSources)
+    .innerJoin(transactions, eq(transactions.id, bookingSources.transactionId))
+    .where(and(eq(bookingSources.householdId, householdId), eq(bookingSources.fileId, fileId), isLine, outside(transactions.accountId, kept)));
+  if (mine.length) await tx.delete(bookingSources).where(and(eq(bookingSources.householdId, householdId), inArray(bookingSources.id, mine.map((m) => m.id))));
+}
+
+/**
+ * The file's accounts a reading that is held leaves as they are: those of its held statements, or all
+ * of them when none of its statements is accepted.
+ */
+export async function heldAccounts(tx: Tx, householdId: string, fileId: string, held: ParsedStatement[], all: boolean): Promise<string[]> {
+  if (!all && !held.length) return [];
+  const rows = await tx
+    .select({ id: accounts.id, number: accounts.number, currency: accounts.currency })
     .from(statements)
-    .innerJoin(accounts, and(eq(accounts.id, statements.accountId), visibleTo(accounts, householdId, viewer)))
-    .innerJoin(files, and(eq(files.id, statements.fileId), visibleTo(files, householdId, viewer)))
-    .where(and(visibleTo(statements, householdId, viewer), eq(accounts.number, number), eq(accounts.currency, currency), ne(statements.fileId, exceptFile), eq(statements.viaOcr, false)));
-  return coverage(s, rows.map((x) => ({ ...x, opening: Number(x.opening), closing: Number(x.closing) })));
+    .innerJoin(accounts, eq(accounts.id, statements.accountId))
+    .where(and(eq(statements.householdId, householdId), eq(statements.fileId, fileId)));
+  const keys = new Set(held.map((h) => accountKey(normaliseAccount(h.account), h.currency ?? "CHF")));
+  return rows.filter((a) => all || keys.has(accountKey(a.number, a.currency))).map((a) => a.id);
+}
+
+/** Whether a statement is of one of the accounts kept: nothing more is stored in those. */
+export async function keptAccounts(tx: Tx, householdId: string, ids: string[]) {
+  const rows = ids.length ? await tx.select({ number: accounts.number, currency: accounts.currency }).from(accounts).where(and(eq(accounts.householdId, householdId), inArray(accounts.id, ids))) : [];
+  const keys = new Set(rows.map((a) => accountKey(a.number, a.currency)));
+  return (p: ParsedStatement) => keys.has(accountKey(normaliseAccount(p.account), p.currency ?? "CHF"));
+}
+
+/** Give a booking to a document's line: its wording and its place on the page. */
+async function ownedBy(tx: Tx, householdId: string, id: string, fileId: string, line: SourceLine) {
+  await tx
+    .update(transactions)
+    .set({
+      fileId,
+      text: line.text,
+      details: line.details,
+      counterparty: counterparty(line.text, line.details),
+      boxes: line.boxes,
+      categoryHint: line.categoryHint,
+      valueDate: sql`coalesce(${line.valueDate}::date, ${transactions.valueDate})`,
+      purchaseDate: sql`coalesce(${line.purchaseDate}::date, ${transactions.purchaseDate})`,
+      ...(line.fx ? { fx: line.fx } : {}),
+    })
+    .where(and(eq(transactions.id, id), eq(transactions.householdId, householdId)));
+  await dress(tx, householdId, id);
+}
+
+/**
+ * Move the bookings a file owns to another document that shows them: all of them when the file is
+ * going (`all`), else those its latest reading no longer shows. Run as the worker.
+ */
+export async function handOver(tx: Tx, householdId: string, fileId: string, all = false) {
+  const owned = await tx
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(and(eq(transactions.householdId, householdId), eq(transactions.fileId, fileId), shownElsewhere(fileId)));
+  for (const t of owned) {
+    const sources = await tx
+      .select({ file: bookingSources.fileId, line: bookingSources.line })
+      .from(bookingSources)
+      .innerJoin(files, and(eq(files.id, bookingSources.fileId), eq(files.householdId, householdId)))
+      .where(and(eq(bookingSources.householdId, householdId), eq(bookingSources.transactionId, t.id), isLine))
+      // A shared document before a private one, an original before a scan, then the oldest.
+      .orderBy(sql`${files.privateTo} is not null`, sql`exists (select 1 from ${statements} where ${statements.fileId} = ${files.id} and ${statements.viaOcr})`, files.uploadedAt, files.id);
+    if (!all && sources.some((s) => s.file === fileId)) continue;
+    const next = sources.find((s) => s.file !== fileId && s.line);
+    if (next) await ownedBy(tx, householdId, t.id, next.file!, next.line!);
+  }
 }
 
 /** Check names of a file with several statements, made unique by position and period. */
@@ -183,34 +271,72 @@ export async function storeStatement(tx: Tx, file: { id: string; householdId: st
     closing: BigInt(r.closing),
     reconciled: r.reconciled,
     viaOcr,
+    openingDated: !!r.openingDated,
   });
   if (!existing) await coverEarlier(tx, householdId, { id: acct!.id, privateTo, number: account, currency });
+  const had = await stored(tx, householdId, acct!.id);
+  const [doc] = await tx.select({ kind: files.kind }).from(files).where(and(eq(files.id, fileId), eq(files.householdId, householdId)));
+  const known = match(account, currency, docOf(r, fileId, doc!.kind), r, had.books, had.docs);
   const seen = new Map<string, number>();
-  for (const t of r.txns) {
-    const base = [accountKey(account, currency), t.date, t.amount, t.text.toLowerCase().replace(/\s+/g, " ")].join("|");
-    const n = (seen.get(base) ?? 0) + 1;
-    seen.set(base, n);
-    await tx
-      .insert(transactions)
-      .values({
+  for (const [i, t] of r.txns.entries()) {
+    const line: SourceLine = { text: t.text, details: t.details, boxes: t.boxes, valueDate: t.valueDate ?? null, purchaseDate: t.purchaseDate ?? null, categoryHint: t.categoryHint ?? null, fx: t.foreign ?? null };
+    const same = known[i];
+    if (same) {
+      // Already booked: this document becomes one more source of it. An original's wording wins over a scan's.
+      const fromScan = !viaOcr && had.docs.some((d) => d.file === same.fileId && d.viaOcr);
+      if (same.fileId === fileId || fromScan) await ownedBy(tx, householdId, same.id, fileId, line);
+      else
+        await tx
+          .update(transactions)
+          .set({
+            valueDate: sql`coalesce(${transactions.valueDate}, ${line.valueDate}::date)`,
+            purchaseDate: sql`coalesce(${transactions.purchaseDate}, ${line.purchaseDate}::date)`,
+            ...(line.fx ? { fx: sql`coalesce(${transactions.fx}, ${JSON.stringify(line.fx)}::text::jsonb)` } : {}),
+          })
+          .where(and(eq(transactions.id, same.id), eq(transactions.householdId, householdId)));
+      await tx.insert(bookingSources).values({
         householdId,
         privateTo,
-        accountId: acct!.id,
+        transactionId: same.id,
         fileId,
-        bookingDate: t.date,
-        valueDate: t.valueDate ?? null,
-        purchaseDate: t.purchaseDate ?? null,
+        kind: doc!.kind === "camt053" || doc!.kind === "csv" ? doc!.kind : "statement",
         amount: BigInt(t.amount),
         currency,
-        text: t.text,
-        details: t.details,
-        counterparty: counterparty(t.text, t.details),
-        categoryHint: t.categoryHint ?? null,
-        fx: t.foreign ?? null,
-        boxes: t.boxes,
-        dedupeKey: base + "|" + n,
-      })
-      .onConflictDoNothing({ target: [transactions.householdId, transactions.dedupeKey] });
+        date: t.date,
+        purchaseDate: line.purchaseDate,
+        merchant: t.text,
+        line,
+      });
+      continue;
+    }
+    const base = keyBase(account, currency, t);
+    // The next free counter: an equal booking of another document may hold the lower ones.
+    for (let n = (seen.get(base) ?? 0) + 1; ; n++) {
+      seen.set(base, n);
+      const made = await tx
+        .insert(transactions)
+        .values({
+          householdId,
+          privateTo,
+          accountId: acct!.id,
+          fileId,
+          bookingDate: t.date,
+          valueDate: line.valueDate,
+          purchaseDate: line.purchaseDate,
+          amount: BigInt(t.amount),
+          currency,
+          text: t.text,
+          details: t.details,
+          counterparty: counterparty(t.text, t.details),
+          categoryHint: line.categoryHint,
+          fx: t.foreign ?? null,
+          boxes: t.boxes,
+          dedupeKey: base + "|" + n,
+        })
+        .onConflictDoNothing({ target: [transactions.householdId, transactions.dedupeKey] })
+        .returning({ id: transactions.id });
+      if (made.length) break;
+    }
   }
 }
 

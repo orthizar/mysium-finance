@@ -123,7 +123,7 @@ export default async function Document({ params }: { params: Promise<{ id: strin
       {reading && <Reading />}
       {attention && (
         <div role="status" className="space-y-1 rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm break-words">
-          <p className="font-semibold">{p.status === "failed" ? "This document could not be read." : failedChecks ? "It does not reconcile with its own totals." : "This document needs you."}</p>
+          <p className="font-semibold">{p.status === "failed" ? "This document could not be read." : p.error?.startsWith("contradicts ") ? "It disagrees with another document." : failedChecks ? "It does not reconcile with its own totals." : "This document needs you."}</p>
           {p.error && <p>{p.error}</p>}
           {!d.transactions.length && !isReceipt && <p>No bookings were created from it.</p>}
           {p.status === "failed" && <p>Take a photo flat and in good light, or upload the PDF from your bank.</p>}
