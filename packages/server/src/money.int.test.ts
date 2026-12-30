@@ -198,7 +198,7 @@ integration("fee depot assignment", (db) => {
     const id = (await rows(call, "as-p")).items[0].id;
     const other = await asOwner(sql, "as-p-other");
     await sql`update fees set private_to = ${other.userId} where id = ${id}`;
-    expect(await rows(call, "as-p")).toEqual({ fees: [], items: [], depots: [], sharedDepots: [] });
+    expect(await rows(call, "as-p")).toEqual({ fees: [], unconverted: [], items: [], depots: [], sharedDepots: [] });
     expect((await call("as-p", "PUT", `/fees/${id}/account`, { account: "1" })).status).toBe(404);
   });
 });

@@ -4,6 +4,7 @@ import type { Env } from "../identity";
 import { ctxOf, dbOf, txOf, visible, type Ctx } from "../scope";
 import { depotId } from "../fee-key";
 import { effectiveHoldings } from "../holdings";
+import { mergeCryptoExport } from "../crypto-depots";
 
 const { and, eq, inArray, like, sql: q } = orm;
 const { files, holdings, parses, prices, priceStatus } = schema;
@@ -60,7 +61,9 @@ async function positions(c: Context<Env>, ctx: Ctx) {
       asOf: holdings.asOf,
       units: q<string>`trim_scale(${holdings.units})::text`,
       price: q<string>`trim_scale(${holdings.price})::text`,
-      value: q<string>`${holdings.value}::text`,
+      value: q<string | null>`${holdings.value}::text`,
+      source: holdings.source,
+      fileId: holdings.fileId,
     })
     .from(holdings)
     .where(visible(holdings, ctx));
@@ -68,17 +71,38 @@ async function positions(c: Context<Env>, ctx: Ctx) {
   const counted = new Set((await effectiveHoldings(txOf(c), ctx)).map((h) => h.id));
   // Only reconciled statements whose parse recorded the depot (or that it has none).
   const statements = await d
-    .select({ account: q<string | null>`${parses.summary}->>'account'`, asOf: q<string>`${parses.summary}->>'date'` })
+    .select({
+      account: q<string | null>`${parses.summary}->>'account'`,
+      asOf: q<string>`${parses.summary}->>'date'`,
+      fileId: parses.fileId,
+      uploadedAt: files.uploadedAt,
+      lastRow: q<string | null>`${parses.summary}->'fields'->>'lastRow'`,
+    })
     .from(parses)
     .innerJoin(files, and(eq(files.id, parses.fileId), visible(files, ctx)))
-    .where(and(visible(parses, ctx), eq(parses.current, true), eq(parses.status, "ok"), q`${parses.summary}->>'doc' in ('dep_holdings', 'sq_portfolio', 'revolut_crypto')`, q`jsonb_exists(${parses.summary}, 'account')`));
+    .where(and(visible(parses, ctx), eq(parses.current, true), eq(parses.status, "ok"), q`${parses.summary}->>'doc' in ('dep_holdings', 'sq_portfolio', 'revolut_crypto', 'revolut_crypto_csv')`, q`jsonb_exists(${parses.summary}, 'account')`,
+      // A crypto export states what is held only when its uploader marked it as complete.
+      q`(${parses.summary}->>'doc' <> 'revolut_crypto_csv' or jsonb_exists(${parses.summary}->'fields', 'holdings'))`));
+  // The newest all-time export replaces the others wholly: by its last row, then by upload.
+  const [latest] = statements
+    .filter((s) => s.lastRow !== null)
+    .sort((a, b) => b.lastRow!.localeCompare(a.lastRow!) || +b.uploadedAt - +a.uploadedAt || b.fileId.localeCompare(a.fileId));
+  const merged = mergeCryptoExport(
+    rows.filter((r) => counted.has(r.id) && (r.source !== "export" || r.fileId === latest?.fileId)),
+    statements.filter((s) => s.lastRow === null || s === latest),
+  );
   const newest = new Map<string, string>(); // depot -> date of its latest statement
   const depot = (account: string | null) => depotId(account ?? "");
-  for (const r of [...rows.filter((r) => counted.has(r.id)), ...statements]) if (r.asOf && r.asOf > (newest.get(depot(r.account)) ?? "")) newest.set(depot(r.account), r.asOf);
-  const current = rows.filter((r) => counted.has(r.id) && r.asOf === newest.get(depot(r.account)));
+  for (const r of [...merged.rows, ...merged.statements]) if (r.asOf && r.asOf > (newest.get(depot(r.account)) ?? "")) newest.set(depot(r.account), r.asOf);
+  const current = merged.rows.filter((r) => r.asOf === newest.get(depot(r.account)));
   const unnumbered = newest.get("") ?? "";
   const depots = [...newest].filter(([depot]) => depot !== "");
+  // An export states no price: the newest one a statement printed for the coin stays known.
+  const printed = new Map<string, { price: string; date: string }>();
+  for (const r of rows)
+    if (r.price !== null && r.currency === "CHF" && r.asOf > (printed.get(r.isin)?.date ?? "")) printed.set(r.isin, { price: r.price, date: r.asOf });
   return current
+    .map((r) => ({ ...r, quoted: r.price === null ? printed.get(r.isin) : undefined }))
     .filter((r) =>
       r.account === null
         ? !depots.some(([, date]) => date > r.asOf) && !current.some((o) => o.account !== null && o.isin === r.isin && o.asOf >= r.asOf)
@@ -105,22 +129,29 @@ export function priceRoutes() {
 
     let total = 0n;
     let incomplete = false;
+    let unpriced = false;
     const valued = [];
     for (const h of held) {
       const instrument = instrumentFor(h.isin);
       const entered = latest.get(instrument);
       // An entered price replaces the statement's from the statement's day on.
-      const use = entered && entered.date >= h.asOf ? entered : undefined;
+      // A quantity from an export has no price of its own: the newer of the last one a statement
+      // printed and the last one entered or fetched.
+      const since = h.price === null ? (h.quoted?.date ?? "") : h.asOf;
+      const use = entered && entered.date >= since ? entered : undefined;
+      const quoted = use ? undefined : h.quoted;
       // The statement's own value (CHF, the bank's rounding) stands as long as its price does.
       // A value too large for Rappen in a bigint is left out (null), it does not fail the page.
-      const rappen = q`round(${holdings.units} * ${use?.price ?? null}::numeric * 100)`;
-      const value = use
+      const rappen = q`round(${holdings.units} * ${use?.price ?? quoted?.price ?? null}::numeric * 100)`;
+      const value = use || quoted
         ? (await d.select({ v: q<string | null>`case when ${rappen} <= 9223372036854775807 then ${rappen}::bigint::text end` }).from(holdings).where(and(eq(holdings.id, h.id), visible(holdings, ctx))))[0]!.v
         : h.value;
-      if (value === null) incomplete = true;
-      else total += BigInt(value);
-      const price = use ? { price: use.price, currency: "CHF", date: use.date, source: use.source } : { price: h.price, currency: h.currency, date: h.asOf, source: "statement" };
-      const stale = isStale({ instrument, source: price.source, date: price.date, fetchedAt: use?.fetchedAt }, now);
+      if (value === null) {
+        if (use || quoted || h.price !== null) incomplete = true;
+        else unpriced = true;
+      } else total += BigInt(value);
+      const price = use ? { price: use.price, currency: "CHF", date: use.date, source: use.source } : { price: quoted?.price ?? h.price, currency: h.currency, date: quoted?.date ?? h.asOf, source: "statement" };
+      const stale = price.price !== null && isStale({ instrument, source: price.source, date: price.date, fetchedAt: use?.fetchedAt }, now);
       valued.push({ instrument, name: h.name, account: h.account, units: h.units, statement_date: h.asOf, value, ...price, stale });
     }
     const coins = status.map((s) => {
@@ -136,7 +167,7 @@ export function priceRoutes() {
         stale: !p || isStale({ instrument: s.instrument, ...p }, now),
       };
     });
-    return c.json({ crypto_source: cryptoSetting(), total: total.toString(), incomplete, stale: valued.some((v) => v.stale), positions: valued, coins });
+    return c.json({ crypto_source: cryptoSetting(), total: total.toString(), incomplete, unpriced, stale: valued.some((v) => v.stale), positions: valued, coins });
   });
 
   app.post("/prices", async (c) => {

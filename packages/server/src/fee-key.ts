@@ -2,7 +2,7 @@ import { feesOf, type ParsedEvidence, type ParsedFee, type ParsedTrade } from "@
 
 /** Dedupe key of a trade: what the document says, never the file, so the same document uploaded twice collapses. */
 export function tradeKey(t: ParsedTrade): string {
-  return [t.kind, t.date, t.isin ?? "", t.units ?? "", t.total].join("|");
+  return [t.kind, t.date, t.isin ?? "", t.exactUnits ?? t.units ?? "", t.total, ...(t.ref ? [t.currency ?? "CHF", t.ref] : [])].join("|");
 }
 
 /**
@@ -18,6 +18,8 @@ export function feeKey(trade: string, account: string | undefined, kind: ParsedF
 }
 
 export interface FeeRow extends ParsedFee {
+  /** The trade's; `amount` is in it. Absent means CHF. */
+  currency?: ParsedTrade["currency"];
   account?: string;
   dedupeKey: string;
   /** The key the same fee had before the depot number was known (and in the 006 backfill). */
@@ -33,7 +35,7 @@ export function feeRows(r: Pick<ParsedEvidence, "reconciled" | "trades" | "accou
       const base = feeKey(tradeKey(t), r.account, f.kind, 0);
       const seq = seen.get(base) ?? 0;
       seen.set(base, seq + 1);
-      return { ...f, account: r.account, dedupeKey: feeKey(tradeKey(t), r.account, f.kind, seq), legacyKey: feeKey(tradeKey(t), undefined, f.kind, seq) };
+      return { ...f, currency: t.currency, account: r.account, dedupeKey: feeKey(tradeKey(t), r.account, f.kind, seq), legacyKey: feeKey(tradeKey(t), undefined, f.kind, seq) };
     }),
   );
 }

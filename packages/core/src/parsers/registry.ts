@@ -20,6 +20,7 @@ import { parser as visana } from "./visana/leistungsabrechnung";
 import { parser as raiffeisen } from "./raiffeisen/kontoauszug";
 import { parser as valiant } from "./valiant/kontoauszug";
 import { parser as revolutCrypto } from "./revolut/crypto";
+import { parser as revolutCryptoCsv } from "./revolut/crypto_csv";
 import { parser as sqDividends } from "./swissquote/dividends";
 import { parser as sqInterest } from "./swissquote/interest";
 import { parser as sqPortfolio } from "./swissquote/portfolio";
@@ -34,7 +35,7 @@ export function register(p: Parser): void {
 }
 
 // ech0196 first: it detects by content, which wins a tie with a file name.
-for (const p of [ech0196, rep, kk, kkInterest, dep, tax, cre, lohnausweis, pillar3a, visana, swica, clientis, valiant, raiffeisen, yuh, sqDividends, sqInterest, sqPortfolio, revolutCrypto, camt053, csv]) register(p);
+for (const p of [ech0196, rep, kk, kkInterest, dep, tax, cre, lohnausweis, pillar3a, visana, swica, clientis, valiant, raiffeisen, yuh, sqDividends, sqInterest, sqPortfolio, revolutCrypto, revolutCryptoCsv, camt053, csv]) register(p);
 
 export const byKind = (kind: string): Parser | undefined => list.find((p) => p.kind === kind);
 

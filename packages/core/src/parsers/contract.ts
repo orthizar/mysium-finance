@@ -14,6 +14,8 @@ export interface DocInput {
   pdf?: PdfText;
   /** The content of a text document (camt.053 XML, CSV): raw bytes, or text already decoded. */
   data?: string | Uint8Array;
+  /** The uploader says the export holds everything since the account was opened. */
+  allTime?: boolean;
   /** How to read a CSV export. */
   mapping?: CsvMapping;
 }

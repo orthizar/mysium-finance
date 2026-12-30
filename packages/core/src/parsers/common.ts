@@ -119,12 +119,19 @@ export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 /** An investment event from a fund document. Units and prices are decimals; money is Rappen. */
 export interface ParsedTrade {
-  kind: "buy" | "reinvest" | "distribution" | "fee";
+  kind: "buy" | "sell" | "reinvest" | "distribution" | "fee";
   date: string;
   isin?: string;
   name?: string;
   units?: number;
   price?: number;
+  /** The same as exact decimal strings, where a float would lose places (crypto); they win. */
+  exactUnits?: string;
+  exactPrice?: string;
+  /** What price and amounts are in; absent means CHF. Stored as it is, converted when read. */
+  currency?: Currency;
+  /** Tells apart trades that are otherwise alike (a time of day); part of the dedupe key. */
+  ref?: string;
   gross: number;
   commission: number;
   tax: number;
@@ -160,6 +167,14 @@ export interface ParsedHolding {
   box?: Box;
 }
 
+export interface ParsedQuantity {
+  date: string;
+  isin: string;
+  name: string;
+  /** An exact decimal. */
+  units: string;
+}
+
 /**
  * A document whose money movement is already a booking in the monthly account
  * statement (interest closings, fund trades, payment confirmations). It is
@@ -174,6 +189,8 @@ export interface ParsedEvidence {
   fields: Record<string, number | string>;
   trades: ParsedTrade[];
   holdings: ParsedHolding[];
+  /** Quantities held that the document states no value for (an export): valued by the price sources. */
+  quantities?: ParsedQuantity[];
   /** An e-tax statement: its holdings are kept beside a bank's own and counted instead of them. */
   taxStatement?: boolean;
   boxes: { label: string; box: Box }[];

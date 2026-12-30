@@ -285,6 +285,15 @@ it finds them. A failed fetch keeps the last price and is shown per coin; old pr
 Unit prices are exact decimals in CHF; a value is `round(units × price × 100)` in SQL, integer Rappen.
 Prices never create bookings.
 
+A Revolut crypto export states quantities and no value (holdings `source = 'export'`, only for a file
+marked as all-time). They are valued with the newest price known and followed automatically, unless
+the file is private. `packages/server/src/crypto-depots.ts` keeps them from being added to the PDF
+statement's holdings.
+
+Trades and fees are stored in their own currency (`trades.currency`, `fees.currency`) and converted
+when read, by the views `trades_chf` and `fees_chf`, as bookings are (below). No total adds up the
+stored amounts of different currencies.
+
 ## Exchange rates
 
 RFC 0012. Amounts stay in their account's currency; francs are computed when read, by the view

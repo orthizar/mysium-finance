@@ -3,6 +3,13 @@
 Read the section for your jump, and always back up first. Migrations run forward only: the way back
 is restoring the backup. From 0.5.0 on, [backup.md](backup.md) has the commands.
 
+## Revolut crypto export (migration 034)
+
+Upload the export, or press **Read again** on one that is already waiting. Trades priced in dollars
+make the rate sync fetch dollar rates (below). An older
+image would add dollar fees to francs and cannot show holdings without a value: going back after an
+export was imported means restoring the backup.
+
 ## Accounts per currency (migration 029)
 
 Once migration 029 has run, an older image can no longer import statements: it expects one account

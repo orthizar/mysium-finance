@@ -7,9 +7,9 @@ import { DeleteCoin, DeletePrice, PriceForms } from "./forms";
 
 export const metadata = { title: "Investments" };
 
-interface Position { instrument: string; name: string; account: string | null; units: string; statement_date: string; value: string | null; price: string; currency: string; date: string; source: string; stale: boolean }
+interface Position { instrument: string; name: string; account: string | null; units: string; statement_date: string; value: string | null; price: string | null; currency: string; date: string; source: string; stale: boolean }
 interface Coin { instrument: string; price: string | null; date: string | null; source: string | null; fetched_at: string | null; error: string | null; stale: boolean }
-interface Prices { crypto_source: "off" | "kraken"; total: string; incomplete: boolean; stale: boolean; positions: Position[]; coins: Coin[] }
+interface Prices { crypto_source: "off" | "kraken"; total: string; incomplete: boolean; unpriced?: boolean; stale: boolean; positions: Position[]; coins: Coin[] }
 
 const entered = (source: string | null) => source === "manual" || source === "csv";
 const SOURCE: Record<string, string> = { statement: "statement", manual: "entered by hand", csv: "CSV import", kraken: "Kraken" };
@@ -41,13 +41,14 @@ export default async function Investments() {
         <>
           <Section title="Holdings">
             <p className="text-sm text-muted-foreground">
-              Units come from your latest holdings statement. Fund prices come only from statements, manual entry and CSV import.
+              Units come from your latest holdings statement or all-time crypto export. Fund prices come only from statements, manual entry and CSV import.
             </p>
             {data.positions.length === 0 ? (
-              <Empty title="No holdings yet">Upload a depot, portfolio or crypto statement.</Empty>
+              <Empty title="No holdings yet">Upload a depot, portfolio or crypto statement, or an all-time crypto export.</Empty>
             ) : (
               <>
                 <p className="mt-2 text-2xl font-semibold tabular-nums">{money(data.total)}</p>
+                {data.unpriced && <p className="text-sm text-warning-ink">The total leaves out coins without a price. Follow the coin or enter a price below.</p>}
                 {data.stale && <p className="text-sm">The total includes stale prices.</p>}
                 {data.incomplete && (
                   <p role="alert" className="text-sm text-critical-ink">
@@ -66,7 +67,7 @@ export default async function Investments() {
                         {p.account && ` · depot ${p.account}`} · {p.units} units as of {day(p.statement_date)}
                       </p>
                       <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        Price {p.currency} {p.price}, {SOURCE[p.source] ?? p.source}, {day(p.date)}
+                        {p.price === null ? "No price yet" : `Price ${p.currency} ${p.price}, ${SOURCE[p.source] ?? p.source}, ${day(p.date)}`}
                         {p.stale && <Stale />}
                       </p>
                       {entered(p.source) && <DeletePrice instrument={p.instrument} date={p.date} />}

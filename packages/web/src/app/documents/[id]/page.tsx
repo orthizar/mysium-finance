@@ -13,6 +13,8 @@ import { day, money } from "@/lib/format";
 import { isPrivate } from "@/lib/household";
 import type { Data } from "@/lib/receipt";
 import { Actions, type DocActions } from "./actions";
+import { AllTime } from "./all-time";
+import { Trades, type Trade } from "./trades";
 import { DeleteDocument } from "./delete";
 import { Extraction, type ExtractionData } from "./extraction";
 import { Receipt } from "./receipt";
@@ -33,7 +35,7 @@ interface Txn {
 }
 
 interface Detail {
-  file: { id: string; name: string; kind: string; mime: string; state: string; size?: number | string; uploaded_at?: string; private?: boolean };
+  file: { id: string; name: string; kind: string; mime: string; state: string; size?: number | string; uploaded_at?: string; private?: boolean; all_time?: boolean };
   parse: {
     status: "ok" | "review" | "failed";
     parser_version: string;
@@ -61,6 +63,7 @@ interface Detail {
     error: string | null;
   } | null;
   transactions: Txn[];
+  trades?: Trade[];
   parserVersion: string;
   actions?: DocActions;
   privacy?: "make-shared" | "make-private" | null;
@@ -182,6 +185,12 @@ export default async function Document({ params }: { params: Promise<{ id: strin
             )}
             {s && scan && !reading && <Scan fileId={d.file.id} scan={scan} account={s.account ?? ""} period={[s.periodStart, s.periodEnd]} opening={s.opening ?? 0} closing={s.closing ?? 0} currency={s.currency} />}
             {!!s?.replaces?.length && !reading && <Replace fileId={d.file.id} scans={s.replaces} />}
+            {d.file.kind === "revolut_crypto_csv" && (
+              <Section title="All-time export" className="text-sm">
+                <AllTime fileId={d.file.id} allTime={!!d.file.all_time} />
+              </Section>
+            )}
+            {!!d.trades?.length && <Trades trades={d.trades} />}
             {receipt && <Receipt fileId={d.file.id} data={receipt[0]} categories={receipt[1].categories} />}
             {extraction && <Extraction fileId={d.file.id} data={extraction} />}
             {d.actions && <Actions fileId={d.file.id} actions={d.actions} />}

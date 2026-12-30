@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { PrivateBadge } from "@/components/private-badge";
 import { ChartFrame } from "@/components/ui/chart-frame";
 import { Empty } from "@/components/ui/empty";
@@ -12,21 +13,29 @@ import { AssignDepot } from "./assign";
 export const metadata = { title: "Investment fees" };
 
 export default async function Fees() {
-  const { fees, items, depots, sharedDepots } = await backendJson<FeeLedger>("/v1/fees");
+  const { fees, items, depots, sharedDepots, unconverted } = await backendJson<FeeLedger>("/v1/fees");
   const years = byYear(fees);
   const max = Math.max(...years.map((y) => Number(y.total)), 1);
   return (
     <Page>
       <PageHeader title="Investment fees" />
       <p className="text-sm text-muted-foreground">
-        Commissions and custody fees read from fund documents. The money is already part of your bookings, so these are not added to spending. Crypto fees are not included.
+        Commissions and custody fees read from fund documents and crypto exports, in francs. The money is already part of your bookings, so these are not added to spending.
       </p>
       {!items.length ? (
         <Section>
-          <Empty title="No fees yet">They appear after you upload fund documents.</Empty>
+          <Empty title="No fees yet">They appear after you upload fund documents or a crypto export.</Empty>
         </Section>
       ) : (
         <>
+          {unconverted.length > 0 && (
+            <p className="text-sm text-warning-ink tabular-nums">
+              Not in the totals, for lack of a rate: {unconverted.map((u) => `${money(u.amount, false, u.currency)} (${u.count} ${u.count === 1 ? "fee" : "fees"})`).join(", ")}.{" "}
+              <Link href="/settings/rates" className="inline-flex min-h-11 items-center text-brand-ink underline">
+                Add a rate
+              </Link>
+            </p>
+          )}
           <Section title="Per year">
             <ChartFrame
               table={
@@ -82,7 +91,7 @@ export default async function Fees() {
             <p className="text-sm text-muted-foreground">Where a document prints no depot number, you can choose one.</p>
             <ul className="divide-y divide-border">
               {items.map((f) => {
-                const context = `${feeKind(f.kind)} of ${money(f.amount)} on ${day(f.date)}`;
+                const context = `${feeKind(f.kind)} of ${money(f.amount, false, f.currency)} on ${day(f.date)}`;
                 return (
                   <li key={f.id} className="space-y-2 py-3">
                     <div className="flex items-baseline justify-between gap-2">
@@ -90,11 +99,18 @@ export default async function Fees() {
                         {feeKind(f.kind)}
                         {f.private && <PrivateBadge />}
                       </span>
-                      <span className={`shrink-0 tabular-nums ${f.countedUnder !== null ? "text-muted-foreground line-through" : ""}`}>{money(f.amount)}</span>
+                      <span className={`shrink-0 tabular-nums ${f.countedUnder !== null ? "text-muted-foreground line-through" : ""}`}>
+                        {money(f.amount, false, f.currency)}
+                        {f.currency !== "CHF" && (
+                          <span className={`block text-right text-xs ${f.amountChf === null ? "text-warning-ink" : "text-muted-foreground"}`}>
+                            {f.amountChf === null ? "no rate" : `≈ ${money(f.amountChf)} converted`}
+                          </span>
+                        )}
+                      </span>
                     </div>
                     <p className="break-all text-xs text-muted-foreground">
                       {day(f.date)}
-                      {f.isin && ` · ${f.isin}`}
+                      {f.isin && ` · ${f.isin.replace(/^crypto:/, "")}`}
                       {f.depot !== null && ` · Depot ${f.depot}`}
                       {f.assigned !== null && " · depot chosen by hand"}
                     </p>
