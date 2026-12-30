@@ -37,7 +37,7 @@ type StoredDoc = Doc & { viaOcr: boolean };
 async function stored(tx: Tx, householdId: string, accountId: string) {
   const docs: StoredDoc[] = (
     await tx
-      .select({ file: statements.fileId, kind: files.kind, start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, viaOcr: statements.viaOcr, empty: emptyStatement })
+      .select({ file: statements.fileId, kind: files.kind, start: statements.periodStart, end: statements.periodEnd, opening: statements.opening, closing: statements.closing, viaOcr: statements.viaOcr, openingDated: statements.openingDated, empty: emptyStatement })
       .from(statements)
       .innerJoin(files, and(eq(files.id, statements.fileId), eq(files.householdId, householdId)))
       .where(and(eq(statements.householdId, householdId), eq(statements.accountId, accountId)))
@@ -60,7 +60,7 @@ async function stored(tx: Tx, householdId: string, accountId: string) {
 }
 
 const linesOf = (r: ParsedStatement) => r.txns.map((t) => ({ date: t.date, amount: t.amount, text: t.text }));
-const docOf = (r: ParsedStatement, file: string, kind: string): Doc => ({ file, kind, start: r.periodStart, end: r.periodEnd, opening: r.opening, closing: r.closing });
+const docOf = (r: ParsedStatement, file: string, kind: string): Doc => ({ file, kind, start: r.periodStart, end: r.periodEnd, openingDated: r.openingDated, opening: r.opening, closing: r.closing });
 const match = (number: string, currency: string, next: Doc, r: ParsedStatement, books: Booked[], docs: StoredDoc[]) =>
   matchLines<Booked>(next, linesOf(r), books, docs, (l) => ("key" in l ? (l as Booked).key.slice(0, (l as Booked).key.lastIndexOf("|")) : keyBase(number, currency, l)));
 
@@ -109,6 +109,28 @@ export async function release(tx: Tx, householdId: string, fileId: string, kept:
     .innerJoin(transactions, eq(transactions.id, bookingSources.transactionId))
     .where(and(eq(bookingSources.householdId, householdId), eq(bookingSources.fileId, fileId), isLine, outside(transactions.accountId, kept)));
   if (mine.length) await tx.delete(bookingSources).where(and(eq(bookingSources.householdId, householdId), inArray(bookingSources.id, mine.map((m) => m.id))));
+}
+
+/**
+ * The file's accounts a reading that is held leaves as they are: those of its held statements, or all
+ * of them when none of its statements is accepted.
+ */
+export async function heldAccounts(tx: Tx, householdId: string, fileId: string, held: ParsedStatement[], all: boolean): Promise<string[]> {
+  if (!all && !held.length) return [];
+  const rows = await tx
+    .select({ id: accounts.id, number: accounts.number, currency: accounts.currency })
+    .from(statements)
+    .innerJoin(accounts, eq(accounts.id, statements.accountId))
+    .where(and(eq(statements.householdId, householdId), eq(statements.fileId, fileId)));
+  const keys = new Set(held.map((h) => accountKey(normaliseAccount(h.account), h.currency ?? "CHF")));
+  return rows.filter((a) => all || keys.has(accountKey(a.number, a.currency))).map((a) => a.id);
+}
+
+/** Whether a statement is of one of the accounts kept: nothing more is stored in those. */
+export async function keptAccounts(tx: Tx, householdId: string, ids: string[]) {
+  const rows = ids.length ? await tx.select({ number: accounts.number, currency: accounts.currency }).from(accounts).where(and(eq(accounts.householdId, householdId), inArray(accounts.id, ids))) : [];
+  const keys = new Set(rows.map((a) => accountKey(a.number, a.currency)));
+  return (p: ParsedStatement) => keys.has(accountKey(normaliseAccount(p.account), p.currency ?? "CHF"));
 }
 
 /** Give a booking to a document's line: its wording and its place on the page. */
@@ -249,6 +271,7 @@ export async function storeStatement(tx: Tx, file: { id: string; householdId: st
     closing: BigInt(r.closing),
     reconciled: r.reconciled,
     viaOcr,
+    openingDated: !!r.openingDated,
   });
   if (!existing) await coverEarlier(tx, householdId, { id: acct!.id, privateTo, number: account, currency });
   const had = await stored(tx, householdId, acct!.id);

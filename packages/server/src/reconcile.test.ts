@@ -21,10 +21,10 @@ test("among equal amounts the same text is paired first, then the closest", () =
 
 test("periods that only meet at a chained boundary day hold different bookings", () => {
   const books = [known("a", "2025-01-31", -500)];
-  const next = doc({ kind: "camt053", start: "2025-01-31", end: "2025-02-28", opening: 0 });
+  const next = doc({ kind: "camt053", openingDated: true, start: "2025-01-31", end: "2025-02-28", opening: 0 });
   expect(ids(run([line("2025-01-31", -500, "a")], books, next))).toEqual([undefined]);
-  // Yuh periods include both ends: the shared day is the same day.
-  expect(ids(run([line("2025-01-31", -500)], books, { ...next, kind: "yuh" }, [stored({ kind: "yuh" })]))).toEqual(["a"]);
+  // With a stated period both ends are included: balances that meet prove nothing.
+  expect(ids(run([line("2025-01-31", -500)], books, { ...next, openingDated: false }))).toEqual(["a"]);
 });
 
 test("documents whose periods do not meet share only a line worded exactly the same", () => {

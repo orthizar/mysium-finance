@@ -182,6 +182,7 @@ export const statements = pgTable(
     closing: rappen("closing").notNull(),
     reconciled: boolean().notNull(),
     viaOcr: boolean("via_ocr").notNull().default(false), // 022_scan_confirm
+    openingDated: boolean("opening_dated").notNull().default(false), // 034_overlapping_documents
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
   },

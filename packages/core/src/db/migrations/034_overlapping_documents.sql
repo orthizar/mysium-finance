@@ -3,6 +3,8 @@
 -- it, so that the booking can move to another source when its document goes.
 -- Safe to run twice.
 alter table booking_sources add column if not exists line jsonb;
+-- The period is that of the balances (camt.053 without one): only then is a shared day a boundary.
+alter table statements add column if not exists opening_dated boolean not null default false;
 
 alter table transactions no force row level security;
 alter table booking_sources no force row level security;

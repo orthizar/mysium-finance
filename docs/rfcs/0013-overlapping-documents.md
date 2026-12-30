@@ -23,8 +23,10 @@ keep, although both are correct, and deleting one could lose bookings until the 
 Matching (`packages/server/src/reconcile.ts`) is per account and currency, on booking date and
 amount with multiplicity: two equal payments on a day stay two. Wording only picks between
 candidates, since layouts word the same booking differently. Outside a shared period, only an
-identical dedupe key matches. The day two statements chain on (equal balances) belongs to each
-with its own bookings; not for Yuh, whose periods include both end days.
+identical dedupe key matches. A camt.053 without a period element is dated by its balances, so it
+starts on the day the previous statement closed: where the balances chain, each holds its own
+bookings of that day. A stated period includes both ends, and equal balances prove nothing (the day
+may net to zero).
 
 A document is held (`review`) when
 
@@ -32,12 +34,16 @@ A document is held (`review`) when
 - it has a booking that another document fully covering that day does not show, or
 - the balances at the end of a common day differ.
 
-A camt.053 is not taken to cover its first day, nor a CSV export its first and last.
+A camt.053 is not taken to cover its first day (without a period element, nor its last), nor a CSV
+export its first and last.
 
 Data model (migration 034): `booking_sources.line` keeps each document's own reading of a booking
-(text, details, boxes, dates). `transactions.file_id` names one of the sources. The document page
+(text, details, boxes, dates), and `statements.opening_dated` marks a period taken from the
+balances; statements stored earlier count as having a stated period. `transactions.file_id` names one of the sources. The document page
 shows a booking in that document's words.
 
+- **A reading held against another document** replaces nothing: what the file booked before stays.
+  A reading that fails its own totals removes it, as before.
 - **Reading again** removes the file's bookings that no other document shows. A shared one moves to
   another source if the new reading no longer shows it.
 - **Deleting a file** moves its shared bookings to another source in the same transaction, so

@@ -54,6 +54,20 @@ const monthly = part("2025-01-01", "2025-01-31", (t) => `${t} CHF`, "yuh");
 const yearly = part("2025-01-01", "2025-12-31", (t) => `Zahlung mit Debitkarte ${t}`, "yuh");
 const middle = part("2025-01-15", "2025-02-28", (t) => t.toUpperCase());
 
+const money = (rappen: number) => (Math.abs(rappen) / 100).toFixed(2);
+/** A camt.053 without a period element: its dates are those of its balances. */
+const camt = (openDay: string, opening: number, closeDay: string, lines: Line[]) => {
+  const bal = (cd: string, v: number, d: string) => `<Bal><Tp><CdOrPrtry><Cd>${cd}</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">${money(v)}</Amt><CdtDbtInd>${v < 0 ? "DBIT" : "CRDT"}</CdtDbtInd><Dt><Dt>${d}</Dt></Dt></Bal>`;
+  const entries = lines.map(([d, a, t]) => `<Ntry><Amt Ccy="CHF">${money(a)}</Amt><CdtDbtInd>${a < 0 ? "DBIT" : "CRDT"}</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>${d}</Dt></BookgDt><AddtlNtryInf>${t}</AddtlNtryInf></Ntry>`);
+  const closing = lines.reduce((s, l) => s + l[1], opening);
+  return `<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><GrpHdr><MsgId>M1</MsgId></GrpHdr><Stmt><Id>S1</Id><Acct><Id><IBAN>${IBAN}</IBAN></Id></Acct>${bal("OPBD", opening, openDay)}${entries.join("")}${bal("CLBD", closing, closeDay)}</Stmt></BkToCstmrStmt></Document>`;
+};
+const uploadCamt = async (db: Db, owner: string, xml: string) => {
+  const id = await addFile(db.sql, owner, `doc-${++n}.xml`, "camt053", "application/xml", xml);
+  await parseFile(db.sql, id, extract);
+  return id;
+};
+
 const app = (db: Db) => {
   const a = new Hono<Env>();
   a.use("*", ownerMiddleware(db.sql));
@@ -213,4 +227,54 @@ integration("overlapping documents", (db) => {
     expect(await failed(db(), theirs)).toEqual(["this account number is already registered in your household"]);
     expect(sorted(await amounts(db(), owner))).toEqual(want(yearly.lines));
   });
+  // Both include the 20th, on which money came and went: the balances then meet, and still the day is shared.
+  test("inclusive periods sharing a day that nets to zero book it once", async () => {
+    const day: Line[] = [["2025-01-20", -500, "Kaffee Muster"], ["2025-01-20", 500, "Storno Muster"]];
+    const a: Spec = { from: "2025-01-01", to: "2025-01-20", opening: OPENING, lines: [["2025-01-05", -100, "Kiosk Muster"], ...day] };
+    const b: Spec = { from: "2025-01-20", to: "2025-01-31", opening: OPENING - 100, lines: [...day, ["2025-01-25", -4275, "Pizzeria Roma"]] };
+    for (const [i, order] of permutations([a, b]).entries()) {
+      const owner = `netzero-${i}`;
+      for (const s of order) expect(await parseOf(db(), await upload(db(), owner, s))).toMatchObject({ status: "ok" });
+      expect(sorted(await amounts(db(), owner))).toEqual(want([...a.lines, b.lines[2]!]));
+    }
+  });
+
+  // camt.053 without a period element: the second starts on the day the first closed, each with a coffee of that day.
+  test("two chained camt.053 statements and an overview, in every order, book each payment once", async () => {
+    const firstHalf = camt("2025-01-01", OPENING, "2025-01-20", TRUTH.slice(0, 2));
+    const secondHalf = camt("2025-01-20", OPENING + 199500, "2025-02-14", TRUTH.slice(2));
+    const overview = part("2025-01-01", "2025-02-28");
+    for (const [i, order] of permutations<string | Spec>([firstHalf, secondHalf, overview]).entries()) {
+      const owner = `chain-${i}`;
+      for (const d of order) {
+        const id = typeof d === "string" ? await uploadCamt(db(), owner, d) : await upload(db(), owner, d);
+        expect(await parseOf(db(), id)).toMatchObject({ status: "ok" });
+      }
+      expect(sorted(await amounts(db(), owner))).toEqual(want(TRUTH));
+    }
+  });
+
+  test("a reread that contradicts another document keeps what the file had booked", async () => {
+    const owner = "reread";
+    const a = await upload(db(), owner, part("2025-01-01", "2025-01-31"));
+    await upload(db(), owner, middle);
+    const before = await amounts(db(), owner);
+    await parseFile(db().sql, a, extract, () => read({ ...part("2025-01-01", "2025-01-31"), opening: OPENING + 1 }));
+    expect((await parseOf(db(), a)).status).toBe("review");
+    expect(await amounts(db(), owner)).toEqual(before);
+    expect((await db().sql`select count(*)::int as n from statements where file_id = ${a}`)[0]!.n).toBe(1);
+  });
+
+  test("a camt.053 reread that is held keeps what the file had booked", async () => {
+    const owner = "reread-camt";
+    const a = await uploadCamt(db(), owner, camt("2025-01-01", OPENING, "2025-01-31", TRUTH.slice(0, 4)));
+    const b = await upload(db(), owner, middle);
+    const before = await amounts(db(), owner);
+    // The other document now says something else about the balance.
+    await db().sql`update statements set opening = opening + 1, closing = closing + 1 where file_id = ${b}`;
+    await parseFile(db().sql, a, extract);
+    expect((await parseOf(db(), a)).status).toBe("review");
+    expect(await amounts(db(), owner)).toEqual(before);
+  });
+
 });

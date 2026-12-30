@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "08700a85-edd5-442a-baac-d5e6c13346e2",
+  "id": "0ea29fa7-6f12-4a0b-87fd-4f09e6241446",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -5637,6 +5637,19 @@
       "schema": "public",
       "table": "statements",
       "name": "via_ocr",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "statements",
+      "name": "opening_dated",
       "type": "boolean",
       "typeSchema": null,
       "notNull": true,
