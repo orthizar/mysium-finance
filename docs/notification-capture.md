@@ -38,3 +38,54 @@ use it only on your own network, and stop the logger afterwards.
 
 The property names that had content, one line per property with invented values that keep the
 wording and number format, the app, the iOS version, and whether it ran while the phone was locked.
+
+## Sending PostFinance, TWINT and Wallet notifications to Mysium Finance
+
+This is the automation the app uses, not the capture aid above. It needs a token that *sends
+payments* (Settings). Only the English wordings listed below are read.
+
+1. Shortcuts → Automation → **+** → the notification trigger → PostFinance, TWINT and Wallet (or one
+   automation per app) → **Run Immediately**.
+2. Add **Get Contents of URL**: `https://<your host>/api/events`, method **POST**, header
+   `Authorization: Bearer <token>`, request body **JSON**.
+3. Add five fields of type *Text*, each holding one property of *Shortcut Input*:
+
+| Key | Value |
+|---|---|
+| `source` | App |
+| `title` | Title |
+| `subtitle` | Subtitle |
+| `body` | Body |
+| `occurredAt` | Date, with *Date Format* set to **ISO 8601** and **Include ISO 8601 Time** on |
+
+Let Shortcuts build the JSON: it escapes commas, quotes and line breaks, which a line of text joined
+with commas cannot. Leave the combined *Notification* property out.
+
+```json
+{ "source": "PostFinance", "title": "PostFinance Card Debit", "subtitle": "",
+  "body": "CHF 12.30 have been charged to card 1234. Pizzeria Roma 3000 Bern.",
+  "occurredAt": "2026-12-23T12:00:00+01:00" }
+```
+
+| App | Title | What happens |
+|---|---|---|
+| PostFinance | PostFinance Card Debit | a card payment |
+| PostFinance | Debit booked | joins the card or TWINT payment of up to four days before; else a booking without merchant |
+| PostFinance | Credit received | money in; the printed balance is not read |
+| PostFinance | Credit card credit | no booking; a lone debit of that amount, up to three days before, counts as a transfer |
+| PostFinance | eBill: new invoice | nothing is recorded |
+| TWINT | ✅ Payment successful | a payment |
+| TWINT | (empty) "… has sent money." | names the credit that arrives within ten minutes |
+| Wallet | the card's name | the card payment, one booking with PostFinance's card debit |
+
+Any other message is not stored; Settings shows how many were not understood.
+
+On a shared account both members' phones hear "Debit booked" and "Credit received". Each member
+sees their own copy until a statement lists the payment, and one statement line stands for both.
+
+Refunds and reversals are not read. A declined or reversed payment that Wallet announces with an
+amount looks like a payment: delete it.
+
+After the first messages, assign *Card 1234*, *Account Current*, *TWINT* and the Wallet card to
+accounts in Settings. Use either this Wallet notification or the Wallet **Transaction** automation,
+not both: the server cannot tell that the two report the same payment.

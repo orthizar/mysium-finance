@@ -8,6 +8,10 @@ export const SOURCE_LABEL: Record<string, string> = {
   confirmation: "Confirmation",
   wallet: "Wallet",
   notification: "Notification",
+  card: "Card notification",
+  payment: "TWINT",
+  debit: "Debit notice",
+  credit: "Credit notice",
 };
 
 export const FROM_FILE = ["statement", "camt053", "csv"];
@@ -28,6 +32,7 @@ export const HELD_TEXT: Record<Held, string> = {
 export interface SourceRow {
   id: string;
   kind: string;
+  notice?: string;
   amount: string;
   currency: string;
   date: string;

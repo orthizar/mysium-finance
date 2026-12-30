@@ -138,20 +138,36 @@ to that member only if they are an admin. To run it now, insert the job:
 ## Payments from the phone, and booking sources
 
 [RFC 0010](rfcs/0010-payment-events.md). `booking_sources` holds every sighting of a payment
-(statement, camt.053, CSV, receipt, confirmation, Wallet event); `transactions` stays the one row
+(statement, camt.053, CSV, receipt, confirmation, Wallet or notification event); `transactions` stays the one row
 lists and totals read. Triggers keep the file and receipt sources, so no path that writes or
 deletes a booking can forget them.
 
 `POST /api/events` takes a token of scope `events` (an `upload` token is refused, and the other way
-round), at most 4 KB, rate limited, never logged. The body is `source` (`wallet`), `occurredAt`
+round), at most 4 KB, rate limited, its body never logged. A Wallet transaction is `source` (`wallet`), `occurredAt`
 (ISO 8601 with offset), `amount` (text; never a JSON number), `merchant`, `card`, optionally
 `currency`; an `Idempotency-Key` header is optional (without it, equal content is one request).
 What is not understood is counted, not stored. A card is assigned to an account once (Settings).
 
+A notification is `source` (the app: PostFinance, TWINT or Wallet), `title`, `subtitle`, `body` and
+`occurredAt` ([setup](notification-capture.md)), read by fixed wordings (`events.ts`). One payment is
+reported up to three times, so `payments.ts` groups events before anything is matched, from the
+stored events alone (so the order of arrival does not matter): Wallet and card notification of one
+account, amount and currency within five minutes; then each "Debit booked" with the oldest card,
+Wallet or TWINT payment of up to four days before (not one the person deleted, nor one a statement
+booked more than two days before the notice). On a shared account, alike notices of different
+members within ten minutes are one: each member's copy stays private and books on its own until a
+statement line names the one that stands for them, and only that one competes for lines. A card
+credit books nothing; a lone debit of its amount beside it is named "Payment to own card", which the
+categoriser reads as a transfer. A notification's content hash is keyed with the internal token, as
+the text can hold a balance. A booking takes one event of each kind
+(`booking_sources.notice`), and merge, split, keep and delete act on all of them. A TWINT name notice
+books nothing; it names the credit beside it when there is exactly one.
+
 An event books an **unconfirmed** transaction (`file_id` null), private to its sender. `settle`
 (`packages/server/src/settle.ts`) matches events with statement lines of the same account, amount
 and currency, dated at most a day before to 7 days after (a day either side of a printed purchase
-date), and runs after every parse, deletion, privacy change and event. It gives the same result in
+date; for a "booked" notice, booked up to 2 days before it to 1 after), and runs after every parse,
+deletion, privacy change and event. It gives the same result in
 any order:
 
 - It pairs one event with one line only when that is certain: one of each, or events and lines that

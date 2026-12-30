@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "0fe1d56c-33fc-4d77-b99b-4f76dca3c3c9",
+  "id": "1b4c4d7f-ad53-489e-9d3c-3594d03bbbbd",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -646,7 +646,8 @@
       "reads": [
         "n|tbl|public.booking_sources",
         "n|sch|public",
-        "n|col|public.booking_sources.transaction_id"
+        "n|col|public.booking_sources.transaction_id",
+        "n|col|public.booking_sources.kind"
       ]
     },
     {
@@ -3172,6 +3173,19 @@
       "notNull": true,
       "dimensions": 0,
       "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "booking_sources",
+      "name": "notice",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -6485,6 +6499,20 @@
           "asc": true,
           "nullsFirst": false,
           "opclass": null
+        },
+        {
+          "value": "kind",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "(coalesce(\"notice\", ''))",
+          "isExpression": true,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
         }
       ],
       "isUnique": true,
@@ -8618,6 +8646,13 @@
       "table": "booking_sources",
       "name": "booking_sources_kind_check",
       "value": "\"kind\" in ('statement', 'camt053', 'csv', 'receipt', 'confirmation', 'wallet', 'notification')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "booking_sources",
+      "name": "booking_sources_notice_check",
+      "value": "\"notice\" in ('card', 'payment', 'debit', 'credit', 'name', 'card_credit')",
       "entityType": "checks"
     },
     {

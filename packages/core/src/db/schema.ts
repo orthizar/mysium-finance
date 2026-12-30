@@ -692,6 +692,7 @@ export const bookingSources = pgTable(
     dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
     kept: jsonb().$type<KeptInput>(),
     createdAt: createdAt(),
+    notice: text().$type<"card" | "payment" | "debit" | "credit" | "name" | "card_credit">(), // what a notification reports
   },
   (t) => [
     foreignKey({ name: "booking_sources_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
@@ -706,7 +707,8 @@ export const bookingSources = pgTable(
     index("booking_sources_household").on(t.householdId),
     index("booking_sources_transaction").on(t.transactionId),
     index("booking_sources_file").on(t.fileId),
-    uniqueIndex("booking_sources_event_key").on(t.transactionId).where(sql`${t.kind} in ('wallet', 'notification')`),
+    check("booking_sources_notice_check", sql`${t.notice} in ('card', 'payment', 'debit', 'credit', 'name', 'card_credit')`),
+    uniqueIndex("booking_sources_event_key").on(t.transactionId, t.kind, sql`(coalesce(${t.notice}, ''))`).where(sql`${t.kind} in ('wallet', 'notification')`),
   ],
 );
 

@@ -20,7 +20,7 @@ export function PhoneCards({ cards, accounts, discarded }: Cards) {
   const lost = Object.values(discarded).reduce((a, n) => a + n, 0);
   if (!cards.length && !lost) return null;
   return (
-    <Section id="cards" title="Cards on your phone" className="space-y-3">
+    <Section id="cards" title="Cards and accounts on your phone" className="space-y-3">
       {error && (
         <p role="alert" className="text-sm text-critical-ink">
           {error}
