@@ -5,11 +5,12 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { enqueueCategorise } from "../categorise-job";
-import { contentKey, PARSERS, type PhoneEvent } from "../events";
+import { contentKey, parseEvent, sourceOf, type PhoneEvent } from "../events";
 import type { Env } from "../identity";
 import { lockReparse } from "../keep-user-data";
+import { byRole, isPurchase, roleOf } from "../payments";
 import { ctxOf, dbOf, txOf, visible } from "../scope";
-import { asWorker, attach, detach, PHONE_SOURCES, settle, type Source } from "../settle";
+import { asWorker, attach, detach, NO_BOOKING, PHONE_SOURCES, roomFor, settle, type Source } from "../settle";
 import { hashToken, RateLimiter, type Found } from "./tokens";
 
 const { and, asc, eq, inArray, isNotNull, sql: q } = orm;
@@ -18,6 +19,8 @@ const { accounts, bookingSources, eventCards, ingestTokens, settings, transactio
 export const MAX_EVENT = 4 * 1024;
 const DISCARDED = "events_discarded";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Not a name notice or a card credit: those have no account to choose. */
+const books = q`coalesce(${bookingSources.notice}, '') not in ('name', 'card_credit')`;
 /** How far from the event's day a person may pick the statement line themselves. */
 export const MERGE_DAYS = { before: 3, after: 14 };
 
@@ -40,13 +43,18 @@ export function eventDeps(pool: Sql): EventDeps {
     record: (tok, e, key) =>
       run(tok, async (tx, sql) => {
         await lockReparse(tx, tok.householdId);
-        const [card] = await tx
-          .select({ accountId: eventCards.accountId })
-          .from(eventCards)
-          .where(and(eq(eventCards.householdId, tok.householdId), eq(eventCards.userId, tok.userId), eq(eventCards.source, e.source), eq(eventCards.card, e.card)));
+        // What books nothing waits for no account.
+        const booksNothing = e.notice !== undefined && NO_BOOKING.includes(e.notice);
+        const [card] =
+          booksNothing
+            ? []
+            : await tx
+                .select({ accountId: eventCards.accountId })
+                .from(eventCards)
+                .where(and(eq(eventCards.householdId, tok.householdId), eq(eventCards.userId, tok.userId), eq(eventCards.source, e.source), eq(eventCards.card, e.card)));
         const added = await tx
           .insert(bookingSources)
-          .values({ householdId: tok.householdId, privateTo: tok.userId, userId: tok.userId, tokenId: tok.tokenId, kind: e.source, amount: e.amount, currency: e.currency, date: e.date, occurredAt: e.occurredAt, merchant: e.merchant, card: e.card, accountId: card?.accountId ?? null, idempotencyKey: key })
+          .values({ householdId: tok.householdId, privateTo: tok.userId, userId: tok.userId, tokenId: tok.tokenId, kind: e.source, notice: e.notice ?? null, amount: e.amount, currency: e.currency, date: e.date, occurredAt: e.occurredAt, merchant: e.merchant, card: e.card, accountId: card?.accountId ?? null, idempotencyKey: key })
           .onConflictDoNothing({ target: [bookingSources.householdId, bookingSources.userId, bookingSources.idempotencyKey] })
           .returning({ id: bookingSources.id });
         await touch(tx, tok);
@@ -54,7 +62,7 @@ export function eventDeps(pool: Sql): EventDeps {
           await settle(tx, tok.householdId, added[0]!.id);
           await enqueueCategorise(sql, tok.householdId);
         }
-        return { duplicate: !added.length, waiting: !card };
+        return { duplicate: !added.length, waiting: !card && !booksNothing };
       }),
     discard: (tok, source) =>
       run(tok, async (tx) => {
@@ -70,7 +78,8 @@ export function eventDeps(pool: Sql): EventDeps {
 
 const say = (message: string, extra: object = {}) => ({ ...extra, message: `Mysium Finance: ${message}` });
 
-export function eventRoute(deps: EventDeps, limiter = new RateLimiter(60, 10 * 60_000)) {
+/** `secret` keys the content hash; changing it only makes a late retry count as new. */
+export function eventRoute(deps: EventDeps, secret: string, limiter = new RateLimiter(60, 10 * 60_000)) {
   const app = new Hono<{ Variables: { tok: Found } }>();
   // Before anything reads the body, as `/api/ingest` does.
   const authorise = createMiddleware<{ Variables: { tok: Found } }>(async (c, next) => {
@@ -84,15 +93,18 @@ export function eventRoute(deps: EventDeps, limiter = new RateLimiter(60, 10 * 6
   app.post("/api/events", authorise, bodyLimit({ maxSize: MAX_EVENT, onError: (c) => c.json(say("event too large", { error: "too large" }), 413) }), async (c) => {
     const tok = c.get("tok");
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-    const source = body?.source;
-    if (typeof source !== "string" || !Object.hasOwn(PARSERS, source)) return c.json(say("unknown source", { error: "unknown source" }), 400);
-    const event = PARSERS[source as keyof typeof PARSERS](body!);
+    const source = sourceOf(body?.source);
+    if (!source) return c.json(say("unknown source", { error: "unknown source" }), 400);
+    const event = parseEvent(body!);
+    if (event === "ignored") return c.json(say("nothing to record", { ignored: true }));
     const header = c.req.header("idempotency-key");
     if (!event || (header !== undefined && (!header || header.length > 200))) {
       await deps.discard(tok, source);
+      // The source only: nothing of the message is logged.
+      console.warn(`events: a ${source} message was not understood`);
       return c.json(say("event not understood, nothing stored", { error: "not understood" }), 400);
     }
-    const r = await deps.record(tok, event, header ? `key:${header}` : contentKey(event));
+    const r = await deps.record(tok, event, header ? `key:${header}` : contentKey(event, secret));
     return c.json(say(r.duplicate ? "already recorded" : r.waiting ? "recorded, choose the card's account in Settings" : "recorded", r));
   });
   return app;
@@ -109,7 +121,10 @@ export async function sourcesOf(c: Parameters<typeof ctxOf>[0], booking: { id: s
     .from(bookingSources)
     .where(and(visible(bookingSources, ctx), eq(bookingSources.transactionId, booking.id)))
     .orderBy(asc(bookingSources.createdAt), asc(bookingSources.id));
-  const own = booking.fileId ? undefined : rows.find((s) => s.userId === ctx.userId);
+  const mine = booking.fileId ? [] : rows.filter((s) => s.userId === ctx.userId && PHONE_SOURCES.some((k) => k === s.kind)).sort(byRole);
+  const own = mine[0];
+  // A line takes one event of each kind.
+  const taken = q.join(mine.map((s) => q`(${s.kind}, ${s.notice ?? ""})`), q`, `);
   // The number's accounts in every currency: a payment in EUR may have been booked in francs.
   const sameNumber = d.select({ number: accounts.number }).from(accounts).where(eq(accounts.id, booking.accountId));
   const siblings = d.select({ id: accounts.id }).from(accounts).where(and(visible(accounts, ctx), inArray(accounts.number, sameNumber)));
@@ -122,8 +137,9 @@ export async function sourcesOf(c: Parameters<typeof ctxOf>[0], booking: { id: s
             visible(transactions, ctx),
             isNotNull(transactions.fileId),
             inArray(transactions.accountId, siblings),
-            q`coalesce(${transactions.purchaseDate}, ${transactions.bookingDate}) between ${day(own.date, -MERGE_DAYS.before)} and ${day(own.date, MERGE_DAYS.after)}`,
-            q`not exists (select 1 from ${bookingSources} where ${bookingSources.transactionId} = ${transactions.id} and ${bookingSources.kind} in ('wallet', 'notification'))`,
+            // A "booked" notice comes after the booking, so its window starts earlier.
+            q`coalesce(${transactions.purchaseDate}, ${transactions.bookingDate}) between ${day(own.date, isPurchase(own) ? -MERGE_DAYS.before : -MERGE_DAYS.after)} and ${day(own.date, MERGE_DAYS.after)}`,
+            q`not exists (select 1 from ${bookingSources} where ${bookingSources.transactionId} = ${transactions.id} and (${bookingSources.kind}, coalesce(${bookingSources.notice}, '')) in (${taken}))`,
           ),
         )
         // The same amount and currency first, then the nearest day.
@@ -131,7 +147,7 @@ export async function sourcesOf(c: Parameters<typeof ctxOf>[0], booking: { id: s
         .limit(20)
     : [];
   return {
-    sources: rows.map((s) => ({ id: s.id, kind: s.kind, amount: s.amount, currency: s.currency, date: s.date, purchase_date: s.purchaseDate, occurred_at: s.occurredAt, merchant: s.merchant, card: s.card, file_id: s.fileId, mine: s.userId === ctx.userId })),
+    sources: rows.map((s) => ({ id: s.id, kind: s.kind, ...(s.notice && { notice: s.notice }), amount: s.amount, currency: s.currency, date: s.date, purchase_date: s.purchaseDate, occurred_at: s.occurredAt, merchant: s.merchant, card: s.card, file_id: s.fileId, mine: s.userId === ctx.userId })),
     merge: lines,
   };
 }
@@ -147,7 +163,7 @@ export function sourceRoutes() {
       : undefined;
 
   /** Change one of the caller's events and match again, in one step for the household. */
-  const change = async (c: Parameters<typeof ctxOf>[0], fn: (tx: Tx, event: Source, booking: { id: string; fileId: string | null; held: string | null } | undefined) => Promise<string | void>) => {
+  const change = async (c: Parameters<typeof ctxOf>[0], fn: (tx: Tx, event: Source, booking: { id: string; fileId: string | null; held: string | null } | undefined, all: Source[]) => Promise<string | void>) => {
     const ctx = ctxOf(c);
     const id = c.req.param("id")!;
     if (!(await own(c, id))) return c.json({ error: "not found" }, 404);
@@ -156,7 +172,11 @@ export function sourceRoutes() {
       const [event] = await tx.select().from(bookingSources).where(and(eq(bookingSources.id, id), eq(bookingSources.householdId, ctx.householdId), eq(bookingSources.userId, ctx.userId)));
       if (!event || event.dismissedAt) return "gone";
       const [booking] = event.transactionId ? await tx.select({ id: transactions.id, fileId: transactions.fileId, held: transactions.held }).from(transactions).where(eq(transactions.id, event.transactionId)) : [];
-      const why = await fn(tx, event, booking);
+      // Everything the caller's phone said of this payment, the named event first.
+      const others = booking
+        ? await tx.select().from(bookingSources).where(and(eq(bookingSources.householdId, ctx.householdId), eq(bookingSources.userId, ctx.userId), eq(bookingSources.transactionId, booking.id), inArray(bookingSources.kind, [...PHONE_SOURCES])))
+        : [];
+      const why = await fn(tx, event, booking, [event, ...others.filter((o) => o.id !== event.id)]);
       if (!why) await settle(tx, ctx.householdId);
       return why;
     });
@@ -174,42 +194,45 @@ export function sourceRoutes() {
     // What the caller may not see they may not merge into.
     const [line] = target ? await dbOf(c).select().from(transactions).where(and(visible(transactions, ctxOf(c)), eq(transactions.id, target), isNotNull(transactions.fileId))) : [];
     if (!line) return c.json({ error: "not found" }, 404);
-    return change(c, async (tx, event, booking) => {
+    return change(c, async (tx, event, booking, all) => {
       const date = line.purchaseDate ?? line.bookingDate;
       if (booking?.fileId) return "already_matched";
       const numbers = event.accountId ? await tx.select({ number: accounts.number }).from(accounts).where(inArray(accounts.id, [line.accountId, event.accountId])) : [];
-      if (!numbers.length || numbers.some((a) => a.number !== numbers[0]!.number) || date < day(event.date, -MERGE_DAYS.before) || date > day(event.date, MERGE_DAYS.after)) return "no_match";
-      const [taken] = await tx.select({ id: bookingSources.id }).from(bookingSources).where(and(eq(bookingSources.transactionId, line.id), inArray(bookingSources.kind, [...PHONE_SOURCES])));
-      if (taken) return "line_used";
-      await set(tx, event, { separate: false, chosenKey: line.dedupeKey });
-      await attach(tx, event.householdId, event, line.id);
+      if (!numbers.length || numbers.some((a) => a.number !== numbers[0]!.number) || date < day(event.date, isPurchase(event) ? -MERGE_DAYS.before : -MERGE_DAYS.after) || date > day(event.date, MERGE_DAYS.after)) return "no_match";
+      for (const e of all) if (!(await roomFor(tx, e.householdId, line.id, e))) return "line_used";
+      for (const e of all) {
+        await set(tx, e, { separate: false, chosenKey: line.dedupeKey });
+        await attach(tx, e.householdId, e, line.id);
+      }
     });
   });
 
   /** Undo a match: the line stays as the bank wrote it, the event gets its own booking again. */
   app.post("/sources/:id/split", (c) =>
-    change(c, async (tx, event, booking) => {
+    change(c, async (tx, _event, booking, all) => {
       if (!booking?.fileId) return "not_matched";
-      await detach(tx, event.householdId, event);
-      await set(tx, event, { separate: true, chosenKey: null });
+      for (const e of all) {
+        await detach(tx, e.householdId, e);
+        await set(tx, e, { separate: true, chosenKey: null });
+      }
     }),
   );
 
   /** "This was another payment": the event's booking counts, whatever the statements say. */
   app.post("/sources/:id/keep", (c) =>
-    change(c, async (tx, event, booking) => {
+    change(c, async (tx, _event, booking, all) => {
       if (booking?.fileId) return "already_matched";
       if (booking?.held === "foreign") return "foreign";
-      await set(tx, event, { separate: true, chosenKey: null });
+      for (const e of all) await set(tx, e, { separate: true, chosenKey: null });
     }),
   );
 
   /** Delete what the phone sent. A statement booking it confirmed stays. */
   app.delete("/sources/:id", (c) =>
-    change(c, async (tx, event, booking) => {
-      if (booking?.fileId) await detach(tx, event.householdId, event);
+    change(c, async (tx, event, booking, all) => {
+      if (booking?.fileId) for (const e of all) await detach(tx, e.householdId, e);
       else if (booking) await drop(tx, event.householdId, booking.id);
-      await set(tx, event, { dismissedAt: new Date(), transactionId: null, kept: null, chosenKey: null });
+      for (const e of all) await set(tx, e, { dismissedAt: new Date(), transactionId: null, kept: null, chosenKey: null });
     }),
   );
 
@@ -223,7 +246,7 @@ export function sourceRoutes() {
         waiting: q<number>`(count(*) filter (where ${bookingSources.accountId} is null and ${bookingSources.dismissedAt} is null))::int`,
       })
       .from(bookingSources)
-      .where(and(visible(bookingSources, ctx), eq(bookingSources.userId, ctx.userId), inArray(bookingSources.kind, [...PHONE_SOURCES])))
+      .where(and(visible(bookingSources, ctx), eq(bookingSources.userId, ctx.userId), inArray(bookingSources.kind, [...PHONE_SOURCES]), books))
       .groupBy(bookingSources.kind, q`2`)
       .orderBy(q`2`);
     const assigned = await d.select().from(eventCards).where(and(eq(eventCards.householdId, ctx.householdId), eq(eventCards.userId, ctx.userId)));
@@ -259,6 +282,7 @@ export function sourceRoutes() {
             eq(bookingSources.userId, ctx.userId),
             eq(bookingSources.kind, source),
             eq(bookingSources.card, card),
+            books,
             q`not exists (select 1 from ${transactions} where ${transactions.id} = ${bookingSources.transactionId} and ${transactions.fileId} is not null)`,
           ),
         );

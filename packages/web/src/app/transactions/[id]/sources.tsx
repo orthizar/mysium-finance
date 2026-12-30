@@ -47,7 +47,7 @@ export function Sources({ booking, sources, merge, held, unconfirmed }: { bookin
           return (
             <li key={s.id} className="py-2 text-sm">
               <div className="flex items-baseline gap-3">
-                <span className="flex-1 font-medium">{SOURCE_LABEL[s.kind] ?? s.kind}</span>
+                <span className="flex-1 font-medium">{SOURCE_LABEL[s.notice ?? s.kind] ?? s.kind}</span>
                 <span className="tabular-nums">{money(s.amount, false, s.currency)}</span>
               </div>
               <p className="break-words text-muted-foreground">

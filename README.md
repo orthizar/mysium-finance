@@ -42,8 +42,9 @@ and investment records on your own hardware.
   with several needs the original file.
 - **See what was parsed.** For PDFs with a text layer, a box is drawn around every parsed booking
   on the rendered page.
-- **Payments from the phone** (optional): an iPhone automation sends each Wallet card payment. It
-   counts at once as unconfirmed, and once a statement lists it, it is still counted once.
+- **Payments from the phone** (optional): an iPhone automation sends each Wallet card payment, or
+  [PostFinance, TWINT and Wallet notifications](docs/notification-capture.md). It
+  counts at once as unconfirmed, and once a statement lists it, it is still counted once.
 
 **Everyday use**
 

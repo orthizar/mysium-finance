@@ -47,7 +47,8 @@ export function merchantKey(counterparty: string): string {
 
 // Two alternatives, grouped so the anchor visibly belongs to the first only.
 const TRANSFER_OWN = /(?:^KONTOÜBERTRAG)|(?:ÜBERTRAG (?:AUF|VON))/i;
-const TRANSFER_CARD = /LADUNG KREDITKARTENKONTO|Online Ladung Kartenkonto|^Ihre Zahlung|POSTFINANCE.*(KREDITKARTEN|CREDIT CARDS)/i;
+// The last: a phone's "Debit booked" that paid one's own card (RFC 0010, server's settle.ts).
+const TRANSFER_CARD = /^Payment to own card$|LADUNG KREDITKARTENKONTO|Online Ladung Kartenkonto|^Ihre Zahlung|POSTFINANCE.*(KREDITKARTEN|CREDIT CARDS)/i;
 
 /**
  * Deterministic layers, in order: own transfers, user rules, seed rules, card hints,

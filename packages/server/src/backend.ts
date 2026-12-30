@@ -41,7 +41,7 @@ app.get("/health", async (c) => {
 app.use("/v1/*", authMiddleware(sql, INTERNAL, ISSUER));
 
 app.route("/", ingestRoute(sqlDeps(sql)));
-app.route("/", eventRoute(eventDeps(sql)));
+app.route("/", eventRoute(eventDeps(sql), INTERNAL));
 // Handlers get the request's transaction (household context set), never the pool.
 app.route("/v1", tokenRoutes());
 app.route("/v1", fileRoutes());

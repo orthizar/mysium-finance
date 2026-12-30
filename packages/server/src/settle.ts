@@ -6,6 +6,7 @@
 import { counterparty, db, merchantKey, orm, schema, type KeptInput, type Scoped, type Tx } from "@finance/core";
 
 import { lockReparse } from "./keep-user-data";
+import { byRole, isPurchase, NOTICE_BEFORE, payments, roleOf } from "./payments";
 
 const { and, eq, inArray, isNotNull, isNull, sql } = orm;
 const { accounts, bookingSources, categories, files, parses, receipts, reimbursements, statements, transactions } = schema;
@@ -14,6 +15,8 @@ export const PHONE_SOURCES = ["wallet", "notification"] as const;
 /** A statement line can be dated this many days after the purchase; so a statement proves absence only this far. */
 export const DAYS_AFTER = 7;
 const DAYS_BEFORE = 1;
+/** Notices that are stored and never book. */
+export const NO_BOOKING: readonly string[] = ["name", "card_credit"];
 
 export type Source = typeof bookingSources.$inferSelect;
 export type Booking = typeof transactions.$inferSelect;
@@ -27,9 +30,17 @@ const mayShow = (source: { privateTo: string | null }, row: { privateTo: string 
 /** Whether the sender of `event` may see `row`. */
 const seenBy = (row: { privateTo: string | null }, event: { privateTo: string | null }) => row.privateTo === null || row.privateTo === event.privateTo;
 
+type Lined = Pick<Booking, "accountId" | "amount" | "currency" | "bookingDate" | "purchaseDate" | "privateTo">;
+type Reported = Pick<Source, "accountId" | "amount" | "currency" | "date" | "privateTo" | "kind" | "notice">;
+
+/** The day of a line that an event's date speaks of: the purchase, or for a "booked" notice the booking. */
+const lineDay = (e: Reported, l: Lined) => (isPurchase(e) ? (l.purchaseDate ?? l.bookingDate) : l.bookingDate);
+
 /** Whether a line can be the payment of an event: same account, amount and currency, dated around it. */
-export function compatible(e: Pick<Source, "accountId" | "amount" | "currency" | "date" | "privateTo">, l: Pick<Booking, "accountId" | "amount" | "currency" | "bookingDate" | "purchaseDate" | "privateTo">): boolean {
+export function compatible(e: Reported, l: Lined): boolean {
   if (l.accountId !== e.accountId || l.amount !== e.amount || l.currency !== e.currency || !seenBy(l, e)) return false;
+  // A notice says the account was booked: that day, or a little before it was told.
+  if (!isPurchase(e)) return l.bookingDate >= day(e.date, -NOTICE_BEFORE) && l.bookingDate <= day(e.date, DAYS_BEFORE);
   if (l.purchaseDate) return l.purchaseDate >= day(e.date, -DAYS_BEFORE) && l.purchaseDate <= day(e.date, DAYS_BEFORE);
   return l.bookingDate >= day(e.date, -DAYS_BEFORE) && l.bookingDate <= day(e.date, DAYS_AFTER);
 }
@@ -38,7 +49,7 @@ export function compatible(e: Pick<Source, "accountId" | "amount" | "currency" |
  * Whether a match may be made without the person: never with a line dated before the purchase. The
  * day of tolerance backwards only makes such a line a possible duplicate.
  */
-export const certain = (e: Parameters<typeof compatible>[0], l: Parameters<typeof compatible>[1]) => compatible(e, l) && (l.purchaseDate ?? l.bookingDate) >= e.date;
+export const certain = (e: Reported, l: Lined) => compatible(e, l) && (isPurchase(e) ? lineDay(e, l) >= e.date : lineDay(e, l) <= e.date);
 
 /** The part of a line's dedupe key that survives a new wording: account, date and amount. */
 const slot = (key: string) => key.split("|").slice(0, 3).join("|") + "|";
@@ -94,12 +105,13 @@ export async function dress(tx: Tx, hid: string, bookingId: string) {
   const t = await bookingOf(tx, hid, bookingId);
   if (!t || !t.fileId) return;
   const sources = await tx.select().from(bookingSources).where(and(eq(bookingSources.householdId, hid), eq(bookingSources.transactionId, t.id)));
-  const phone = sources.find((s) => isPhone(s) && mayShow(s, t));
+  const phones = sources.filter((s) => isPhone(s) && mayShow(s, t)).sort(byRole);
+  const purchase = phones.find(isPurchase);
   const line = sources.find((s) => s.fileId === t.fileId && !isPhone(s) && s.kind !== "receipt" && s.kind !== "confirmation");
-  const name = phone?.merchant || counterparty(t.text, t.details);
+  const name = phones.find((s) => s.merchant)?.merchant || counterparty(t.text, t.details);
   await tx
     .update(transactions)
-    .set({ counterparty: name, merchant: merchantKey(name), purchaseDate: phone ? phone.date : line ? line.purchaseDate : t.purchaseDate })
+    .set({ counterparty: name, merchant: merchantKey(name), purchaseDate: purchase ? purchase.date : line ? line.purchaseDate : t.purchaseDate })
     .where(and(eq(transactions.id, t.id), eq(transactions.householdId, hid)));
 }
 
@@ -161,42 +173,81 @@ export async function attach(tx: Tx, hid: string, event: Source, lineId: string)
   await tx.update(bookingSources).set({ transactionId: line.id, kept: null }).where(and(eq(bookingSources.id, event.id), eq(bookingSources.householdId, hid)));
   if (event.kept) await restore(tx, hid, event.kept, line);
   if (own && own.id !== line.id) {
-    if (own.fileId) await dress(tx, hid, own.id);
+    if (own.fileId || (await onBooking(tx, hid, own.id))) await dress(tx, hid, own.id);
     else await replaceBooking(tx, hid, own, line);
   }
   await dress(tx, hid, line.id);
 }
 
-/** The booking of an event that no statement line names; created when missing. Returns it. */
-export async function materialise(tx: Tx, hid: string, event: Source): Promise<Booking> {
-  const name = event.merchant || "Card payment";
-  const own = event.transactionId ? await bookingOf(tx, hid, event.transactionId) : undefined;
-  if (own && !own.fileId) {
-    if (own.accountId !== event.accountId)
-      await tx.update(transactions).set({ accountId: event.accountId! }).where(and(eq(transactions.id, own.id), eq(transactions.householdId, hid)));
-    return { ...own, accountId: event.accountId! };
-  }
-  const [made] = await tx
-    .insert(transactions)
-    .values({
-      householdId: hid,
-      privateTo: event.privateTo,
-      accountId: event.accountId!,
-      bookingDate: event.date,
-      purchaseDate: event.date,
-      amount: event.amount,
-      currency: event.currency,
-      text: name,
-      counterparty: name,
-      merchant: merchantKey(name),
+const onBooking = async (tx: Tx, hid: string, id: string) =>
+  (await tx.select({ id: bookingSources.id }).from(bookingSources).where(and(eq(bookingSources.householdId, hid), eq(bookingSources.transactionId, id), inArray(bookingSources.kind, [...PHONE_SOURCES]))).limit(1)).length > 0;
+
+/** Whether a booking has no event of this one's kind yet. */
+export async function roomFor(tx: Tx, hid: string, bookingId: string, e: Source) {
+  const there = await tx.select({ id: bookingSources.id, kind: bookingSources.kind, notice: bookingSources.notice }).from(bookingSources).where(and(eq(bookingSources.householdId, hid), eq(bookingSources.transactionId, bookingId), inArray(bookingSources.kind, [...PHONE_SOURCES])));
+  return !there.some((s) => s.id !== e.id && roleOf(s) === roleOf(e));
+}
+
+/** What an unconfirmed booking says, from the best report of its payment. */
+function described(e: Source, ownCard: boolean) {
+  // "Payment to own card" is what the categoriser knows as a transfer.
+  const name = e.merchant || (ownCard ? "Payment to own card" : e.notice === "debit" ? "Debit" : e.notice === "credit" ? "Credit" : "Card payment");
+  return { accountId: e.accountId!, bookingDate: e.date, purchaseDate: isPurchase(e) ? e.date : null, text: name, counterparty: name, merchant: merchantKey(name) };
+}
+
+/**
+ * The booking of each payment that no statement line names: one for all its events, taken over from
+ * what they had and created when missing. Events that no longer belong together part.
+ */
+async function materialise(tx: Tx, hid: string, groups: Source[][], ownCard: Set<string>): Promise<Booking[]> {
+  const claimed = new Set<string>();
+  const chosen = groups.map((g) => {
+    const id = g.map((e) => e.transactionId).find((t) => t && !claimed.has(t));
+    if (id) claimed.add(id);
+    return id;
+  });
+  const mine = (e: Source) => and(eq(bookingSources.id, e.id), eq(bookingSources.householdId, hid));
+  // Off first: a booking takes one event of each kind.
+  const left: { from: string; group: number }[] = [];
+  for (const [i, g] of groups.entries())
+    for (const e of g)
+      if (e.transactionId && e.transactionId !== chosen[i]) {
+        left.push({ from: e.transactionId, group: i });
+        await tx.update(bookingSources).set({ transactionId: null }).where(mine(e));
+      }
+
+  const out: Booking[] = [];
+  for (const [i, g] of groups.entries()) {
+    const lead = g[0]!;
+    const fields = described(lead, ownCard.has(lead.id));
+    let booking = chosen[i] ? await bookingOf(tx, hid, chosen[i]!) : undefined;
+    if (!booking) {
       // Stable, so that what waits for a re-parse (keep-user-data.ts) finds it again.
-      dedupeKey: `event|${event.id}`,
-    } as typeof transactions.$inferInsert)
-    .returning();
-  await tx.update(bookingSources).set({ transactionId: made!.id, kept: null }).where(and(eq(bookingSources.id, event.id), eq(bookingSources.householdId, hid)));
-  if (event.kept) await restore(tx, hid, event.kept, made!);
-  if (own) await dress(tx, hid, own.id);
-  return made!;
+      const key = `event|${lead.id}`;
+      const [used] = await tx.select({ id: transactions.id }).from(transactions).where(and(eq(transactions.householdId, hid), eq(transactions.dedupeKey, key)));
+      [booking] = await tx
+        .insert(transactions)
+        .values({ ...fields, householdId: hid, privateTo: lead.privateTo, amount: lead.amount, currency: lead.currency, dedupeKey: used ? `${key}|${crypto.randomUUID()}` : key } as typeof transactions.$inferInsert)
+        .returning();
+    } else if (Object.entries(fields).some(([k, v]) => booking![k as keyof typeof fields] !== v)) {
+      await tx.update(transactions).set(fields).where(and(eq(transactions.id, booking.id), eq(transactions.householdId, hid)));
+      booking = { ...booking, ...fields };
+    }
+    for (const e of g) {
+      if (e.transactionId === booking!.id) continue;
+      await tx.update(bookingSources).set({ transactionId: booking!.id, kept: null }).where(mine(e));
+      if (e.kept) await restore(tx, hid, e.kept, booking!);
+    }
+    out.push(booking!);
+  }
+
+  for (const { from, group } of left) {
+    const old = await bookingOf(tx, hid, from);
+    if (!old) continue;
+    if (old.fileId) await dress(tx, hid, old.id);
+    else if (!claimed.has(from) && !(await onBooking(tx, hid, from))) await replaceBooking(tx, hid, old, out[group]!);
+  }
+  return out;
 }
 
 /** Take an event off the line it was on, which gets its own name back. */
@@ -257,24 +308,62 @@ async function toCurrency(tx: Tx, hid: string, accts: Map<string, Account>, adde
   }
 }
 
-/** Events further apart than this can never want the same line. */
-const APART = DAYS_BEFORE + DAYS_AFTER;
+/** Events further apart than this can never want the same line or be one payment. */
+const APART = DAYS_AFTER + NOTICE_BEFORE + DAYS_BEFORE;
+
+/** A name notice and the credit it speaks of reach the phone minutes apart, in this order or nearly. */
+const NAME_EARLY = 2 * 60_000;
+const NAME_LATE = 10 * 60_000;
+
+/** Who sent the money, on a credit: from a name notice when there is exactly one for it, else nothing. */
+async function nameCredits(tx: Tx, hid: string) {
+  const events = await tx
+    .select()
+    .from(bookingSources)
+    .where(and(eq(bookingSources.householdId, hid), inArray(bookingSources.notice, ["name", "credit"]), isNull(bookingSources.dismissedAt)));
+  const names = events.filter((e) => e.notice === "name");
+  const credits = events.filter((e) => e.notice === "credit");
+  const fits = (n: Source, c: Source) => {
+    const after = c.occurredAt!.getTime() - n.occurredAt!.getTime();
+    return n.userId === c.userId && after >= -NAME_EARLY && after <= NAME_LATE;
+  };
+  for (const c of credits) {
+    const near = names.filter((n) => fits(n, c));
+    const name = near.length === 1 && credits.filter((x) => fits(near[0]!, x)).length === 1 ? near[0]!.merchant : "";
+    if (name !== c.merchant) await tx.update(bookingSources).set({ merchant: name }).where(and(eq(bookingSources.id, c.id), eq(bookingSources.householdId, hid)));
+  }
+}
+
+/** The account may be debited up to this many days before the card says it was paid. */
+const CARD_PAID_AFTER = 3;
 
 /**
- * The events a new one can change: those not on a statement line, of its account and amount, near it
- * in date directly or through each other. Lines and statements did not change, so nothing else can.
+ * The debits that paid off one's own card: a member's "card credit" and their debit of that amount
+ * around it, when there is exactly one of each. A debit with a purchase of its own is not one.
+ */
+async function ownCardDebits(tx: Tx, hid: string, alone: Source[]): Promise<Set<string>> {
+  const paid = await tx.select().from(bookingSources).where(and(eq(bookingSources.householdId, hid), eq(bookingSources.notice, "card_credit"), isNull(bookingSources.dismissedAt)));
+  const fits = (c: Source, d: Source) => c.userId === d.userId && c.amount === -d.amount && c.currency === d.currency && d.date >= day(c.date, -CARD_PAID_AFTER) && d.date <= day(c.date, DAYS_BEFORE);
+  const out = new Set<string>();
+  for (const c of paid) {
+    const near = alone.filter((d) => fits(c, d));
+    if (near.length === 1 && paid.filter((x) => fits(x, near[0]!)).length === 1) out.add(near[0]!.id);
+  }
+  return out;
+}
+
+/**
+ * The events a new one can change: those of its account and amount, near it in date directly or
+ * through each other. Lines and statements did not change, so nothing else can.
  */
 async function around(tx: Tx, hid: string, id: string): Promise<Source[]> {
   const [me] = await tx.select().from(bookingSources).where(and(eq(bookingSources.id, id), eq(bookingSources.householdId, hid)));
   if (!me?.accountId) return [];
-  const peers = (
-    await tx
-      .select({ source: bookingSources })
-      .from(bookingSources)
-      .leftJoin(transactions, eq(transactions.id, bookingSources.transactionId))
-      .where(and(eq(bookingSources.householdId, hid), inArray(bookingSources.kind, [...PHONE_SOURCES]), eq(bookingSources.accountId, me.accountId), eq(bookingSources.amount, me.amount), isNull(transactions.fileId)))
-      .orderBy(bookingSources.date, bookingSources.occurredAt, bookingSources.createdAt, bookingSources.id)
-  ).map((p) => p.source);
+  const peers = await tx
+    .select()
+    .from(bookingSources)
+    .where(and(eq(bookingSources.householdId, hid), inArray(bookingSources.kind, [...PHONE_SOURCES]), eq(bookingSources.accountId, me.accountId), eq(bookingSources.amount, me.amount)))
+    .orderBy(bookingSources.date, bookingSources.occurredAt, bookingSources.createdAt, bookingSources.id);
   let cluster: Source[] = [];
   for (const e of peers) {
     const last = cluster.at(-1);
@@ -293,7 +382,15 @@ async function around(tx: Tx, hid: string, id: string): Promise<Source[]> {
  */
 export async function settle(tx: Tx, hid: string, added?: string) {
   await lockReparse(tx, hid);
+  // A credit or a name can change the name of a credit of any amount; a card credit has no account.
+  if (added) {
+    const [a] = await tx.select({ notice: bookingSources.notice, amount: bookingSources.amount }).from(bookingSources).where(and(eq(bookingSources.id, added), eq(bookingSources.householdId, hid)));
+    if (a?.notice === "credit" || (a?.notice && NO_BOOKING.includes(a.notice))) added = undefined;
+    // A debit a card credit may speak of is told apart from debits on any account.
+    else if (a?.notice === "debit" && (await tx.select({ id: bookingSources.id }).from(bookingSources).where(and(eq(bookingSources.householdId, hid), eq(bookingSources.notice, "card_credit"), eq(bookingSources.amount, -a.amount))).limit(1)).length) added = undefined;
+  }
   if (!added) await linkConfirmations(tx, hid);
+  await nameCredits(tx, hid);
   const accts = await accountsOf(tx, hid);
   const load = async () => {
     await toCurrency(tx, hid, accts, added);
@@ -326,9 +423,43 @@ export async function settle(tx: Tx, hid: string, added?: string) {
   events = await load();
 
   const lineOrOwn = events.flatMap((e) => (e.transactionId ? [e.transactionId] : []));
-  const booked = new Map((lineOrOwn.length ? await tx.select({ id: transactions.id, fileId: transactions.fileId }).from(transactions).where(inArray(transactions.id, lineOrOwn)) : []).map((t) => [t.id, t.fileId]));
-  let open = events.filter((e) => usable(e) && !(e.transactionId && booked.get(e.transactionId)));
-  if (!open.length) return;
+  const booked = new Map((lineOrOwn.length ? await tx.select({ id: transactions.id, fileId: transactions.fileId, date: transactions.bookingDate }).from(transactions).where(inArray(transactions.id, lineOrOwn)) : []).map((t) => [t.id, t]));
+  const onLine = (e: Source) => !!(e.transactionId && booked.get(e.transactionId)?.fileId);
+  const bookable = events.filter((e) => !NO_BOOKING.includes(e.notice ?? "") && !!e.accountId && !!accts.get(e.accountId) && seenBy(accts.get(e.accountId)!, e));
+  const { groups, copies } = payments(bookable, {
+    bookedOn: (e) => (onLine(e) ? booked.get(e.transactionId!)!.date : undefined),
+    shared: (id) => accts.get(id)!.privateTo === null,
+  });
+  // A copy gives way on a line to the one that stands for both.
+  for (const [copy, stands] of copies) {
+    if (onLine(copy) && !onLine(stands) && !copy.chosenKey) {
+      await detach(tx, hid, copy);
+      copy.transactionId = null;
+    }
+  }
+  /** Payments no statement line names yet. */
+  let open: Source[][] = [];
+  for (const g of groups) {
+    // Deleted by the person: what the phone says of it within seconds is not booked either.
+    if (g.some((e) => e.dismissedAt)) {
+      for (const e of g)
+        if (e.transactionId && !onLine(e)) await tx.delete(transactions).where(and(eq(transactions.id, e.transactionId), eq(transactions.householdId, hid)));
+      continue;
+    }
+    const lines = [...new Set(g.filter(onLine).map((e) => e.transactionId!))];
+    if (!lines.length) {
+      open.push(g);
+      continue;
+    }
+    // One of them is on a line: the others are the same payment.
+    for (const e of g.filter((e) => !onLine(e))) {
+      let line: string | undefined;
+      if (!e.separate) for (const id of lines) if (!line && (await roomFor(tx, hid, id, e))) line = id;
+      if (line) await attach(tx, hid, e, line);
+      else open.push([e]);
+    }
+  }
+  if (!open.length && !copies.size) return;
   /** Statement lines no event is on. */
   const free = (where: orm.SQL | undefined) => {
     const taken = tx.select({ id: bookingSources.transactionId }).from(bookingSources).where(and(eq(bookingSources.householdId, hid), inArray(bookingSources.kind, [...PHONE_SOURCES]), isNotNull(bookingSources.transactionId)));
@@ -338,41 +469,71 @@ export async function settle(tx: Tx, hid: string, added?: string) {
       .where(and(eq(transactions.householdId, hid), isNotNull(transactions.fileId), orm.notInArray(transactions.id, taken), where))
       .orderBy(transactions.bookingDate, transactions.dedupeKey);
   };
-  /** Those of the open events' accounts, amounts and days. */
+  /** Those of the open payments' accounts, amounts and days. */
   const freeLines = async () => {
     if (!open.length) return [];
-    const dates = open.map((e) => e.date).sort();
+    const leads = open.map((g) => g[0]!);
+    const dates = leads.map((e) => e.date).sort();
     const on = sql`coalesce(${transactions.purchaseDate}, ${transactions.bookingDate})`;
     return free(
       and(
-        inArray(transactions.accountId, [...new Set(open.map((e) => e.accountId!))]),
-        inArray(transactions.amount, [...new Set(open.map((e) => e.amount))]),
-        sql`${on} between ${day(dates[0]!, -DAYS_BEFORE)}::date and ${day(dates.at(-1)!, DAYS_AFTER)}::date`,
+        inArray(transactions.accountId, [...new Set(leads.map((e) => e.accountId!))]),
+        inArray(transactions.amount, [...new Set(leads.map((e) => e.amount))]),
+        sql`(${on} between ${day(dates[0]!, -DAYS_BEFORE)}::date and ${day(dates.at(-1)!, DAYS_AFTER)}::date or ${transactions.bookingDate} between ${day(dates[0]!, -NOTICE_BEFORE)}::date and ${day(dates.at(-1)!, DAYS_BEFORE)}::date)`,
       ),
     );
+  };
+  /** Attach a payment to a line. A "booked" notice the line is too early for is another booking. */
+  const attachAll = async (g: Source[], line: Booking) => {
+    for (const e of g) {
+      if (g.length > 1 && !isPurchase(e) && line.bookingDate < day(e.date, -NOTICE_BEFORE)) open.push([e]);
+      else if (await roomFor(tx, hid, line.id, e)) await attach(tx, hid, e, line.id);
+    }
   };
 
   // What the person chose comes first, whatever the amounts and dates say. A line worded anew is
   // known by account, date and amount when only one is left there.
-  const unsure = new Set<string>();
-  for (const e of open.filter((e) => e.chosenKey)) {
+  const unsure = new Set<Source[]>();
+  for (const g of [...open]) {
+    const e = g.find((e) => e.chosenKey);
+    if (!e) continue;
     const near = (await free(and(inArray(transactions.accountId, siblings(accts, e.accountId!).map((a) => a.id)), sql`starts_with(${transactions.dedupeKey}, ${slot(e.chosenKey!)})`))).filter((l) => seenBy(l, e));
     const line = near.find((l) => l.dedupeKey === e.chosenKey) ?? (near.length === 1 ? near[0] : undefined);
     if (line) {
-      await attach(tx, hid, e, line.id);
-      await tx.update(bookingSources).set({ chosenKey: line.dedupeKey }).where(and(eq(bookingSources.id, e.id), eq(bookingSources.householdId, hid)));
-      open = open.filter((o) => o.id !== e.id);
-    } else if (near.length) unsure.add(e.id);
+      for (const m of g) if (await roomFor(tx, hid, line.id, m)) await attach(tx, hid, m, line.id);
+      await tx.update(bookingSources).set({ chosenKey: line.dedupeKey }).where(and(inArray(bookingSources.id, g.map((m) => m.id)), eq(bookingSources.householdId, hid)));
+      open = open.filter((o) => o !== g);
+    } else if (near.length) unsure.add(g);
   }
 
-  const matchable = (e: Source) => !e.separate && !unsure.has(e.id);
+  const matchable = (g: Source[]) => !g.some((e) => e.separate) && !unsure.has(g);
   // The same day first: it is evidence enough to settle what the wider window leaves open.
-  const sameDay = (e: Source, l: Booking) => compatible(e, l) && (l.purchaseDate ?? l.bookingDate) === e.date;
-  for (const fits of [sameDay, certain]) {
-    const found = pairs(open.filter(matchable), await freeLines(), fits, (e) => flat(e.merchant), (l) => flat([l.text, ...l.details].join("\n")));
-    for (const { event, line } of found) await attach(tx, hid, event, line.id);
-    const done = new Set(found.map((p) => p.event.id));
-    open = open.filter((e) => !done.has(e.id));
+  const sameDay = (g: Source[], l: Booking) => compatible(g[0]!, l) && lineDay(g[0]!, l) === g[0]!.date;
+  const inTime = (g: Source[], l: Booking) => certain(g[0]!, l);
+  // Twice: a notice that parted from its purchase above may take a line of its own.
+  for (const fits of [sameDay, inTime, sameDay, inTime]) {
+    const found = pairs(open.filter(matchable), await freeLines(), fits, (g) => flat(g[0]!.merchant), (l) => flat([l.text, ...l.details].join("\n")));
+    const done = new Set(found.map((p) => p.event));
+    open = open.filter((g) => !done.has(g));
+    for (const { event, line } of found) await attachAll(event, line);
+  }
+
+  // A copy whose other one a line now names has nothing of its own; else it is that member's booking,
+  // which takes no line from anybody.
+  const here = new Set<Source>();
+  for (const [copy, stands] of copies) {
+    const [now] = await tx
+      .select({ fileId: transactions.fileId })
+      .from(bookingSources)
+      .innerJoin(transactions, eq(transactions.id, bookingSources.transactionId))
+      .where(and(eq(bookingSources.id, stands.id), eq(bookingSources.householdId, hid)));
+    if (onLine(copy) && (copy.chosenKey || onLine(stands))) continue;
+    if (now?.fileId) {
+      if (copy.transactionId) await tx.delete(transactions).where(and(eq(transactions.id, copy.transactionId), eq(transactions.householdId, hid)));
+    } else {
+      here.add(copy);
+      open.push([copy]);
+    }
   }
 
   const lines = await freeLines();
@@ -380,15 +541,23 @@ export async function settle(tx: Tx, hid: string, added?: string) {
     ? await tx
         .select({ account: statements.accountId, start: statements.periodStart, end: statements.periodEnd, privateTo: statements.privateTo })
         .from(statements)
-        .where(and(eq(statements.householdId, hid), eq(statements.reconciled, true), inArray(statements.accountId, [...new Set(open.map((e) => e.accountId!))])))
+        .where(and(eq(statements.householdId, hid), eq(statements.reconciled, true), inArray(statements.accountId, [...new Set(open.map((g) => g[0]!.accountId!))])))
     : [];
-  for (const e of open) {
-    const own = await materialise(tx, hid, e);
+  // A copy is a transfer where the one that stands for it is.
+  const alone = groups.filter((g) => g.length === 1 && g[0]!.notice === "debit" && !g[0]!.dismissedAt).map((g) => g[0]!);
+  const ownCard = await ownCardDebits(tx, hid, alone);
+  for (const e of here) if (ownCard.has(copies.get(e)!.id)) ownCard.add(e.id);
+  const bookings = await materialise(tx, hid, open, ownCard);
+  for (const [i, g] of open.entries()) {
+    const e = g[0]!;
+    const own = bookings[i]!;
+    // The days a statement must cover to show the payment is not on it.
+    const [from, to] = isPurchase(e) ? [e.date, day(e.date, DAYS_AFTER)] : [day(e.date, -NOTICE_BEFORE), e.date];
     const held =
       e.currency !== accts.get(e.accountId!)!.currency ? "foreign"
-      : e.separate ? null
-      : unsure.has(e.id) || lines.some((l) => compatible(e, l)) ? "duplicate"
-      : covered(periods.filter((p) => p.account === e.accountId && seenBy(p, e)), e.date, day(e.date, DAYS_AFTER)) ? "uncovered"
+      : g.some((m) => m.separate) ? null
+      : unsure.has(g) || lines.some((l) => compatible(e, l)) ? "duplicate"
+      : covered(periods.filter((p) => p.account === e.accountId && seenBy(p, e)), from, to) ? "uncovered"
       : null;
     if (own.held !== held) await tx.update(transactions).set({ held }).where(and(eq(transactions.id, own.id), eq(transactions.householdId, hid)));
   }

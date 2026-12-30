@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { Hono } from "hono";
 
 import type { Env } from "./identity";
-import { addFile, appOf, asOwner, hid, integration, migrateBefore, ownerMiddleware, parseFile, type Db } from "./int-support";
+import { addFile, appOf, asOwner, categoriseHousehold, hid, integration, migrateBefore, ownerMiddleware, parseFile, type Db } from "./int-support";
 import { bookingRoutes } from "./routes/bookings";
 import { eventDeps, eventRoute, sourceRoutes } from "./routes/events";
 import { accountRoutes } from "./routes/accounts";
@@ -43,7 +43,7 @@ function world(database: Db) {
   for (const r of [tokenRoutes(), fileRoutes(), money(), bookingRoutes(), sourceRoutes(), accountRoutes()]) api.route("/v1", r);
   const open = new Hono();
   open.route("/", ingestRoute(sqlDeps(appOf(sql))));
-  open.route("/", eventRoute(eventDeps(appOf(sql)), new RateLimiter(1000, 60_000)));
+  open.route("/", eventRoute(eventDeps(appOf(sql)), "synthetic-secret", new RateLimiter(1000, 60_000)));
 
   const call = async (owner: string, method: string, path: string, body?: unknown) => {
     const res = await api.request(`/v1${path}`, { method, headers: { "x-owner": owner, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -754,5 +754,291 @@ integration("events: across currencies (RFC 0012 step 5)", (database) => {
       { currency: "EUR", account: "EUR", held: "uncovered", phone: true, amount: -1000 },
       { currency: "CHF", account: "CHF", held: null, phone: false, amount: -970 },
     ]);
+  });
+});
+
+// Issue #189: PostFinance, Wallet and TWINT notifications. One payment is reported up to three times.
+integration("events: notifications", (database) => {
+  const clock = (min: number) => `${String(12 + Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}:00`;
+  function phone(owner: string) {
+    const w = world(database());
+    /** A notification `n` days after the base day, `min` minutes after noon. */
+    const note = async (source: string, title: string, body: string, n = 0, min = 0, subtitle = "") =>
+      w.send(await w.tokenOf(owner), { source, title, subtitle, body, occurredAt: `${at(n)}T${clock(min)}+01:00` });
+    return {
+      w,
+      note,
+      card: (amount: string, merchant: string, n = 0, min = 0) => note("PostFinance", "PostFinance Card Debit", `CHF ${amount} have been charged to card 1234. ${merchant}.`, n, min),
+      wallet: (amount: string, merchant: string, n = 0, min = 0) => note("Wallet", "PostFinance AG", `CHF ${amount}`, n, min, merchant),
+      debit: (amount: string, n = 1, min = 0) => note("PostFinance", "Debit booked", `A debit of CHF ${amount} has been booked to the account Current. Current balance: CHF 1’234.55.`, n, min),
+      credit: (amount: string, n = 0, min = 0) => note("PostFinance", "Credit received", `A credit of CHF ${amount} has been booked to the account Current. Current balance: CHF 1’244.55.`, n, min),
+      twint: (amount: string, shop: string, n = 0, min = 0) => note("TWINT", "✅ Payment successful", `The payment of CHF ${amount} to ${shop} was successful`, n, min),
+      named: (name: string, n = 0, min = 0) => note("TWINT", "", `${name} has sent money.`, n, min),
+      setup: async () => {
+        await w.setup(owner);
+        const [a] = await w.sql`select id from accounts where household_id = ${(await asOwner(w.sql, owner)).householdId} and number = ${IBAN}`;
+        for (const [source, card] of [["notification", "Card 1234"], ["notification", "Account Current"], ["notification", "TWINT"], ["wallet", "PostFinance AG"]]) await w.ok(owner, "PUT", "/events/cards", { source, card, accountId: a!.id });
+      },
+      kinds: async () => (await w.sql`select coalesce(notice, kind) as k from booking_sources where household_id = ${hid(w.sql, owner)} and transaction_id is not null order by 1`).map((r) => r.k as string),
+    };
+  }
+  const permutations = <T,>(xs: T[]): T[][] => (xs.length < 2 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])));
+
+  test("card debit, Wallet, debit booked and statement line are one payment, in any order", async () => {
+    let i = 0;
+    for (const order of permutations(["card", "wallet", "debit", "statement"])) {
+      const owner = `n-perm${i++}`;
+      const p = phone(owner);
+      await p.setup();
+      const step: Record<string, () => Promise<unknown>> = {
+        card: () => p.card("12.30", "Pizzeria Roma 3000 Bern"),
+        wallet: () => p.wallet("12.30", "Pizzeria Roma' Bern, BE"),
+        debit: () => p.debit("12.30"),
+        statement: () => p.w.upload(owner, statement([[1, -1230, "KAUF Pizzeria", 0]])),
+      };
+      for (const s of order) await step[s]!();
+      expect({ order, rows: (await p.w.rows(owner)).length, spent: await p.w.spent(owner), kinds: await p.kinds() }).toEqual({ order, rows: 1, spent: 1230, kinds: ["card", "debit", "statement", "wallet"] });
+      expect((await p.w.rows(owner))[0]!.phone).toBe(false);
+    }
+  }, 120_000);
+
+  test("before the statement: one unconfirmed booking named by the Wallet, not the debit notice", async () => {
+    let i = 0;
+    for (const order of permutations(["card", "wallet", "debit"])) {
+      const owner = `n-open${i++}`;
+      const p = phone(owner);
+      await p.setup();
+      const step: Record<string, () => Promise<unknown>> = { card: () => p.card("12.30", "Pizzeria Roma 3000 Bern"), wallet: () => p.wallet("12.30", "Roma' Bern, BE"), debit: () => p.debit("12.30") };
+      for (const s of order) await step[s]!();
+      expect({ order, brief: await p.w.brief(owner) }).toEqual({ order, brief: ["phone -1230 Roma' Bern, BE"] });
+      expect((await p.w.rows(owner))[0]!.date).toBe(at(0));
+      expect(await p.w.spent(owner)).toBe(1230);
+    }
+  }, 60_000);
+
+  test("two equal payments on a day stay two, in any order", async () => {
+    let i = 0;
+    for (const order of [["c1", "w1", "c2", "w2", "d1", "d2"], ["d1", "d2", "w2", "w1", "c2", "c1"], ["d2", "c2", "d1", "w1", "c1", "w2"], ["c1", "c2", "d1", "d2", "w1", "w2"]]) {
+      const owner = `n-two${i++}`;
+      const p = phone(owner);
+      await p.setup();
+      const step: Record<string, () => Promise<unknown>> = {
+        c1: () => p.card("5.00", "Kaffee", 0, 0),
+        w1: () => p.wallet("5.00", "Kaffee", 0, 1),
+        c2: () => p.card("5.00", "Kaffee", 0, 60),
+        w2: () => p.wallet("5.00", "Kaffee", 0, 61),
+        d1: () => p.debit("5.00", 1, 0),
+        d2: () => p.debit("5.00", 1, 1),
+      };
+      for (const s of order) await step[s]!();
+      expect({ order, rows: (await p.w.rows(owner)).length, spent: await p.w.spent(owner) }).toEqual({ order, rows: 2, spent: 1000 });
+      await p.w.upload(owner, statement([[1, -500, "KAUF Kaffee", 0], [1, -500, "KAUF Kaffee", 0]]));
+      expect({ order, rows: (await p.w.rows(owner)).map((r) => r.phone), spent: await p.w.spent(owner) }).toEqual({ order, rows: [false, false], spent: 1000 });
+      expect(await p.kinds()).toEqual(["card", "card", "debit", "debit", "statement", "statement", "wallet", "wallet"]);
+    }
+  }, 60_000);
+
+  test("a debit or credit booked without a counterpart is one unconfirmed booking without a merchant", async () => {
+    const p = phone("n-lone");
+    await p.setup();
+    await p.debit("40.00", 1);
+    await p.debit("40.00", 1);
+    await p.credit("10.00", 1);
+    expect(await p.w.brief("n-lone")).toEqual(["phone -4000 Debit", "phone 1000 Credit"]);
+    await p.w.upload("n-lone", statement([[1, -4000, "LSV Muster"], [1, 1000, "GUTSCHRIFT"]]));
+    expect((await p.w.rows("n-lone")).map((r) => r.phone)).toEqual([false, false]);
+  });
+
+  test("a debit long after a purchase of the same amount is another payment", async () => {
+    const p = phone("n-late");
+    await p.setup();
+    await p.card("9.00", "Kiosk", 0);
+    await p.debit("9.00", 6);
+    expect((await p.w.rows("n-late")).length).toBe(2);
+  });
+
+  test("a TWINT payment and its debit booked are one; a card debit is not joined to it", async () => {
+    const p = phone("n-twint");
+    await p.setup();
+    await p.debit("12.30", 0, 3);
+    await p.twint("12.30", "Shop Name Town", 0, 0);
+    expect(await p.w.brief("n-twint")).toEqual(["phone -1230 Shop Name Town"]);
+    await p.card("12.30", "Kiosk", 0, 1);
+    expect((await p.w.rows("n-twint")).length).toBe(2);
+    expect(await p.w.spent("n-twint")).toBe(2460);
+  });
+
+  test("a TWINT name notice only names the matching credit, in either order", async () => {
+    let i = 0;
+    for (const first of ["name", "credit"]) {
+      const owner = `n-name${i++}`;
+      const p = phone(owner);
+      await p.setup();
+      if (first === "name") await p.named("Anna", 0, 0);
+      expect((await p.w.rows(owner)).length).toBe(0);
+      await p.credit("10.00", 0, 2);
+      if (first === "credit") await p.named("Anna", 0, 0);
+      expect(await p.w.brief(owner)).toEqual(["phone 1000 Anna"]);
+      expect((await p.w.ok(owner, "GET", "/events/cards")).cards.every((c: any) => !c.waiting)).toBe(true);
+    }
+    // Two names and one credit: not guessed.
+    const p = phone("n-names");
+    await p.setup();
+    await p.named("Anna", 0, 0);
+    await p.named("Beat", 0, 1);
+    await p.credit("10.00", 0, 2);
+    expect(await p.w.brief("n-names")).toEqual(["phone 1000 Credit"]);
+  });
+
+  test("what records nothing is answered and not stored; unknown text is only counted", async () => {
+    const p = phone("n-none");
+    await p.setup();
+    const r = await p.note("PostFinance", "eBill: new invoice", "A new invoice from Example AG, amount: CHF 10.00, for which you entered a standing approval will be paid by the due date.");
+    expect(r.status).toBe(200);
+    expect((await p.note("PostFinance", "Login", "Code 123456")).status).toBe(400);
+    expect((await p.w.sources("n-none")).length).toBe(0);
+    expect((await p.w.ok("n-none", "GET", "/events/cards")).discarded).toEqual({ postfinance: 1 });
+  });
+
+  test("deleting an unconfirmed payment removes everything the phone said of it, also what arrives later", async () => {
+    const o = "n-del";
+    const p = phone(o);
+    await p.setup();
+    await p.card("12.30", "Kiosk");
+    await p.wallet("12.30", "Kiosk");
+    const [s] = await p.w.sql`select id from booking_sources where household_id = ${hid(p.w.sql, o)} and notice = 'card'`;
+    await p.w.ok(o, "DELETE", `/sources/${s!.id}`);
+    expect((await p.w.rows(o)).length).toBe(0);
+    // A debit that comes later is not known to be that payment: shown rather than lost.
+    await p.debit("12.30");
+    expect(await p.w.brief(o)).toEqual(["phone -1230 Debit"]);
+  });
+
+  test("a dismissed payment does not take a later debit from the payment it belongs to", async () => {
+    const o = "n-del2";
+    const p = phone(o);
+    await p.setup();
+    await p.card("12.30", "Falsch", 0, 0);
+    const [s] = await p.w.sql`select id from booking_sources where household_id = ${hid(p.w.sql, o)} and notice = 'card'`;
+    await p.w.ok(o, "DELETE", `/sources/${s!.id}`);
+    await p.card("12.30", "Echt", 1, 0);
+    await p.debit("12.30", 2);
+    expect(await p.w.brief(o)).toEqual(["phone -1230 Echt"]);
+  });
+
+  test("a debit does not join a payment a statement already books before its window", async () => {
+    let i = 0;
+    for (const order of permutations(["pay", "statement", "debit"])) {
+      for (const by of ["card", "transaction"]) {
+        const owner = `n-booked${i++}`;
+        const p = phone(owner);
+        await p.setup();
+        const step: Record<string, () => Promise<unknown>> = {
+          // "transaction": the Wallet automation from before notifications were read.
+          pay: () => (by === "card" ? p.card("8.00", "Kiosk") : p.w.pay(owner, "8.00", "Kiosk")),
+          statement: () => p.w.upload(owner, statement([[0, -800, "KAUF Kiosk", 0]], -9, 1)),
+          debit: () => p.debit("8.00", 4),
+        };
+        for (const s of order) await step[s]!();
+        expect({ order, by, brief: (await p.w.brief(owner)).map((b) => b.replace(/ (KAUF )?Kiosk$/, " Kiosk")), spent: await p.w.spent(owner) }).toEqual({ order, by, brief: ["file -800 Kiosk", "phone -800 Debit"], spent: 1600 });
+      }
+    }
+  }, 120_000);
+
+  /** Two members of one household, each with a phone that hears of the shared account. */
+  async function couple(name: string) {
+    const [a, b] = [phone(`${name}-ann`), phone(`${name}-ben`)];
+    await a.setup();
+    const ann = await asOwner(a.w.sql, `${name}-ann`);
+    const ben = await asOwner(a.w.sql, `${name}-ben`);
+    await a.w.sql`delete from memberships where user_id = ${ben.userId}`;
+    await a.w.sql`insert into memberships (household_id, user_id, role) values (${ann.householdId}, ${ben.userId}, 'member')`;
+    await b.setup();
+    const out = async (who: "ann" | "ben") => Number((await a.w.ok(`${name}-${who}`, "GET", "/bookings")).out);
+    return { a, b, out, owner: `${name}-ann` };
+  }
+
+  test("both members' copies of a notice take one statement line and count once for each", async () => {
+    let i = 0;
+    for (const order of permutations(["ann", "ben", "statement"])) {
+      const c = await couple(`j-debit${i++}`);
+      const step: Record<string, () => Promise<unknown>> = {
+        ann: () => c.a.debit("30.00", 1, 0),
+        ben: () => c.b.debit("30.00", 1, 1),
+        statement: () => c.a.w.upload(c.owner, statement([[1, -3000, "LSV Muster"]])),
+      };
+      for (const s of order) await step[s]!();
+      expect({ order, ann: await c.out("ann"), ben: await c.out("ben"), rows: (await c.a.w.rows(c.owner)).length }).toEqual({ order, ann: 3000, ben: 3000, rows: 1 });
+    }
+  }, 120_000);
+
+  test("the card holder's payment takes the other member's copy of its debit along", async () => {
+    let i = 0;
+    for (const order of permutations(["card", "ann", "ben", "statement"])) {
+      const c = await couple(`j-card${i++}`);
+      const step: Record<string, () => Promise<unknown>> = {
+        card: () => c.b.card("30.00", "Bens Kauf"),
+        ann: () => c.a.debit("30.00", 1, 0),
+        ben: () => c.b.debit("30.00", 1, 1),
+        statement: () => c.a.w.upload(c.owner, statement([[1, -3000, "KAUF Roma", 0]])),
+      };
+      for (const s of order) await step[s]!();
+      expect({ order, ann: await c.out("ann"), ben: await c.out("ben"), rows: (await c.a.w.rows(c.owner)).length }).toEqual({ order, ann: 3000, ben: 3000, rows: 1 });
+      expect(JSON.stringify(await c.a.w.ok(c.owner, "GET", "/bookings"))).not.toContain("Bens Kauf");
+    }
+  }, 120_000);
+
+  test("two equal payments of a shared account stay two with two phones", async () => {
+    const c = await couple("j-two");
+    for (const min of [0, 1]) {
+      await c.a.debit("5.00", 1, min);
+      await c.b.debit("5.00", 1, min);
+    }
+    expect([await c.out("ann"), await c.out("ben")]).toEqual([1000, 1000]);
+    await c.a.w.upload(c.owner, statement([[1, -500, "LSV A"], [1, -500, "LSV A"]]));
+    expect([await c.out("ann"), await c.out("ben")]).toEqual([1000, 1000]);
+    expect((await c.a.w.rows(c.owner)).length).toBe(2);
+  });
+
+  test("the debit that pays one's own card is a transfer, not spending, in either order", async () => {
+    let i = 0;
+    const topUp = (p: ReturnType<typeof phone>) => p.note("PostFinance", "Credit card credit", 'Due to a payment of CHF 100.00 received, the amount available on the "1234" card is currently CHF 1’000.00.', 1, 5);
+    for (const order of [["debit", "credit"], ["credit", "debit"]]) {
+      const owner = `n-own${i++}`;
+      const p = phone(owner);
+      await p.setup();
+      const step: Record<string, () => Promise<unknown>> = { debit: () => p.debit("100.00", 1, 0), credit: () => topUp(p) };
+      for (const s of order) await step[s]!();
+      expect(await p.w.brief(owner)).toEqual(["phone -10000 Payment to own card"]);
+      await categoriseHousehold(p.w.sql, (await asOwner(p.w.sql, owner)).householdId);
+      expect((await p.w.rows(owner))[0]!.cat).toBe("transfer.card");
+      expect((await p.w.ok(owner, "GET", "/events/cards")).cards.every((c: any) => !c.waiting)).toBe(true);
+    }
+    // Two debits it could be: neither is taken.
+    const p = phone("n-own-two");
+    await p.setup();
+    await p.debit("100.00", 1, 0);
+    await p.debit("100.00", 1, 1);
+    await topUp(p);
+    expect(await p.w.brief("n-own-two")).toEqual(["phone -10000 Debit", "phone -10000 Debit"]);
+  });
+
+  test("split and merge move everything the phone said; a deleted statement leaves one booking", async () => {
+    const o = "n-split";
+    const p = phone(o);
+    await p.setup();
+    await p.card("12.30", "Kiosk");
+    await p.debit("12.30");
+    const file = await p.w.upload(o, statement([[1, -1230, "KAUF", 0]]));
+    const [s] = await p.w.sql`select id from booking_sources where household_id = ${hid(p.w.sql, o)} and notice = 'card'`;
+    await p.w.ok(o, "POST", `/sources/${s!.id}/split`);
+    expect((await p.w.rows(o)).map((r) => `${r.phone}`).sort()).toEqual(["false", "true"]);
+    const line = (await p.w.rows(o)).find((r) => !r.phone)!.id;
+    await p.w.ok(o, "POST", `/sources/${s!.id}/merge`, { transactionId: line });
+    expect((await p.w.rows(o)).length).toBe(1);
+    expect(await p.kinds()).toEqual(["card", "debit", "statement"]);
+    await p.w.ok(o, "DELETE", `/files/${file}`);
+    expect(await p.w.brief(o)).toEqual(["phone -1230 Kiosk"]);
+    expect(await p.kinds()).toEqual(["card", "debit"]);
   });
 });

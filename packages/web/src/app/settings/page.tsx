@@ -78,6 +78,8 @@ export default async function Settings() {
           statement lists it, and is then counted once. Create a token that sends payments, then add an automation &ldquo;Transaction&rdquo; that
           posts <code>source</code> (&ldquo;wallet&rdquo;), <code>occurredAt</code> (ISO 8601, with seconds and time zone), <code>amount</code> (as text),{" "}
           <code>merchant</code> and <code>card</code> as JSON to <code>/api/events</code> with the token as <code>Authorization: Bearer</code>.
+          Notifications of PostFinance, TWINT and Wallet can be sent too: <code>source</code> (the app&rsquo;s name), <code>title</code>,{" "}
+          <code>subtitle</code>, <code>body</code> and <code>occurredAt</code>. Use either the Transaction automation or Wallet&rsquo;s notifications, not both.
         </p>
       </Section>
 
