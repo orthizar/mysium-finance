@@ -104,6 +104,7 @@ export const files = pgTable(
     detection: jsonb(), // [{ parser, confidence, reason }]
     state: text().notNull().default("queued"),
     csvMapping: text("csv_mapping"), // the mapping the uploader picked for a CSV; null means automatic
+    allTime: boolean("all_time").notNull().default(false), // 034: the uploader says a crypto export is complete
     // 015: depots a member assigned to this file's fees, {fee dedupe_key: depot number}.
     feeDepots: jsonb("fee_depots").notNull().default(sql`'{}'`),
     // 022_scan_confirm (RFC 0009)
@@ -304,8 +305,9 @@ export const trades = pgTable(
     tradeDate: date("trade_date", { mode: "string" }).notNull(),
     isin: text(),
     name: text(),
-    units: numeric({ precision: 18, scale: 6 }),
-    price: numeric({ precision: 18, scale: 6 }),
+    units: numeric({ precision: 30, scale: 10 }),
+    price: numeric({ precision: 28, scale: 10 }),
+    currency: text().notNull().default("CHF"), // of price and amounts (034); converted when read (trades_chf)
     gross: rappen("gross").notNull(),
     commission: rappen("commission").notNull().default(sql`0`),
     tax: rappen("tax").notNull().default(sql`0`),
@@ -320,7 +322,7 @@ export const trades = pgTable(
     foreignKey({ name: "trades_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "trades_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "trades_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
-    check("trades_kind_check", sql`${t.kind} in ('buy', 'reinvest', 'distribution', 'fee')`),
+    check("trades_kind_check", sql`${t.kind} in ('buy', 'sell', 'reinvest', 'distribution', 'fee')`),
     uniqueIndex("trades_depot_key").on(t.householdId, t.dedupeKey, t.account).where(sql`${t.account} is not null`),
     index("trades_dedupe").on(t.householdId, t.dedupeKey),
     index("trades_isin").on(t.householdId, t.isin, t.tradeDate),
@@ -337,17 +339,18 @@ export const holdings = pgTable(
     isin: text().notNull(),
     name: text().notNull(),
     currency: text().notNull(),
-    units: numeric({ precision: 18, scale: 6 }).notNull(),
-    price: numeric({ precision: 18, scale: 6 }).notNull(),
-    value: rappen("value").notNull(),
+    units: numeric({ precision: 30, scale: 10 }).notNull(),
+    price: numeric({ precision: 28, scale: 10 }), // null, with value, only for source 'export' (034)
+    value: rappen("value"),
     box: jsonb(),
     householdId: uuid("household_id").notNull(),
     privateTo: uuid("private_to"),
     account: text(), // depot number when the document prints one
-    source: text().notNull().default("statement"), // 'tax': an e-tax statement, counted instead of a bank's row
+    source: text().notNull().default("statement"), // 'tax': an e-tax statement, counted instead of a bank's row; 'export': quantities from a crypto export
   },
   (t) => [
-    check("holdings_source_check", sql`${t.source} in ('statement', 'tax')`),
+    check("holdings_source_check", sql`${t.source} in ('statement', 'tax', 'export')`),
+    check("holdings_value_check", sql`${t.source} = 'export' or (${t.price} is not null and ${t.value} is not null)`),
     foreignKey({ name: "holdings_household_id_fkey", columns: [t.householdId], foreignColumns: [households.id] }),
     foreignKey({ name: "holdings_private_to_fkey", columns: [t.privateTo], foreignColumns: [users.id] }),
     foreignKey({ name: "holdings_file_id_fkey", columns: [t.fileId], foreignColumns: [files.id] }).onDelete("cascade"),
@@ -515,6 +518,19 @@ export const transactionsChf = pgView("transactions_chf", {
   amountChf: rappen("amount_chf"),
 }).existing();
 
+/** 034: a trade's and a fee's figures in francs, null without a rate, as transactions_chf does for bookings. */
+export const tradesChf = pgView("trades_chf", {
+  id: uuid().notNull(),
+  grossChf: rappen("gross_chf"),
+  commissionChf: rappen("commission_chf"),
+  totalChf: rappen("total_chf"),
+}).existing();
+
+export const feesChf = pgView("fees_chf", {
+  id: uuid().notNull(),
+  amountChf: rappen("amount_chf"),
+}).existing();
+
 // 025_suggestions: what a model suggests, held for review; never read into bookings or totals
 export const suggestions = pgTable(
   "suggestions",
@@ -575,6 +591,7 @@ export const fees = pgTable(
     feeDate: date("fee_date", { mode: "string" }).notNull(),
     isin: text(),
     account: text(),
+    currency: text().notNull().default("CHF"),
     amount: rappen("amount").notNull(),
     dedupeKey: text("dedupe_key").notNull(),
     householdId: uuid("household_id").notNull(),

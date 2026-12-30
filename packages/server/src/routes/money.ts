@@ -10,7 +10,7 @@ import { categoriesOf, counted, ctxOf, dbOf, netsSpending, txOf, visible, visibl
 import { sourcesOf } from "./events";
 
 const { and, count, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql: q } = orm;
-const { budgets, categories, fees, files, goals, receiptParts, receipts, reimbursements, rules, settings, statements, transactions, transactionsChf } = schema;
+const { budgets, categories, fees, feesChf, files, goals, receiptParts, receipts, reimbursements, rules, settings, statements, transactions, transactionsChf } = schema;
 
 import type { Env } from "../identity";
 
@@ -230,26 +230,34 @@ export function money() {
         account: fees.account,
         // A printed depot wins; else the one a member chose (kept on the file, so it outlives the row).
         assigned: q<string | null>`case when ${fees.account} is null then ${files.feeDepots} ->> ${fees.dedupeKey} end`,
+        // In the trade's own currency; `amountChf` at the day's rate (RFC 0012), null without one.
         amount: q<string>`${fees.amount}::text`,
+        currency: fees.currency,
+        amountChf: q<string | null>`${feesChf.amountChf}::text`,
         private: q<boolean>`${fees.privateTo} is not null`,
         dedupeKey: fees.dedupeKey,
         fileId: fees.fileId,
       })
       .from(fees)
+      .innerJoin(feesChf, eq(feesChf.id, fees.id))
       .leftJoin(files, and(eq(files.id, fees.fileId), visible(files, ctxOf(c))))
       .where(visible(fees, ctxOf(c)))
       .orderBy(desc(fees.feeDate), fees.dedupeKey);
 
   /**
    * What investments cost. Reporting detail from fund documents; never added to bookings.
-   * `fees`: totals per year and kind. `items`: every fee; one with `countedUnder` was assigned to a
-   * depot that already has it and is in no total. Each `amount` is integer Rappen as a string.
+   * `fees`: totals per year and kind, in francs. `items`: every fee; one with `countedUnder` was
+   * assigned to a depot that already has it and is in no total. Each `amount` is in hundredths of
+   * `currency`, `amountChf` in Rappen (null without a rate: then in no total, but in `unconverted`).
    * `depots`: the depot numbers the caller can see; `sharedDepots`: those to offer for a shared fee.
    */
   app.get("/fees", async (c) => {
     const rows = resolveFees(await feeRowsOf(c));
     const items = rows.map(({ dedupeKey: _, fileId: __, ...r }) => r);
-    return c.json({ fees: totalFees(rows.filter((r) => r.countedUnder === null) as never), items, ...depotLists(rows) });
+    const counted = rows.filter((r) => r.countedUnder === null);
+    const rated = counted.flatMap((r) => (r.amountChf === null ? [] : [{ date: r.date, kind: r.kind as "commission", amount: r.amountChf }]));
+    const unconverted = unconvertedOf(counted.filter((r) => r.amountChf === null).map((r) => ({ currency: r.currency, amount: r.amount, count: 1 })));
+    return c.json({ fees: totalFees(rated), unconverted, items, ...depotLists(rows) });
   });
 
   /** Assign a depot to a fee whose document prints none (`account: null` removes the assignment). */

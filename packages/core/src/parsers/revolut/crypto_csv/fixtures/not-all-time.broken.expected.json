@@ -1,0 +1,93 @@
+{
+  "kind": "evidence",
+  "doc": "revolut_crypto_csv",
+  "fields": {
+    "periodStart": "2025-01-05",
+    "periodEnd": "2025-01-06",
+    "rows": 2,
+    "buys": 1,
+    "sells": 1,
+    "sends": 0,
+    "stakes": 0,
+    "rewards": 0,
+    "fundings": 0,
+    "foreignTrades": 0,
+    "setAside": 0,
+    "holdings": 0
+  },
+  "trades": [
+    {
+      "kind": "buy",
+      "date": "2025-01-05",
+      "isin": "crypto:BTC",
+      "name": "BTC",
+      "exactUnits": "0.01",
+      "exactPrice": "50000",
+      "currency": "CHF",
+      "gross": 50000,
+      "commission": 500,
+      "tax": 0,
+      "total": -50500,
+      "ref": "2025-01-05T09:05:00#0"
+    },
+    {
+      "kind": "sell",
+      "date": "2025-01-06",
+      "isin": "crypto:BTC",
+      "name": "BTC",
+      "exactUnits": "0.02",
+      "exactPrice": "50000",
+      "currency": "CHF",
+      "gross": 100000,
+      "commission": 990,
+      "tax": 0,
+      "total": 99010,
+      "ref": "2025-01-06T09:05:00#0"
+    }
+  ],
+  "holdings": [],
+  "boxes": [],
+  "date": "2025-01-06",
+  "account": "Revolut Crypto",
+  "quantities": [],
+  "checks": [
+    {
+      "name": "the header of a Revolut crypto export",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "every row is understood",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "quantity × price = value in every row",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "the export has rows",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "no coin goes below zero (BTC on 2025-01-06: this is not an all-time export, or a movement is missing; untick \"all-time export\")",
+      "expected": 0,
+      "actual": 1,
+      "unit": "count",
+      "ok": false
+    }
+  ],
+  "reconciled": false,
+  "txns": []
+}

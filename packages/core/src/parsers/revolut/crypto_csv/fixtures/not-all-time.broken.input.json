@@ -1,0 +1,9 @@
+{
+  "synthetic": true,
+  "generator": "hand",
+  "parser": "revolut.crypto_csv",
+  "name": "crypto.csv",
+  "mime": "text/csv",
+  "allTime": true,
+  "data": "Symbol,Type,Quantity,Price,Value,Fees,Date\nBTC,Buy,0.0100,\"50,000.00 CHF\",500.00 CHF,5.00 CHF,\"Jan 5, 2025, 9:05:00 AM\"\nBTC,Sell,0.0200,\"50,000.00 CHF\",\"1,000.00 CHF\",9.90 CHF,\"Jan 6, 2025, 9:05:00 AM\"\n"
+}

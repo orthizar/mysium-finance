@@ -3,7 +3,7 @@
  * `POST /api/ingest` (device token). Content is sniffed by its bytes, never by name or client
  * type; every file that is stored gets a parse job, so nothing disappears unnoticed.
  */
-import { db, decodeXml, jobs, kindFromName, MAX_XML_BYTES, orm, schema, sniffImage, type BlobStore, type Scoped } from "@finance/core";
+import { db, decodeXml, isRevolutCryptoCsv, jobs, kindFromName, MAX_XML_BYTES, orm, schema, sniffImage, type BlobStore, type Scoped } from "@finance/core";
 import { prestoreBlob, putBlob } from "./blob-gc";
 import { loadMappings, MAX_CSV_BYTES } from "./csv-job";
 import type { DocTypeHint } from "./route";
@@ -113,12 +113,12 @@ export async function ingest(sql: Scoped, who: Ctx, input: IngestInput, budget: 
   if (bytes.length > LIMITS[found.type]) return [{ name, skipped: "too-large" }];
 
   const { sha256 } = await putBlob(sql, bytes, store);
-  const kind = found.type === "pdf" ? kindFromName(name) : found.type === "image" ? "receipt" : found.type === "csv" ? "csv" : isCamt053(bytes) ? "camt053" : "xml";
+  const kind = found.type === "pdf" ? kindFromName(name) : found.type === "image" ? "receipt" : found.type === "csv" ? (isRevolutCryptoCsv(bytes) ? "revolut_crypto_csv" : "csv") : isCamt053(bytes) ? "camt053" : "xml";
   // What a PDF or photo holds is not known yet, and it may be a health statement: hidden until read.
   const held = found.type === "pdf" || found.type === "image" ? { privateTo: who.userId, sharing: "pending" } : {};
   const [row] = await db(sql)
     .insert(schema.files)
-    .values({ householdId: who.householdId, uploadedBy: who.userId, sha256, name, mime: found.mime, size: bytes.length, kind, source: input.source, hint: input.hint, csvMapping: found.type === "csv" ? input.csvMapping : undefined, ...held })
+    .values({ householdId: who.householdId, uploadedBy: who.userId, sha256, name, mime: found.mime, size: bytes.length, kind, source: input.source, hint: input.hint, csvMapping: kind === "csv" ? input.csvMapping : undefined, ...held })
     .onConflictDoNothing({ target: [schema.files.householdId, schema.files.sha256] })
     .returning({ id: schema.files.id });
   // No id of the existing file: it may be private to another member, and the answer must not differ.

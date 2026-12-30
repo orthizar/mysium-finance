@@ -1,4 +1,4 @@
-/** The fee ledger as `GET /v1/fees` sends it. Amounts are integer Rappen as strings, summed as bigint. */
+/** The fee ledger as `GET /v1/fees` sends it. Amounts are integer hundredths as strings, summed as bigint. */
 export interface Fee {
   id: string;
   date: string;
@@ -10,7 +10,10 @@ export interface Fee {
   assigned: string | null;
   /** The printed or chosen depot, in one spelling per depot. */
   depot: string | null;
+  /** In `currency`; `amountChf` is its value in Rappen, null without a rate (then in no total). */
   amount: string;
+  currency: string;
+  amountChf: string | null;
   private: boolean;
   /** Set when a member assigned it to a depot that already has this fee: it is in no total. */
   countedUnder: string | null;
@@ -21,6 +24,8 @@ export interface Fee {
 export interface FeeLedger {
   fees: { year: number; kind: Fee["kind"]; amount: string; n: number }[];
   items: Fee[];
+  /** Counted fees without a rate, per currency. */
+  unconverted: { currency: string; amount: string; count: number }[];
   depots: string[];
   /** Depots already visible to the household: the only ones offered for a shared fee. */
   sharedDepots: string[];
@@ -52,8 +57,8 @@ export function byYear(totals: FeeLedger["fees"]): YearRow[] {
 export function byDepot(items: Fee[]): { depot: string | null; total: string }[] {
   const acc = new Map<string | null, bigint>();
   for (const f of items) {
-    if (f.countedUnder !== null) continue;
-    acc.set(f.depot, (acc.get(f.depot) ?? 0n) + BigInt(f.amount));
+    if (f.countedUnder !== null || f.amountChf === null) continue;
+    acc.set(f.depot, (acc.get(f.depot) ?? 0n) + BigInt(f.amountChf));
   }
   return [...acc]
     .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b)))

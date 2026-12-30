@@ -1,0 +1,56 @@
+{
+  "kind": "evidence",
+  "doc": "revolut_crypto_csv",
+  "fields": {
+    "periodStart": "2025-01-05",
+    "periodEnd": "2025-01-05",
+    "rows": 2,
+    "buys": 0,
+    "sells": 0,
+    "sends": 0,
+    "stakes": 0,
+    "rewards": 0,
+    "fundings": 0,
+    "foreignTrades": 0,
+    "setAside": 0
+  },
+  "trades": [],
+  "holdings": [],
+  "boxes": [],
+  "date": "2025-01-05",
+  "account": "Revolut Crypto",
+  "quantities": [],
+  "checks": [
+    {
+      "name": "the header of a Revolut crypto export",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "every row is understood (row 3: unknown type \"Airdrop\")",
+      "expected": 0,
+      "actual": 1,
+      "unit": "count",
+      "ok": false
+    },
+    {
+      "name": "quantity × price = value in every row (row 2)",
+      "expected": 0,
+      "actual": 1,
+      "unit": "count",
+      "ok": false,
+      "kind": "total"
+    },
+    {
+      "name": "the export has rows",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    }
+  ],
+  "reconciled": false,
+  "txns": []
+}

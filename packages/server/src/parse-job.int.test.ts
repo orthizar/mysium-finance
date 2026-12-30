@@ -289,11 +289,11 @@ integration("parse job", (db) => {
     await parseFile(sql, id, extract, parseWith(evidence()));
     expect(await rowCounts(sql, owner)).toEqual({ ...NOTHING, trades: 1, fees: 1, holdings: 1 });
     const t = await one(sql`select kind, trade_date::text as d, isin, name, units::text as units, price::text as price, gross::text as gross, commission::text as commission, tax::text as tax, total::text as total, box, dedupe_key, file_id from trades where household_id = ${hid(sql, owner)}`);
-    expect(t).toEqual({ kind: "buy", d: "2025-03-14", isin: "CH0000000001", name: "Muster Fonds", units: "10.500000", price: "95.250000", gross: "100000", commission: "150", tax: "20", total: "-100170", box: { page: 1, x0: 1, y0: 2, x1: 3, y1: 4 }, dedupe_key: "buy|2025-03-14|CH0000000001|10.5|-100170", file_id: id });
+    expect(t).toEqual({ kind: "buy", d: "2025-03-14", isin: "CH0000000001", name: "Muster Fonds", units: "10.5000000000", price: "95.2500000000", gross: "100000", commission: "150", tax: "20", total: "-100170", box: { page: 1, x0: 1, y0: 2, x1: 3, y1: 4 }, dedupe_key: "buy|2025-03-14|CH0000000001|10.5|-100170", file_id: id });
     const f = await one(sql`select kind, fee_date::text as d, isin, account, amount::text as amount, dedupe_key, file_id from fees where household_id = ${hid(sql, owner)}`);
     expect(f).toEqual({ kind: "commission", d: "2025-03-14", isin: "CH0000000001", account: "DEPOT 1", amount: "150", dedupe_key: "buy|2025-03-14|CH0000000001|10.5|-100170|DEPOT 1|commission|0", file_id: id });
     const h = await one(sql`select as_of::text as d, isin, name, currency, units::text as units, price::text as price, value::text as value, box, file_id from holdings where household_id = ${hid(sql, owner)}`);
-    expect(h).toEqual({ d: "2025-03-31", isin: "CH0000000001", name: "Muster Fonds", currency: "CHF", units: "10.500000", price: "96.500000", value: "101325", box: { page: 2, x0: 1, y0: 2, x1: 3, y1: 4 }, file_id: id });
+    expect(h).toEqual({ d: "2025-03-31", isin: "CH0000000001", name: "Muster Fonds", currency: "CHF", units: "10.5000000000", price: "96.5000000000", value: "101325", box: { page: 2, x0: 1, y0: 2, x1: 3, y1: 4 }, file_id: id });
     const p = await currentParse(sql, id);
     expect(p).toMatchObject({ status: "ok", error: null });
     expect(p.summary).toEqual({ kind: "evidence", doc: "dep", account: "DEPOT 1", date: "2025-03-31", periodEnd: "2025-03-31", fields: { depot: "DEPOT 1" }, boxes: [], count: 0, readAccount: "DEPOT 1" });

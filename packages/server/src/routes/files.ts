@@ -18,7 +18,7 @@ export { MAX_UPLOAD };
 
 import type { Env } from "../identity";
 const { and, asc, desc, eq, ilike, inArray, gt, isNotNull, isNull, notInArray, or, sql: q } = orm;
-const { accounts, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, transactions, transactionsChf, receipts } = schema;
+const { accounts, categories, fees, files, holdings, jobs: jobsTable, parses, reimbursements, statements, trades, tradesChf, transactions, transactionsChf, receipts } = schema;
 
 /** The state of a file's latest parse job. */
 const latestJob = q<string | null>`(select ${jobsTable.status} from ${jobsTable} where ${jobsTable.kind} = 'parse' and ${jobsTable.payload}->>'fileId' = ${files.id}::text order by ${jobsTable.id} desc limit 1)`;
@@ -119,11 +119,11 @@ export function fileRoutes() {
     const d = dbOf(c);
     const ctx = ctxOf(c);
     const [found] = await d
-      .select({ id: files.id, name: files.name, kind: files.kind, state: files.state, doc_type: files.docType, detection: files.detection, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt, private: q<boolean>`${files.privateTo} is not null`, uploadedBy: files.uploadedBy, privateTo: files.privateTo, sharing: files.sharing })
+      .select({ id: files.id, name: files.name, kind: files.kind, state: files.state, doc_type: files.docType, detection: files.detection, mime: files.mime, size: files.size, uploaded_at: files.uploadedAt, private: q<boolean>`${files.privateTo} is not null`, uploadedBy: files.uploadedBy, privateTo: files.privateTo, sharing: files.sharing, all_time: files.allTime })
       .from(files)
       .where(and(eq(files.id, c.req.param("id")), visible(files, ctx)));
     if (!found) return c.json({ error: "not found" }, 404);
-    const { uploadedBy, privateTo, sharing, ...file } = found;
+    const { uploadedBy, privateTo, sharing, all_time, ...file } = found;
     const privacy = await privacySwitch(c, { ...found });
     const [p] = await d
       .select({ status: parses.status, parser: parses.parser, parser_version: parses.parserVersion, checks: parses.checks, pages: parses.pages, summary: parses.summary, error: parses.error, created_at: parses.createdAt })
@@ -149,6 +149,26 @@ export function fileRoutes() {
       .innerJoin(transactionsChf, eq(transactionsChf.id, transactions.id))
       .where(and(eq(transactions.fileId, file.id), visible(transactions, ctx)))
       .orderBy(asc(transactions.bookingDate), asc(transactions.id));
+    // A crypto export's trades: the only place they are shown. Own currency first, francs beside it.
+    const traded = file.kind === "revolut_crypto_csv"
+      ? await d
+          .select({
+            id: trades.id,
+            date: trades.tradeDate,
+            kind: trades.kind,
+            isin: trades.isin,
+            units: q<string>`trim_scale(${trades.units})::text`,
+            price: q<string>`trim_scale(${trades.price})::text`,
+            currency: trades.currency,
+            total: q<string>`${trades.total}::text`,
+            commission: q<string>`${trades.commission}::text`,
+            total_chf: q<string | null>`${tradesChf.totalChf}::text`,
+          })
+          .from(trades)
+          .innerJoin(tradesChf, eq(tradesChf.id, trades.id))
+          .where(and(eq(trades.fileId, file.id), visible(trades, ctx)))
+          .orderBy(asc(trades.tradeDate), asc(trades.dedupeKey))
+      : undefined;
     const transactionsOut = txns.map((t) => ({ ...t, booking_date: asDate(t.booking_date), value_date: asDate(t.value_date) }));
     const open = file.state !== "parsed" && !(await hasRecords(c, file.id));
     const actions = {
@@ -156,7 +176,7 @@ export function fileRoutes() {
       archive: open && file.state !== "archived",
       unarchive: file.state === "archived",
     };
-    return c.json({ file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), parserVersion: versionOf(p?.parser), actions, privacy });
+    return c.json({ file: traded ? { ...file, all_time } : file, parse: p ?? null, transactions: bigintsToStrings(transactionsOut), ...(traded ? { trades: traded } : {}), parserVersion: versionOf(p?.parser), actions, privacy });
   });
 
   app.get("/files/:id/raw", async (c) => {
@@ -197,6 +217,24 @@ export function fileRoutes() {
     await dbOf(c).update(files).set({ privateTo: to, sharing: "chosen" }).where(and(eq(files.id, id), visible(files, ctx)));
     await dbOf(c).update(receipts).set({ privateTo: to }).where(and(eq(receipts.fileId, id), visible(receipts, ctx)));
     return c.json({ private: body.private });
+  });
+
+  /** "This is my all-time export" (Revolut crypto): the file is read again, and quantities held are derived. */
+  app.patch("/files/:id/all-time", async (c) => {
+    const id = c.req.param("id");
+    const body = (await c.req.json().catch(() => null)) as { allTime?: unknown } | null;
+    if (typeof body?.allTime !== "boolean") return fail(c, "invalid");
+    if (!UUID.test(id)) return fail(c, "not_found");
+    const [file] = await dbOf(c)
+      .select({ id: files.id, kind: files.kind })
+      .from(files)
+      .where(and(eq(files.id, id), visible(files, ctxOf(c))))
+      .for("update");
+    if (!file) return fail(c, "not_found");
+    if (file.kind !== "revolut_crypto_csv") return c.json({ error: "only a crypto export can be marked", code: "unsupported_type" }, 400);
+    await dbOf(c).update(files).set({ allTime: body.allTime }).where(and(eq(files.id, id), visible(files, ctxOf(c))));
+    await jobs.enqueue(txOf(c), "parse", { fileId: id }, "cpu", c.get("householdId"));
+    return c.json({ queued: true });
   });
 
   app.post("/files/:id/reparse", async (c) => {

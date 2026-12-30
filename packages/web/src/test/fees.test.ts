@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { byDepot, byYear, type Fee } from "../lib/fees";
 
-const fee = (o: Partial<Fee>): Fee => ({ id: "f", date: "2025-03-14", kind: "commission", isin: null, account: null, assigned: null, depot: o.account ?? o.assigned ?? null, amount: "150", private: false, countedUnder: null, possibleDuplicate: null, ...o });
+const fee = (o: Partial<Fee>): Fee => ({ id: "f", date: "2025-03-14", kind: "commission", isin: null, account: null, assigned: null, depot: o.account ?? o.assigned ?? null, amount: "150", currency: "CHF", amountChf: "150", private: false, countedUnder: null, possibleDuplicate: null, ...o });
 
 test("years are newest first and summed exactly beyond 2^53", () => {
   expect(

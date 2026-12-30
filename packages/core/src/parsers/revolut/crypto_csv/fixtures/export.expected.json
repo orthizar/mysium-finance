@@ -1,0 +1,143 @@
+{
+  "kind": "evidence",
+  "doc": "revolut_crypto_csv",
+  "fields": {
+    "periodStart": "2025-01-05",
+    "periodEnd": "2025-04-04",
+    "rows": 11,
+    "buys": 3,
+    "sells": 1,
+    "sends": 1,
+    "stakes": 2,
+    "rewards": 2,
+    "fundings": 1,
+    "foreignTrades": 2,
+    "setAside": 1,
+    "setAside:1": "row 12 (2025-04-04, ETH Sell - Revolut X): quantity × price differs from the value by up to one cent",
+    "reward:ADA": "1250.5",
+    "reward:ETH": "0.00001",
+    "holdings": 3
+  },
+  "trades": [
+    {
+      "kind": "buy",
+      "date": "2025-01-05",
+      "isin": "crypto:BTC",
+      "name": "BTC",
+      "exactUnits": "0.02",
+      "exactPrice": "50000",
+      "currency": "CHF",
+      "gross": 100000,
+      "commission": 990,
+      "tax": 0,
+      "total": -100990,
+      "ref": "2025-01-05T09:05:00#0"
+    },
+    {
+      "kind": "buy",
+      "date": "2025-02-02",
+      "isin": "crypto:ETH",
+      "name": "ETH",
+      "exactUnits": "0.1",
+      "exactPrice": "2000",
+      "currency": "USD",
+      "gross": 20000,
+      "commission": 18,
+      "tax": 0,
+      "total": -20018,
+      "ref": "2025-02-02T12:30:00#0"
+    },
+    {
+      "kind": "buy",
+      "date": "2025-02-02",
+      "isin": "crypto:ETH",
+      "name": "ETH",
+      "exactUnits": "0.05",
+      "exactPrice": "2000",
+      "currency": "USD",
+      "gross": 10000,
+      "commission": 0,
+      "tax": 0,
+      "total": -10000,
+      "ref": "2025-02-02T12:30:00#0"
+    },
+    {
+      "kind": "sell",
+      "date": "2025-04-01",
+      "isin": "crypto:BTC",
+      "name": "BTC",
+      "exactUnits": "0.005",
+      "exactPrice": "60000",
+      "currency": "CHF",
+      "gross": 30000,
+      "commission": 297,
+      "tax": 0,
+      "total": 29703,
+      "ref": "2025-04-01T10:00:00#0"
+    }
+  ],
+  "holdings": [],
+  "boxes": [],
+  "date": "2025-04-04",
+  "account": "Revolut Crypto",
+  "quantities": [
+    {
+      "date": "2025-04-04",
+      "isin": "crypto:BTC",
+      "name": "BTC",
+      "units": "0.015"
+    },
+    {
+      "date": "2025-04-04",
+      "isin": "crypto:ETH",
+      "name": "ETH",
+      "units": "0.14001"
+    },
+    {
+      "date": "2025-04-04",
+      "isin": "crypto:ADA",
+      "name": "ADA",
+      "units": "1000"
+    }
+  ],
+  "checks": [
+    {
+      "name": "the header of a Revolut crypto export",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "every row is understood",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "quantity × price = value in every row",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true,
+      "kind": "total"
+    },
+    {
+      "name": "the export has rows",
+      "expected": 1,
+      "actual": 1,
+      "unit": "count",
+      "ok": true
+    },
+    {
+      "name": "no coin goes below zero",
+      "expected": 0,
+      "actual": 0,
+      "unit": "count",
+      "ok": true
+    }
+  ],
+  "reconciled": true,
+  "txns": []
+}

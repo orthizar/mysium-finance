@@ -1,0 +1,9 @@
+{
+  "synthetic": true,
+  "generator": "hand",
+  "parser": "revolut.crypto_csv",
+  "name": "crypto.csv",
+  "mime": "text/csv",
+  "allTime": true,
+  "data": "Symbol,Type,Quantity,Price,Value,Fees,Date\nBTC,Buy,0.0200,\"50,000.00 CHF\",\"1,000.00 CHF\",9.90 CHF,\"Jan 5, 2025, 9:05:00 AM\"\nBTC,Stake,0.0190,\"50,000.00 CHF\",950.00 CHF,0.00 CHF,\"Jan 5, 2025, 9:05:30 AM\"\nUSD,Other,,,$300.00,0.00 CHF,\"Feb 1, 2025, 1:00:00 PM\"\nETH,Buy - Revolut X,0.10000000,\"$2,000.00\",$200.00,$0.18,\"Feb 2, 2025, 12:30:00 PM\"\nETH,Buy - Revolut X,0.05000000,\"$2,000.00\",$100.00,$0.00,\"Feb 2, 2025, 12:30:00 PM\"\nETH,Staking reward,0.00001000,,,,\"Mar 1, 2025, 12:00:00 AM\"\nADA,Learn reward,\"1,250.5\",,,,\"Mar 2, 2025, 4:00:00 PM\"\nBTC,Sell,0.0050,\"60,000.00 CHF\",300.00 CHF,2.97 CHF,\"Apr 1, 2025, 10:00:00 AM\"\nADA,Send,250.5,0.80 CHF,200.40 CHF,1.00 CHF,\"Apr 2, 2025, 10:00:00 AM\"\nADA,Unstake possible,100.0,,,,\"Apr 3, 2025, 10:00:00 AM\"\nETH,Sell - Revolut X,0.01000000,\"$3,000.00\",$29.99,$0.02,\"Apr 4, 2025, 10:00:00 AM\"\n"
+}

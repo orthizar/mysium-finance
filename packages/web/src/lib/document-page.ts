@@ -79,6 +79,16 @@ const LABEL: Record<string, string> = {
   netRevenue: "Net dividends",
   liquidity: "Cash",
   openingValue: "Value at the start",
+  rows: "Rows in the export",
+  buys: "Buys",
+  sells: "Sells",
+  sends: "Coins sent out",
+  stakes: "Staking moves",
+  rewards: "Rewards (not valued)",
+  fundings: "Dollar payments into Revolut X",
+  foreignTrades: "Trades priced in dollars",
+  setAside: "Rows not imported",
+  holdings: "Coins held",
 };
 
 /** Numbers that are not money, and how they are written. */
@@ -87,6 +97,16 @@ const NOT_MONEY: Record<string, (v: number) => string> = {
   year: String,
   payments: String,
   claims: String,
+  rows: String,
+  buys: String,
+  sells: String,
+  sends: String,
+  stakes: String,
+  rewards: String,
+  fundings: String,
+  foreignTrades: String,
+  setAside: String,
+  holdings: String,
   costShareYear: String,
   rate: (v) => `${v} %`,
 };
@@ -104,6 +124,9 @@ export function fieldItems(fields: Fields, boxes: { label: string; box: Box }[])
     .filter(([k, v]) => v !== "" && (v !== 0 || k === "franchiseUsed" || k === "coPayUsed"))
     .map(([key, v]) => {
       const plain = NOT_MONEY[key];
+      // Per coin and per row, named in the key.
+      const [group, of] = key.split(":");
+      if (of) return { id: key, title: group === "reward" ? `Rewards in ${of}` : "Row not imported", value: "", sub: String(v), boxes: [] };
       if (key === "tiers") return { id: key, title: LABEL[key]!, value: "", sub: TIERS[String(v)] ?? String(v), boxes: [] };
       const text = typeof v === "string" || plain !== undefined;
       const shown = typeof v === "string" ? (/^\d{4}-\d{2}-\d{2}$/.test(v) ? day(v) : v) : plain?.(v);

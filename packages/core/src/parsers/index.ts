@@ -8,6 +8,7 @@ import { byKind, registry } from "./registry";
 export * from "./common";
 export * from "./contract";
 export * from "./csv";
+export { isRevolutCryptoCsv, parseRevolutCryptoCsv } from "./revolut/crypto_csv";
 export { enforce } from "./host";
 export { detect, register, registry } from "./registry";
 export { decodeXml, MAX_XML_BYTES } from "./xml";

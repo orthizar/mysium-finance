@@ -34,6 +34,7 @@ export const KIND: Record<string, string> = {
   sq_interest: "Interest statement",
   sq_portfolio: "Portfolio valuation",
   revolut_crypto: "Crypto statement",
+  revolut_crypto_csv: "Crypto export",
   ech0196: "E-tax statement",
   receipt: "Receipt",
   csv: "CSV export",

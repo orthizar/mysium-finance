@@ -1,4 +1,4 @@
-import { check, db, extractDocument, kindFor, normaliseAccount, orm, parse as parseDoc, parseCamt053, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedEvidence, type ParsedStatement, type Scoped } from "@finance/core";
+import { check, db, extractDocument, isRevolutCryptoCsv, kindFor, normaliseAccount, orm, parse as parseDoc, parseCamt053, parseRevolutCryptoCsv, parserId, reclassify, schema, versionOf, type Check, type Extracted, type ParsedEvidence, type ParsedStatement, type Scoped } from "@finance/core";
 const { and, eq, isNull, or, sql: q } = orm;
 import { chosen, stillWanted, userParser } from "./choice";
 type SQL = NonNullable<ReturnType<typeof and>>;
@@ -16,7 +16,7 @@ import { settle } from "./settle";
 import { applySharing, followAccount, heldInDoubt, isPersonal, maybePersonal } from "./sharing";
 import { blobs } from "./store";
 
-const { accounts, files, fees, holdings, parses, statements, trades, transactions } = schema;
+const { accounts, files, fees, holdings, parses, priceStatus, statements, trades, transactions } = schema;
 
 /** A reading in another currency than CHF says so, for the figures shown from it. */
 export const currencyOf = (r: { currency?: string } | undefined) => (r?.currency && r.currency !== "CHF" ? { currency: r.currency } : {});
@@ -81,7 +81,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   // 1. A short transaction: the file row (and its kind, when it is classified again). No connection is held afterwards.
   const file = await run(async (sql) => {
   const [file] = await db(sql)
-    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime, hint: files.hint, sharing: files.sharing, state: files.state, detection: files.detection, ocrConfirmed: files.ocrConfirmed })
+    .select({ id: files.id, householdId: files.householdId, privateTo: files.privateTo, uploadedBy: files.uploadedBy, sha256: files.sha256, name: files.name, kind: files.kind, mime: files.mime, hint: files.hint, sharing: files.sharing, state: files.state, detection: files.detection, ocrConfirmed: files.ocrConfirmed, allTime: files.allTime, csvMapping: files.csvMapping })
     .from(files)
     .where(eq(files.id, fileId));
   // Kept as a document by the user: never parsed again unless they pick a parser.
@@ -98,6 +98,15 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   // Held back only until it is read: the reading treats it as the shared upload it is.
   if (file.sharing === "pending") file.privateTo = null;
   if (file.kind === "camt053") return parseCamtFile(run, file);
+  // A Revolut crypto export stored as a CSV before it had a parser is one now.
+  let text = file.kind === "revolut_crypto_csv" || (file.kind === "csv" && !file.csvMapping) ? await blobs().get(file) : undefined;
+  if (text && file.kind === "csv") {
+    if (!isRevolutCryptoCsv(text)) text = undefined;
+    else {
+      file.kind = "revolut_crypto_csv";
+      await run((sql) => db(sql).update(files).set({ kind: file.kind }).where(and(eq(files.id, fileId), eq(files.householdId, file.householdId))));
+    }
+  }
   if (file.kind === "csv") return parseCsvFile(run, file);
   if (file.kind === "xml") return holdFile(run, file, "XML, but not camt.053: no parser for it yet");
   // Text-layer PDFs never touch OCR. Photos and scanned PDFs use it when the engine is installed.
@@ -105,7 +114,7 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   // 'review' parse. A file that cannot be read, or text extraction that throws, is NOT swallowed:
   // the job fails and is retried, and the file's existing statements and bookings are kept.
   // 2. Outside any transaction: reading the stored file, OCR and parsing can take minutes.
-  const ex: Extracted = await readOrFlag(file, extract);
+  const ex: Extracted = text ? { pdf: { pages: [], words: [] }, ocr: false } : await readOrFlag(file, extract);
   const { pdf, ocr } = ex;
   // "Read scans again": a document with its own text is left exactly as it is.
   if (scansOnly && !ocr && pdf.words.length) return;
@@ -121,22 +130,22 @@ export async function parseFile(run: Run, fileId: string, extract = readAndExtra
   const tooLong = pdf.pages.length > MAX_PDF_PAGES;
   if (tooLong) note ??= `${pdf.pages.length} pages; documents over ${MAX_PDF_PAGES} pages are not parsed`;
   // A scan of barcode sheets has no words but carries the XML.
-  const readable = (pdf.words.length > 0 || !!pdf.ech) && !tooLong;
+  const readable = (!!text || pdf.words.length > 0 || !!pdf.ech) && !tooLong;
   // Every parser is asked. Without a clear answer the kind from the file name stands, as before:
   // the document's own totals gate whatever parser reads it.
-  const detected = readable ? detectAll({ name: file.name, mime: file.mime, pdf }) : [];
+  const detected = readable && !text ? detectAll({ name: file.name, mime: file.mime, pdf }) : [];
   // A parser the user picked wins over detection, also after a parser upgrade. Its checks still gate it.
-  const forced = userParser(file.detection);
+  const forced = text ? undefined : userParser(file.detection);
   const routed: Route = forced
     ? { kind: forced.kind, candidates: [chosen(forced.id), ...detected.filter((d) => d.parser !== forced.id)] }
-    : readable ? route(detected, file.hint) : { candidates: [] };
+    : text ? { kind: file.kind, candidates: [] } : readable ? route(detected, file.hint) : { candidates: [] };
   // What a tax statement carries says what it is: no other parser's claim on its cover sheet counts.
   if (pdf.ech && !forced) (routed.kind = found), (routed.ambiguous = undefined);
   const kind = routed.kind ?? file.kind;
   if (routed.ambiguous) note = `more than one parser claims this document: ${routed.ambiguous.join(", ")}`;
   let r: ReturnType<typeof parseDoc>;
   try {
-    r = readable && !routed.ambiguous ? parse(kind, pdf) : undefined;
+    r = text ? parseRevolutCryptoCsv(text, file.allTime) : readable && !routed.ambiguous ? parse(kind, pdf) : undefined;
   } catch (e) {
     // Misread OCR text can break a parser in ways clean text never does. That is a review parse
     // with a note, not a failed job that retries the same scan. A text PDF still fails loudly.
@@ -378,8 +387,9 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
         tradeDate: t.date,
         isin: t.isin ?? null,
         name: t.name ?? null,
-        units: t.units == null ? null : String(t.units),
-        price: t.price == null ? null : String(t.price),
+        currency: t.currency ?? "CHF",
+        units: t.exactUnits ?? (t.units == null ? null : String(t.units)),
+        price: t.exactPrice ?? (t.price == null ? null : String(t.price)),
         gross: BigInt(t.gross),
         commission: BigInt(t.commission),
         tax: BigInt(t.tax),
@@ -400,7 +410,7 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
     if (await exists(fees, same)) continue;
     await tx
       .insert(fees)
-      .values({ ...own, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
+      .values({ ...own, kind: f.kind, feeDate: f.date, isin: f.isin ?? null, currency: f.currency ?? "CHF", amount: BigInt(f.amount), dedupeKey: f.dedupeKey })
       .onConflictDoNothing();
   }
   for (const h of r.holdings) {
@@ -414,6 +424,21 @@ async function storeEvidence(tx: Parameters<typeof coverageOf>[0], file: FileRow
       .insert(holdings)
       .values({ ...own, account: depot, source, asOf: h.date, isin: h.isin, name: h.name, currency: h.currency, units: String(h.units), price: String(h.price), value: BigInt(h.value), box: h.box ?? null })
       .onConflictDoNothing();
+  }
+  // Quantities without a value (a crypto export). The first stored for a day and coin stays.
+  for (const h of r.quantities ?? []) {
+    const position = and(eq(holdings.asOf, h.date), eq(holdings.isin, h.isin), eq(holdings.source, "export"))!;
+    const content = and(position, eq(holdings.units, h.units))!;
+    if (await stored(holdings, content, position, account)) continue;
+    await tx
+      .insert(holdings)
+      .values({ ...own, source: "export", asOf: h.date, isin: h.isin, name: h.name, currency: "CHF", units: h.units })
+      .onConflictDoNothing();
+  }
+  // Followed so that a price source can value them. Not for a private file: the list of followed
+  // coins is the household's.
+  if (r.quantities?.length && !file.privateTo) {
+    await tx.insert(priceStatus).values(r.quantities.map((h) => ({ householdId: hid, instrument: h.isin }))).onConflictDoNothing();
   }
 }
 

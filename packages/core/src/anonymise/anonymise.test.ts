@@ -223,7 +223,7 @@ test("the final scan catches what the replacement might miss", () => {
 
 test("text parsers are refused with the reason, before the file is read", async () => {
   const text = registry.filter((p) => p.input === "text");
-  expect(text.map((p) => p.id).sort()).toEqual(["camt053", "csv"]);
+  expect(text.map((p) => p.id).sort()).toEqual(["camt053", "csv", "revolut.crypto_csv"]);
   for (const p of text) {
     await expect(anonymiseFile(join(tmp(), "missing"), p.id)).rejects.toThrow("PDFs only");
     expect(() => anonymise(statement(), p.id, 1)).toThrow("PDFs only");

@@ -36,7 +36,9 @@ and investment records on your own hardware.
   (Visana, SWICA), with franchise progress where printed. They
   are evidence: they never create bookings.
 - **Investment documents:** Swissquote dividend, interest and portfolio documents and Revolut's
-  crypto statement are read for distributions and holdings. They never create bookings.
+  crypto statement are read for distributions and holdings. Revolut's crypto CSV export gives buys,
+  sells and their fees ([what it can and cannot tell](packages/core/src/parsers/revolut/crypto_csv/README.md)).
+  They never create bookings.
 - **Scans and photos** of account statements are read locally with Tesseract, and are booked only
   after you have compared them with the image and confirmed. A scan books one currency; a statement
   with several needs the original file.
@@ -60,8 +62,8 @@ and investment records on your own hardware.
   default keep the visibility they had. A Swissquote or Revolut document that names a private
   account becomes private too.
 - **Investments:** fund holdings, a fee ledger, and prices from statements, manual entry or CSV
-  import. Crypto holdings come from the Revolut crypto statement; price quotes can come from
-  Kraken.
+  import. Crypto holdings come from the Revolut crypto statement, or from a crypto export you mark
+  as all-time; price quotes can come from Kraken.
 - **Deleting a document** removes what only it showed, and then the stored original.
 
 **Optional model features (off by default)**
